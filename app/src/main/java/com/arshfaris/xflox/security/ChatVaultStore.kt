@@ -47,6 +47,8 @@ class ChatVaultStore(private val context: Context) {
             put("isConfigured", state.isConfigured)
             put("pinHash", state.pinHash)
             put("pinSalt", state.pinSalt)
+            put("decoyPinHash", state.decoyPinHash)
+            put("decoyPinSalt", state.decoyPinSalt)
             put("voicePassphraseHash", state.voicePassphraseHash)
             put("voicePassphraseSalt", state.voicePassphraseSalt)
             put("biometricEnabled", state.biometricEnabled)
@@ -132,6 +134,8 @@ class ChatVaultStore(private val context: Context) {
             isConfigured = root.optBoolean("isConfigured", false),
             pinHash = root.optString("pinHash"),
             pinSalt = root.optString("pinSalt"),
+            decoyPinHash = root.optString("decoyPinHash"),
+            decoyPinSalt = root.optString("decoyPinSalt"),
             voicePassphraseHash = root.optString("voicePassphraseHash"),
             voicePassphraseSalt = root.optString("voicePassphraseSalt"),
             biometricEnabled = root.optBoolean("biometricEnabled", true),

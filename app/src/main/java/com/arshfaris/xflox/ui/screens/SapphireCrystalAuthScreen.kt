@@ -90,18 +90,16 @@ import androidx.compose.ui.unit.sp
 import com.arshfaris.xflox.R
 import com.arshfaris.xflox.security.LocalSmartPowerSaveActive
 import com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost
-import com.arshfaris.xflox.ui.components.drawSwimmingMiniFishSchool
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
+import com.arshfaris.xflox.ui.theme.NeonCyan
+import com.arshfaris.xflox.ui.theme.NeonMagenta
 import com.arshfaris.xflox.ui.theme.PlusJakartaSansFamily
 import com.arshfaris.xflox.ui.theme.SpaceGroteskFamily
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private val ObsidianVoid = Color(0xFF010205)
 private val ObsidianDeep = Color(0xFF03050C)
@@ -132,7 +130,6 @@ internal fun SapphireCrystalAuthView(
     onBiometricClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
-    onLivePreviewClick: (() -> Unit)? = null,
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
     errorMessage: String? = null
@@ -172,49 +169,9 @@ internal fun SapphireCrystalAuthView(
         ),
         label = "rimBreath"
     )
-    val waterPhaseRaw by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "waterPhase"
-    )
-    val dropTravelRaw by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dropTravel"
-    )
-    val dripClockRaw by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dripClock"
-    )
-    val fishSwimClockRaw by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "fishSwimClock"
-    )
     val glowPulse = if (isSmartPowerSave) 0.85f else sparklePulse
     val edgeTravel = if (isSmartPowerSave) 0.35f else edgeTravelRaw
     val rimBreath = if (isSmartPowerSave) 0.88f else rimBreathRaw
-    val waterPhase = if (isSmartPowerSave) 0.8f else waterPhaseRaw
-    val dropTravel = if (isSmartPowerSave) 0.4f else dropTravelRaw
-    val dripClock = if (isSmartPowerSave) 0.55f else dripClockRaw
-    val fishSwimClock = if (isSmartPowerSave) 0.38f else fishSwimClockRaw
 
     val signInInteraction = remember { MutableInteractionSource() }
     val signInPressed by signInInteraction.collectIsPressedAsState()
@@ -282,13 +239,34 @@ internal fun SapphireCrystalAuthView(
                 )
             }
 
-            // FULL-WIDTH ANIMATED LIQUID OBSIDIAN & CRYSTAL WATER OCEAN (flows edge-to-edge behind footer links)
+            // Clean deep obsidian cyberpunk bottom horizon neon ambient glow (zero water/fish/bubbles)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawLiquidCrystalWaterOcean(
-                    waterPhase = waterPhase,
-                    dropTravel = dropTravel,
-                    fishSwimClock = fishSwimClock,
-                    rimBreath = rimBreath
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            NeonCyan.copy(alpha = 0.14f * rimBreath),
+                            NeonMagenta.copy(alpha = 0.08f * rimBreath),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.25f, h * 0.94f),
+                        radius = w * 0.65f
+                    ),
+                    center = Offset(w * 0.25f, h * 0.94f),
+                    radius = w * 0.65f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            NeonMagenta.copy(alpha = 0.14f * rimBreath),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.78f, h * 0.92f),
+                        radius = w * 0.60f
+                    ),
+                    center = Offset(w * 0.78f, h * 0.92f),
+                    radius = w * 0.60f
                 )
             }
 
@@ -347,15 +325,10 @@ internal fun SapphireCrystalAuthView(
                                 )
                         )
 
-                        // Liquid water ripples & emerging crystal mist directly inside the lower XFLOX plate
+                        // Clean obsidian glass sheen without water ripples or falling drips
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawXfloxInternalWaterRipples(
-                                waterPhase = waterPhase,
-                                dropTravel = dropTravel,
-                                rimBreath = rimBreath
-                            )
-                            drawCrystalDripsAndGlassSheen(
-                                dripClock = dripClock,
+                            drawCyberGlassSheen(
+                                sweepClock = edgeTravel,
                                 rimBreath = rimBreath
                             )
                         }
@@ -805,40 +778,6 @@ internal fun SapphireCrystalAuthView(
                                 )
                             }
                         }
-
-                        if (onLivePreviewClick != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable(enabled = !isLoading) { onLivePreviewClick() }
-                                    .testTag("live_preview_button")
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(SapphireGlow.copy(alpha = 0.92f))
-                                    )
-                                    Text(
-                                        text = "Live Preview Mode",
-                                        fontFamily = SpaceGroteskFamily,
-                                        fontWeight = FontWeight.Light,
-                                        fontSize = 11.5.sp,
-                                        letterSpacing = 0.5.sp,
-                                        color = LiquidChrome.copy(alpha = 0.88f)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -970,282 +909,13 @@ internal fun SapphireCrystalAuthView(
     }
 }
 
-/**
- * Draws shimmering live water ripples, caustic glints & rising droplets directly
- * around the lower body of the 3D XFLOX crystal plate so the crystal looks submerged
- * in moving liquid obsidian-mercury water.
- */
-private fun DrawScope.drawXfloxInternalWaterRipples(
-    waterPhase: Float,
-    dropTravel: Float,
+private fun DrawScope.drawCyberGlassSheen(
+    sweepClock: Float,
     rimBreath: Float
 ) {
     val w = size.width
     val h = size.height
-
-    // Subtle animated elliptical liquid ripple rings beneath the crystal deck & X base
-    val rippleCx = w * 0.50f
-    val rippleCy = h * 0.90f
-    for (i in 0..3) {
-        val t = (dropTravel + i * 0.25f) % 1f
-        val rx = w * (0.14f + t * 0.44f)
-        val ry = rx * 0.16f
-        val alpha = (1f - t) * 0.28f * rimBreath
-        drawOval(
-            brush = Brush.horizontalGradient(
-                listOf(
-                    Color.Transparent,
-                    LiquidChrome.copy(alpha = alpha),
-                    RoyalVioletEdge.copy(alpha = alpha * 0.85f),
-                    Color.Transparent
-                )
-            ),
-            topLeft = Offset(rippleCx - rx, rippleCy - ry),
-            size = Size(rx * 2f, ry * 2f),
-            style = Stroke(width = (1.8f - t * 0.9f).dp.toPx())
-        )
-    }
-
-    // Translucent liquid crest ribbon lapping smoothly across the lower rim inside the XFLOX plate
-    val baseY = h * 0.915f
-    val wavePath = Path().apply {
-        moveTo(0f, h)
-        val steps = 40
-        for (i in 0..steps) {
-            val frac = i / steps.toFloat()
-            val x = frac * w
-            val y = baseY +
-                sin(frac * 2f * PI.toFloat() * 2.2f + waterPhase) * 6.dp.toPx() +
-                cos(frac * 2f * PI.toFloat() * 4.0f - waterPhase * 1.4f) * 2.8.dp.toPx()
-            lineTo(x, y)
-        }
-        lineTo(w, h)
-        close()
-    }
-    drawPath(
-        path = wavePath,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                LiquidChrome.copy(alpha = 0.24f * rimBreath),
-                RoyalVioletEdge.copy(alpha = 0.14f),
-                Color.Transparent
-            ),
-            startY = baseY - 8.dp.toPx(),
-            endY = h
-        ),
-        blendMode = BlendMode.Screen
-    )
-}
-
-/**
- * Full-width realistic dark obsidian-chrome & diamond liquid water waves rolling
- * violently along the bottom edge with specular foam crests & rising splash droplets.
- */
-private fun DrawScope.drawLiquidCrystalWaterOcean(
-    waterPhase: Float,
-    dropTravel: Float,
-    fishSwimClock: Float,
-    rimBreath: Float
-) {
-    val w = size.width
-    val h = size.height
-    val oceanTop = h * 0.845f
-    val oceanDepth = h - oceanTop
-    if (oceanDepth <= 0f) return
-
-    // Helper to build smooth harmonic wave paths + specular crest line
-    fun buildWave(
-        levelFrac: Float,
-        amp1Px: Float,
-        amp2Px: Float,
-        freq1: Float,
-        freq2: Float,
-        phase: Float
-    ): Pair<Path, Path> {
-        val fill = Path()
-        val crest = Path()
-        val y0 = oceanTop + oceanDepth * levelFrac
-        fill.moveTo(0f, h)
-        val steps = 48
-        for (i in 0..steps) {
-            val f = i / steps.toFloat()
-            val x = f * w
-            val y = y0 +
-                sin(f * 2f * PI.toFloat() * freq1 + phase) * amp1Px +
-                cos(f * 2f * PI.toFloat() * freq2 - phase * 1.35f) * amp2Px
-            fill.lineTo(x, y)
-            if (i == 0) crest.moveTo(x, y) else crest.lineTo(x, y)
-        }
-        fill.lineTo(w, h)
-        fill.close()
-        return fill to crest
-    }
-
-    // Back wave — deep smoked amethyst-obsidian swell
-    val (backFill, backCrest) = buildWave(
-        levelFrac = 0.24f,
-        amp1Px = 8.dp.toPx(),
-        amp2Px = 4.dp.toPx(),
-        freq1 = 1.6f,
-        freq2 = 3.2f,
-        phase = waterPhase * 0.85f
-    )
-    drawPath(
-        path = backFill,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                DeepAmethyst.copy(alpha = 0.28f * rimBreath),
-                SmokedWaterDeep.copy(alpha = 0.44f),
-                ObsidianVoid.copy(alpha = 0.72f)
-            ),
-            startY = oceanTop,
-            endY = h
-        )
-    )
-    drawPath(
-        path = backCrest,
-        brush = Brush.horizontalGradient(
-            listOf(
-                RoyalVioletEdge.copy(alpha = 0.16f),
-                LiquidSilver.copy(alpha = 0.42f * rimBreath),
-                RoyalVioletEdge.copy(alpha = 0.22f)
-            )
-        ),
-        style = Stroke(width = 1.4.dp.toPx())
-    )
-
-    // Mid wave — liquid dark-mercury & chrome shimmer
-    val (midFill, midCrest) = buildWave(
-        levelFrac = 0.42f,
-        amp1Px = 10.dp.toPx(),
-        amp2Px = 4.5.dp.toPx(),
-        freq1 = 2.1f,
-        freq2 = 4.0f,
-        phase = -waterPhase * 1.15f + 1.2f
-    )
-    drawPath(
-        path = midFill,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                LiquidSilver.copy(alpha = 0.22f * rimBreath),
-                RoyalVioletEdge.copy(alpha = 0.20f * rimBreath),
-                ObsidianVoid.copy(alpha = 0.62f)
-            ),
-            startY = oceanTop + oceanDepth * 0.30f,
-            endY = h
-        )
-    )
-    drawPath(
-        path = midCrest,
-        brush = Brush.horizontalGradient(
-            listOf(
-                Color.Transparent,
-                IceDiamondWhite.copy(alpha = 0.62f * rimBreath),
-                RoyalVioletEdge.copy(alpha = 0.45f * rimBreath),
-                LiquidChrome.copy(alpha = 0.58f * rimBreath),
-                Color.Transparent
-            )
-        ),
-        style = Stroke(width = 1.8.dp.toPx())
-    )
-
-    // Front wave — fierce razor-lit liquid diamond-platinum surge
-    val (frontFill, frontCrest) = buildWave(
-        levelFrac = 0.62f,
-        amp1Px = 9.dp.toPx(),
-        amp2Px = 5.dp.toPx(),
-        freq1 = 2.6f,
-        freq2 = 5.1f,
-        phase = waterPhase * 1.55f + 2.4f
-    )
-    drawPath(
-        path = frontFill,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                LiquidChrome.copy(alpha = 0.24f * rimBreath),
-                SmokedWaterDeep.copy(alpha = 0.40f),
-                ObsidianVoid.copy(alpha = 0.55f)
-            ),
-            startY = oceanTop + oceanDepth * 0.52f,
-            endY = h
-        )
-    )
-    drawPath(
-        path = frontCrest,
-        brush = Brush.horizontalGradient(
-            listOf(
-                RoyalVioletEdge.copy(alpha = 0.32f),
-                IceDiamondWhite.copy(alpha = 0.85f * rimBreath),
-                LiquidChrome.copy(alpha = 0.72f * rimBreath),
-                IceDiamondWhite.copy(alpha = 0.82f * rimBreath),
-                RoyalVioletEdge.copy(alpha = 0.32f)
-            )
-        ),
-        style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round)
-    )
-
-    // Shimmering rising liquid water spray droplets bursting upward from the crests
-    val dropletSeeds = floatArrayOf(0.08f, 0.17f, 0.26f, 0.38f, 0.49f, 0.58f, 0.67f, 0.76f, 0.85f, 0.93f)
-    dropletSeeds.forEachIndexed { idx, xFrac ->
-        val localT = (dropTravel + idx * 0.13f) % 1f
-        val x = w * xFrac + sin(waterPhase + idx * 1.7f) * 8.dp.toPx()
-        val y = (oceanTop + oceanDepth * 0.58f) - localT * (oceanDepth * 0.72f)
-        val radius = (1.6f + (1f - localT) * (if (idx % 3 == 0) 3.4f else 2.2f)).dp.toPx()
-        val alpha = sin(localT * PI.toFloat()).coerceIn(0f, 1f) * 0.82f
-        val coreColor = if (idx % 3 == 0) IceDiamondWhite else if (idx % 2 == 0) LiquidChrome else RoyalVioletEdge
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(coreColor.copy(alpha = alpha), Color.Transparent),
-                center = Offset(x, y),
-                radius = radius * 2.2f
-            ),
-            center = Offset(x, y),
-            radius = radius * 2.2f
-        )
-        drawCircle(
-            color = IceDiamondWhite.copy(alpha = alpha * 0.9f),
-            center = Offset(x, y),
-            radius = radius * 0.55f
-        )
-    }
-
-    // Small vibrant colorful fish swimming gracefully inside the bottom liquid ocean
-    drawSwimmingMiniFishSchool(
-        oceanTop = oceanTop + oceanDepth * 0.14f,
-        oceanDepth = (oceanDepth * 0.82f).coerceAtLeast(1f),
-        swimClock = fishSwimClock,
-        waterPhase = waterPhase,
-        breath = rimBreath,
-        fishCount = 6,
-        sizeScale = 0.72f,
-        intensity = 1.0f
-    )
-}
-
-private data class CrystalDripSpec(
-    val xFrac: Float,
-    val startYFrac: Float,
-    val targetYFrac: Float,
-    val phaseOffset: Float,
-    val speedMul: Float,
-    val sizeDp: Float,
-    val accentColor: Color
-)
-
-/**
- * Renders hyper-realistic falling water drops ("tip... tapak... tapak...") hanging,
- * stretching, detaching under gravity, and splashing into mini ripples directly off
- * the 3D crystal X, login glass slots, SIGN IN bar, and Google diamond jewel.
- */
-private fun DrawScope.drawCrystalDripsAndGlassSheen(
-    dripClock: Float,
-    rimBreath: Float
-) {
-    val w = size.width
-    val h = size.height
-
-    // 1. Subtle moving specular glass sheen passing diagonally over the dark crystal login console
-    val sweepX = w * (-0.15f + dripClock * 1.4f)
+    val sweepX = w * (-0.15f + sweepClock * 1.4f)
     val sheenPath = Path().apply {
         moveTo(sweepX - w * 0.08f, h * 0.56f)
         lineTo(sweepX + w * 0.03f, h * 0.56f)
@@ -1258,200 +928,14 @@ private fun DrawScope.drawCrystalDripsAndGlassSheen(
         brush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                IceDiamondWhite.copy(alpha = 0.06f * rimBreath),
-                DiamondIceBlue.copy(alpha = 0.09f * rimBreath),
+                NeonCyan.copy(alpha = 0.06f * rimBreath),
+                NeonMagenta.copy(alpha = 0.06f * rimBreath),
                 Color.Transparent
             ),
             startX = sweepX - w * 0.20f,
             endX = sweepX + w * 0.04f
         ),
         blendMode = BlendMode.Screen
-    )
-
-    // 2. Staggered hanging & falling liquid water drops anchored to exact crystal bevel edges
-    val drips = listOf(
-        // Floating 3D crystal 'X' bottom tips dripping down onto the login deck
-        CrystalDripSpec(0.525f, 0.445f, 0.585f, 0.05f, 1.0f, 3.0f, IceDiamondWhite),
-        CrystalDripSpec(0.678f, 0.372f, 0.555f, 0.42f, 1.0f, 2.5f, DiamondIceBlue),
-        CrystalDripSpec(0.840f, 0.478f, 0.635f, 0.72f, 1.0f, 3.2f, LiquidChrome),
-        // Inside the beveled Email / Password glass channels
-        CrystalDripSpec(0.245f, 0.692f, 0.755f, 0.20f, 1.0f, 2.3f, LiquidChrome),
-        CrystalDripSpec(0.635f, 0.728f, 0.795f, 0.58f, 1.0f, 2.4f, DiamondIceBlue),
-        // Underneath the beveled SIGN IN platinum bar & octagonal Google diamond jewel
-        CrystalDripSpec(0.160f, 0.785f, 0.945f, 0.32f, 1.0f, 3.1f, IceDiamondWhite),
-        CrystalDripSpec(0.305f, 0.812f, 0.958f, 0.66f, 1.0f, 3.5f, LiquidChrome),
-        CrystalDripSpec(0.455f, 0.835f, 0.968f, 0.12f, 1.0f, 3.3f, RoyalVioletEdge),
-        CrystalDripSpec(0.585f, 0.858f, 0.972f, 0.81f, 1.0f, 2.9f, DiamondIceBlue),
-        CrystalDripSpec(0.745f, 0.892f, 0.985f, 0.48f, 1.0f, 3.8f, IceDiamondWhite),
-        CrystalDripSpec(0.870f, 0.822f, 0.962f, 0.91f, 1.0f, 2.8f, LiquidChrome)
-    )
-
-    for (d in drips) {
-        val x = w * d.xFrac
-        val yStart = h * d.startYFrac
-        val yEnd = h * d.targetYFrac
-        val rBase = d.sizeDp.dp.toPx()
-        val t = (dripClock * d.speedMul + d.phaseOffset) % 1f
-
-        when {
-            // Phase A: Glossy meniscus bead slowly swelling beneath the glass edge
-            t < 0.32f -> {
-                val g = t / 0.32f
-                val rx = rBase * (0.35f + g * 0.65f)
-                val ry = rBase * (0.30f + g * 0.95f)
-                drawTeardropBead(
-                    centerX = x,
-                    topY = yStart - ry * 0.15f,
-                    width = rx * 2f,
-                    height = ry * 2.1f,
-                    alpha = (0.45f + g * 0.50f) * rimBreath,
-                    tint = d.accentColor
-                )
-            }
-            // Phase B: Heavy droplet stretches & pinches off
-            t < 0.40f -> {
-                val s = (t - 0.32f) / 0.08f
-                val stretch = 1f + s * 0.75f
-                val width = rBase * 2f * (1f - s * 0.18f)
-                val height = rBase * 2.2f * stretch
-                drawLine(
-                    brush = Brush.verticalGradient(
-                        listOf(IceDiamondWhite.copy(alpha = 0.50f * (1f - s * 0.5f)), d.accentColor.copy(alpha = 0.75f))
-                    ),
-                    start = Offset(x, yStart),
-                    end = Offset(x, yStart + s * 6.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawTeardropBead(
-                    centerX = x,
-                    topY = yStart + s * 3.dp.toPx(),
-                    width = width,
-                    height = height,
-                    alpha = 0.95f * rimBreath,
-                    tint = d.accentColor
-                )
-            }
-            // Phase C: Free-fall accelerating smoothly under gravity with wet specular streak
-            t < 0.84f -> {
-                val f = (t - 0.40f) / 0.44f
-                val grav = f * f
-                val curY = yStart + 3.dp.toPx() + grav * (yEnd - yStart)
-                val dropH = rBase * (2.3f + f * 1.1f)
-                val dropW = rBase * (1.75f - f * 0.25f)
-                val streakLen = (6f + f * 18f).dp.toPx()
-                val alpha = (0.95f - f * 0.12f) * rimBreath
-
-                // Delicate wet falling streak behind the teardrop
-                drawLine(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, d.accentColor.copy(alpha = alpha * 0.48f)),
-                        startY = (curY - streakLen).coerceAtLeast(yStart),
-                        endY = curY
-                    ),
-                    start = Offset(x, (curY - streakLen).coerceAtLeast(yStart)),
-                    end = Offset(x, curY),
-                    strokeWidth = (1.1f - f * 0.25f).dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawTeardropBead(
-                    centerX = x,
-                    topY = curY - dropH * 0.35f,
-                    width = dropW,
-                    height = dropH,
-                    alpha = alpha,
-                    tint = d.accentColor
-                )
-                // Tiny residual bead reforming quietly on the edge
-                if (f > 0.55f) {
-                    val reg = (f - 0.55f) / 0.45f
-                    drawCircle(
-                        color = IceDiamondWhite.copy(alpha = reg * 0.45f),
-                        center = Offset(x, yStart + 1.dp.toPx()),
-                        radius = rBase * reg * 0.45f
-                    )
-                }
-            }
-            // Phase D: Impact splash ripple ring + 2 micro droplets jumping sideways
-            else -> {
-                val sp = (t - 0.84f) / 0.16f
-                val fade = (1f - sp).coerceIn(0f, 1f)
-                val rx = rBase * (1.0f + sp * 4.2f)
-                val ry = rx * 0.28f
-                drawOval(
-                    color = d.accentColor.copy(alpha = fade * 0.72f),
-                    topLeft = Offset(x - rx, yEnd - ry),
-                    size = Size(rx * 2f, ry * 2f),
-                    style = Stroke(width = (1.5f - sp * 0.8f).dp.toPx())
-                )
-                val sprayDx = (4f + sp * 11f).dp.toPx()
-                val sprayDy = (sin(sp * PI.toFloat()) * 7f).dp.toPx()
-                val microR = (1.5f * fade).dp.toPx().coerceAtLeast(0.5f)
-                drawCircle(IceDiamondWhite.copy(alpha = fade * 0.85f), microR, Offset(x - sprayDx, yEnd - sprayDy))
-                drawCircle(IceDiamondWhite.copy(alpha = fade * 0.85f), microR, Offset(x + sprayDx, yEnd - sprayDy * 0.8f))
-            }
-        }
-    }
-}
-
-private fun DrawScope.drawTeardropBead(
-    centerX: Float,
-    topY: Float,
-    width: Float,
-    height: Float,
-    alpha: Float,
-    tint: Color
-) {
-    val halfW = width * 0.5f
-    val bottomY = topY + height
-    val bulbY = bottomY - halfW
-    val path = Path().apply {
-        moveTo(centerX, topY)
-        cubicTo(
-            centerX + halfW * 0.25f, topY + height * 0.32f,
-            centerX + halfW, bulbY - halfW * 0.65f,
-            centerX + halfW, bulbY
-        )
-        cubicTo(
-            centerX + halfW, bottomY,
-            centerX - halfW, bottomY,
-            centerX - halfW, bulbY
-        )
-        cubicTo(
-            centerX - halfW, bulbY - halfW * 0.65f,
-            centerX - halfW * 0.25f, topY + height * 0.32f,
-            centerX, topY
-        )
-        close()
-    }
-    // Outer soft glossy water halo
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(tint.copy(alpha = alpha * 0.38f), Color.Transparent),
-            center = Offset(centerX, bulbY),
-            radius = width * 1.4f
-        ),
-        center = Offset(centerX, bulbY),
-        radius = width * 1.4f
-    )
-    // Translucent liquid glass body
-    drawPath(
-        path = path,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                tint.copy(alpha = alpha * 0.55f),
-                SapphireGlow.copy(alpha = alpha * 0.65f),
-                IceDiamondWhite.copy(alpha = alpha * 0.92f)
-            ),
-            startY = topY,
-            endY = bottomY
-        )
-    )
-    // Tiny crisp white specular reflection dot on the bulbous lower-left face
-    drawCircle(
-        color = Color.White.copy(alpha = alpha * 0.98f),
-        center = Offset(centerX - halfW * 0.28f, bulbY - halfW * 0.10f),
-        radius = (width * 0.18f).coerceAtLeast(1f)
     )
 }
 

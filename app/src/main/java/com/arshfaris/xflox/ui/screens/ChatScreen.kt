@@ -89,11 +89,19 @@ import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -172,8 +180,13 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 import com.arshfaris.xflox.data.findActivity
 import com.arshfaris.xflox.model.ChatMessage
+import com.arshfaris.xflox.model.ContactAlertStyle
+import com.arshfaris.xflox.model.ContactEdgeColorPreset
+import com.arshfaris.xflox.model.ContactVibrationPreset
 import com.arshfaris.xflox.model.FollowStatus
+import com.arshfaris.xflox.model.ScheduledMessageRecord
 import com.arshfaris.xflox.model.SelfDestructOption
+import com.arshfaris.xflox.notifications.CallRingtoneManager
 import com.arshfaris.xflox.security.DarknessIlluminationOverlay
 import com.arshfaris.xflox.security.OwnerAmbientLightGuard
 import com.arshfaris.xflox.security.OwnerFaceMatcherGuard
@@ -192,6 +205,7 @@ import com.arshfaris.xflox.security.EmergencyShakeSensorGuard
 import com.arshfaris.xflox.security.SecretTripleTapDetector
 import com.arshfaris.xflox.security.StudyNotesScratchpadOverlay
 import com.arshfaris.xflox.security.TouchlessAirGestureCameraGuard
+import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
@@ -252,6 +266,10 @@ fun ChatScreen(
     val transcribingMessageId by viewModel.transcribingMessageId.collectAsStateWithLifecycle()
     val smartReplies by viewModel.smartReplies.collectAsStateWithLifecycle()
     val isLoadingSmartReplies by viewModel.isLoadingSmartReplies.collectAsStateWithLifecycle()
+    val scheduledAll by viewModel.scheduledMessages.collectAsStateWithLifecycle()
+    val peerScheduled = remember(scheduledAll, peerUid) {
+        scheduledAll.filter { it.peerUid == peerUid }.sortedBy { it.scheduledAt }
+    }
 
     val isSelfChat = peerUid.isNotBlank() && peerUid == viewModel.currentUserId
     val isThisChatLocked = !isSelfChat && peerUid in vaultState.lockedPeerUids
@@ -499,6 +517,9 @@ fun ChatScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showPendingScheduledDialog by remember { mutableStateOf(false) }
+    var showContactAlertDialog by remember { mutableStateOf(false) }
     var pendingCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
 
     // Long-press Reaction & Action Menu State
@@ -798,11 +819,15 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Frosted-Glass Purple-Cyan Header Bar with Static Compact Call Capsule
+            // Sleek Frosted Dark-Glass Header Bar with Neon Cyan-Magenta Accent Rim & 3D Orbs
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xD80A0D1A))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xEA060913), Color(0xDF0A0E1C))
+                        )
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -814,20 +839,25 @@ fun ChatScreen(
                             enabled = prefs.ownerChatShieldEnabled && prefs.secretHeaderTripleTapEnabled,
                             onClick = handleSecretHeaderTap
                         )
-                        .padding(start = 2.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    CyberFloating3DOrbButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
+                        orbSize = 38.dp,
+                        ringStart = NeonCyan,
+                        ringEnd = NeonViolet,
+                        testTag = "chat_back_button"
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChevronLeft,
                             contentDescription = "Back",
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(4.dp))
 
                     Box(modifier = Modifier.size(40.dp)) {
                         Box(
@@ -835,13 +865,13 @@ fun ChatScreen(
                                 .fillMaxSize()
                                 .clip(CircleShape)
                                 .border(
-                                    width = 1.6.dp,
+                                    width = 1.8.dp,
                                     brush = Brush.sweepGradient(
                                         listOf(
-                                            Color(0xFFA855F7),
-                                            Color(0xFF38BDF8),
-                                            Color(0xFF22D3EE),
-                                            Color(0xFFA855F7)
+                                            NeonCyan,
+                                            NeonViolet,
+                                            NeonMagenta,
+                                            NeonCyan
                                         )
                                     ),
                                     shape = CircleShape
@@ -936,16 +966,16 @@ fun ChatScreen(
                                     .shadow(
                                         elevation = 12.dp,
                                         shape = CircleShape,
-                                        ambientColor = Color(0xFF9333EA),
-                                        spotColor = Color(0xFF22D3EE)
+                                        ambientColor = NeonCyan,
+                                        spotColor = NeonMagenta
                                     )
                                     .clip(CircleShape)
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(
-                                                Color(0xF0252E4D),
-                                                Color(0xEB151B32),
-                                                Color(0xF20C1020)
+                                                Color(0xF01C253D),
+                                                Color(0xEB0D1323),
+                                                Color(0xF5070B14)
                                             )
                                         )
                                     )
@@ -953,9 +983,9 @@ fun ChatScreen(
                                         width = 1.35.dp,
                                         brush = Brush.linearGradient(
                                             listOf(
-                                                Color(0xFFC084FC),
-                                                Color(0xFF818CF8),
-                                                Color(0xFF22D3EE)
+                                                NeonCyan,
+                                                Color.White.copy(alpha = 0.65f),
+                                                NeonMagenta
                                             )
                                         ),
                                         shape = CircleShape
@@ -1071,6 +1101,26 @@ fun ChatScreen(
                                     showTimerDialog = true
                                 }
                             )
+                            val customAlert = prefs.contactAlertStyles[peerUid]
+                            DropdownMenuItem(
+                                text = {
+                                    val subtitleLabel = if (customAlert != null) {
+                                        " (${ContactEdgeColorPreset.fromId(customAlert.edgeColorId).label})"
+                                    } else ""
+                                    Text(
+                                        "Custom Light & Vibe$subtitleLabel",
+                                        color = if (customAlert != null) NeonCyan else TextPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Bolt, null, tint = NeonMagenta)
+                                },
+                                modifier = Modifier.testTag("chat_menu_vip_alert"),
+                                onClick = {
+                                    menuExpanded = false
+                                    showContactAlertDialog = true
+                                }
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1151,17 +1201,18 @@ fun ChatScreen(
                         }
                     }
                 }
-                // Whisper-thin luminous neon bottom hairline divider
+                // Luminous neon cyan-magenta bottom hairline divider
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(0.7.dp)
+                        .height(1.2.dp)
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    NeonCyan.copy(alpha = 0.35f),
-                                    NeonMagenta.copy(alpha = 0.35f),
+                                    NeonCyan.copy(alpha = 0.72f),
+                                    NeonViolet.copy(alpha = 0.55f),
+                                    NeonMagenta.copy(alpha = 0.72f),
                                     Color.Transparent
                                 )
                             )
@@ -1462,6 +1513,47 @@ fun ChatScreen(
                 }
             }
 
+            if (isMutualUnlocked && peerScheduled.isNotEmpty()) {
+                val nextScheduled = peerScheduled.first()
+                val nextTimeLabel = remember(nextScheduled.scheduledAt) {
+                    SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                        .format(Date(nextScheduled.scheduledAt))
+                }
+                Surface(
+                    onClick = { showPendingScheduledDialog = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xDC0B1324),
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.7f), NeonMagenta.copy(alpha = 0.7f)))
+                    ),
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("chat_pending_scheduled_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = NeonCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Scheduled (${peerScheduled.size}) • Next $nextTimeLabel",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             // Mutual Follow-Back Lock Banner OR Active Message Composer
             if (!isMutualUnlocked) {
                 NeonMutualLockBanner(
@@ -1480,26 +1572,26 @@ fun ChatScreen(
                     onSend = { finishAndSendVoiceRecording() }
                 )
             } else {
-                // Frosted-Glass Capsule Message Input Bar with Neon Purple-Cyan Rim & 3D Glossy Send Button
+                // Sleek Frosted Dark-Glass Composer Capsule with Neon Cyan-Magenta Rim & 3D Glossy Send Orb
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xE0111627),
+                    color = Color(0xE8080D1B),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .shadow(
                             elevation = 14.dp,
                             shape = RoundedCornerShape(999.dp),
-                            ambientColor = Color(0xFF8B5CF6),
-                            spotColor = Color(0xFF22D3EE)
+                            ambientColor = NeonCyan.copy(alpha = 0.6f),
+                            spotColor = NeonMagenta.copy(alpha = 0.6f)
                         )
                         .border(
-                            width = 1.15.dp,
+                            width = 1.25.dp,
                             brush = Brush.horizontalGradient(
                                 listOf(
-                                    Color(0xFFA855F7).copy(alpha = 0.78f),
-                                    Color(0xFF6366F1).copy(alpha = 0.68f),
-                                    Color(0xFF22D3EE).copy(alpha = 0.85f)
+                                    NeonCyan.copy(alpha = 0.85f),
+                                    NeonViolet.copy(alpha = 0.68f),
+                                    NeonMagenta.copy(alpha = 0.88f)
                                 )
                             ),
                             shape = RoundedCornerShape(999.dp)
@@ -1568,6 +1660,19 @@ fun ChatScreen(
                             )
                         }
 
+                        // Schedule Timed Message
+                        IconButton(
+                            onClick = { showScheduleDialog = true },
+                            modifier = Modifier.testTag("chat_schedule_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "Schedule message",
+                                tint = NeonCyan,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
                         // Voice Message Recorder Mic
                         IconButton(
                             onClick = { requestVoiceNoteRecording() },
@@ -1608,16 +1713,16 @@ fun ChatScreen(
                                     .shadow(
                                         elevation = if (canSend) 15.dp else 9.dp,
                                         shape = CircleShape,
-                                        ambientColor = Color(0xFF9333EA),
-                                        spotColor = Color(0xFF22D3EE)
+                                        ambientColor = NeonCyan,
+                                        spotColor = NeonMagenta
                                     )
                                     .clip(CircleShape)
                                     .background(
                                         Brush.linearGradient(
                                             colors = listOf(
-                                                Color(0xFFA855F7),
-                                                Color(0xFF6366F1),
-                                                Color(0xFF22D3EE)
+                                                NeonCyan,
+                                                NeonViolet,
+                                                NeonMagenta
                                             ),
                                             start = Offset(0f, 0f),
                                             end = Offset(95f, 95f)
@@ -1627,9 +1732,9 @@ fun ChatScreen(
                                         width = 1.25.dp,
                                         brush = Brush.verticalGradient(
                                             listOf(
-                                                Color.White.copy(alpha = 0.80f),
-                                                Color(0xFF38BDF8).copy(alpha = 0.72f),
-                                                Color(0xFF7C3AED).copy(alpha = 0.65f)
+                                                Color.White.copy(alpha = 0.82f),
+                                                NeonCyan.copy(alpha = 0.78f),
+                                                NeonMagenta.copy(alpha = 0.72f)
                                             )
                                         ),
                                         shape = CircleShape
@@ -1886,11 +1991,23 @@ fun ChatScreen(
                         )
                     }
 
-                    // Row 2: Self-Destruct Timer, Chat Wallpaper, Anti-Screenshot
+                    // Row 2: Schedule, Self-Destruct Timer, Chat Wallpaper, Anti-Screenshot
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        AttachBottomTile(
+                            icon = Icons.Rounded.Schedule,
+                            label = "Schedule",
+                            accent = NeonCyan,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("chat_attach_schedule_button"),
+                            onClick = {
+                                showAttachDialog = false
+                                showScheduleDialog = true
+                            }
+                        )
                         AttachBottomTile(
                             icon = Icons.Rounded.Timer,
                             label = "Timer (${SelfDestructOption.fromSeconds(mySettings.selfDestructSeconds).label})",
@@ -2188,6 +2305,47 @@ fun ChatScreen(
             onDismiss = { showPollDialog = false }
         )
     }
+
+    if (showScheduleDialog) {
+        ScheduleMessageDialog(
+            peerName = peer.displayName.ifBlank { "Friend" },
+            initialText = messageDraft,
+            onSchedule = { text, deliverAtMillis ->
+                viewModel.scheduleTextMessage(peerUid, text, deliverAtMillis)
+                if (text == messageDraft.trim()) {
+                    messageDraft = ""
+                }
+                showScheduleDialog = false
+            },
+            onDismiss = { showScheduleDialog = false }
+        )
+    }
+
+    if (showPendingScheduledDialog) {
+        PendingScheduledMessagesDialog(
+            peerName = peer.displayName.ifBlank { "Friend" },
+            records = peerScheduled,
+            onSendNow = { record -> viewModel.sendScheduledMessageNow(record) },
+            onCancel = { recordId -> viewModel.cancelScheduledMessage(recordId) },
+            onDismiss = { showPendingScheduledDialog = false }
+        )
+    }
+
+    if (showContactAlertDialog) {
+        ContactAlertStyleDialog(
+            peerName = peer.displayName.ifBlank { "Friend" },
+            currentStyle = prefs.contactAlertStyles[peerUid],
+            onSave = { edgeColorId, vibrationId ->
+                viewModel.setContactAlertStyle(peerUid, edgeColorId, vibrationId)
+                showContactAlertDialog = false
+            },
+            onReset = {
+                viewModel.clearContactAlertStyle(peerUid)
+                showContactAlertDialog = false
+            },
+            onDismiss = { showContactAlertDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -2312,17 +2470,11 @@ private fun ChatMessageBubble(
         Column(
             modifier = Modifier
                 .widthIn(max = 286.dp)
-                .then(
-                    if (isMine) {
-                        Modifier.shadow(
-                            elevation = 10.dp,
-                            shape = bubbleShape,
-                            ambientColor = Color(0xFF7C3AED),
-                            spotColor = Color(0xFF22D3EE)
-                        )
-                    } else {
-                        Modifier
-                    }
+                .shadow(
+                    elevation = if (isMine) 12.dp else 8.dp,
+                    shape = bubbleShape,
+                    ambientColor = if (isMine) NeonMagenta.copy(alpha = 0.42f) else NeonCyan.copy(alpha = 0.24f),
+                    spotColor = if (isMine) NeonCyan.copy(alpha = 0.35f) else NeonViolet.copy(alpha = 0.22f)
                 )
                 .clip(bubbleShape)
                 .combinedClickable(
@@ -2333,32 +2485,33 @@ private fun ChatMessageBubble(
                 .background(
                     if (isMine) Brush.linearGradient(
                         listOf(
-                            Color(0xE0553AA8),
-                            Color(0xE0414BC4),
-                            Color(0xDA2F51B0)
+                            Color(0xE81C1130),
+                            Color(0xEB10172D),
+                            Color(0xEE0B1424)
                         )
                     ) else Brush.linearGradient(
                         listOf(
-                            Color(0xD81B2133),
-                            Color(0xCC131826)
+                            Color(0xDF0B1222),
+                            Color(0xE8070B16)
                         )
                     )
                 )
                 .border(
-                    width = if (isMine) 1.0.dp else 0.85.dp,
+                    width = if (isMine) 1.25.dp else 1.0.dp,
                     brush = if (isMine) {
                         Brush.linearGradient(
                             listOf(
-                                Color(0xFFA855F7).copy(alpha = 0.72f),
-                                Color(0xFF38BDF8).copy(alpha = 0.90f),
-                                Color(0xFF22D3EE).copy(alpha = 0.78f)
+                                NeonMagenta.copy(alpha = 0.88f),
+                                NeonViolet.copy(alpha = 0.68f),
+                                NeonCyan.copy(alpha = 0.85f)
                             )
                         )
                     } else {
                         Brush.linearGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color(0xFF64748B).copy(alpha = 0.14f)
+                                NeonCyan.copy(alpha = 0.56f),
+                                NeonViolet.copy(alpha = 0.32f),
+                                NeonMagenta.copy(alpha = 0.36f)
                             )
                         )
                     },
@@ -2632,7 +2785,7 @@ private fun FrostedHeaderCallCapsule(
             .height(48.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Sleek frosted-glass pill visual with sharp neon purple-cyan border glow
+        // Sleek frosted dark-glass pill visual with luminous neon cyan-magenta border glow
         Box(
             modifier = Modifier
                 .width(112.dp)
@@ -2640,16 +2793,16 @@ private fun FrostedHeaderCallCapsule(
                 .shadow(
                     elevation = 14.dp,
                     shape = capsuleShape,
-                    ambientColor = Color(0xFFA855F7),
-                    spotColor = Color(0xFF06B6D4)
+                    ambientColor = NeonMagenta,
+                    spotColor = NeonCyan
                 )
                 .clip(capsuleShape)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xEC222A48),
-                            Color(0xEE13182E),
-                            Color(0xF20A0E1C)
+                            Color(0xEE18213A),
+                            Color(0xF00D1224),
+                            Color(0xF5070A15)
                         )
                     )
                 )
@@ -2657,10 +2810,9 @@ private fun FrostedHeaderCallCapsule(
                     width = 1.4.dp,
                     brush = Brush.horizontalGradient(
                         listOf(
-                            Color(0xFFC084FC).copy(alpha = if (enabled) 0.98f else 0.35f),
-                            Color(0xFF818CF8).copy(alpha = if (enabled) 0.92f else 0.30f),
-                            Color(0xFF38BDF8).copy(alpha = if (enabled) 0.96f else 0.35f),
-                            Color(0xFF22D3EE).copy(alpha = if (enabled) 0.98f else 0.35f)
+                            NeonCyan.copy(alpha = if (enabled) 0.98f else 0.35f),
+                            NeonViolet.copy(alpha = if (enabled) 0.88f else 0.30f),
+                            NeonMagenta.copy(alpha = if (enabled) 0.98f else 0.35f)
                         )
                     ),
                     shape = capsuleShape
@@ -3776,3 +3928,389 @@ private fun CreateChatPollDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleMessageDialog(
+    peerName: String,
+    initialText: String,
+    onSchedule: (String, Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(initialText) }
+    var selectedDelayMinutes by remember { mutableLongStateOf(5L) }
+    var customTimestampMs by remember { mutableStateOf<Long?>(null) }
+
+    val quickDelayOptions = listOf(
+        1L to "1 min",
+        5L to "5 min",
+        15L to "15 min",
+        30L to "30 min",
+        60L to "1 hr",
+        180L to "3 hrs",
+        720L to "12 hrs"
+    )
+
+    val effectiveDeliverAt = customTimestampMs ?: (System.currentTimeMillis() + selectedDelayMinutes * 60_000L)
+    val previewTimeLabel = remember(effectiveDeliverAt) {
+        SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault()).format(Date(effectiveDeliverAt))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GlassSurfaceElevated,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = NeonCyan)
+                Column {
+                    Text("Schedule Message", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text("To $peerName", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(1000) },
+                    label = { Text("Message to deliver automatically") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("schedule_message_text_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonCyan,
+                        unfocusedBorderColor = GlassBorderLight,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                Text(
+                    text = "Quick Delivery Delay",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickDelayOptions.forEach { (mins, label) ->
+                        val isSelected = customTimestampMs == null && selectedDelayMinutes == mins
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                customTimestampMs = null
+                                selectedDelayMinutes = mins
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonCyan.copy(alpha = 0.24f),
+                                selectedLabelColor = NeonCyan
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("schedule_preset_$mins")
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            timeInMillis = effectiveDeliverAt
+                        }
+                        android.app.TimePickerDialog(
+                            context,
+                            { _, hourOfDay, minute ->
+                                val picked = Calendar.getInstance().apply {
+                                    set(Calendar.HOUR_OF_DAY, hourOfDay)
+                                    set(Calendar.MINUTE, minute)
+                                    set(Calendar.SECOND, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }
+                                if (picked.timeInMillis <= System.currentTimeMillis() + 30_000L) {
+                                    picked.add(Calendar.DAY_OF_YEAR, 1)
+                                }
+                                customTimestampMs = picked.timeInMillis
+                            },
+                            cal.get(Calendar.HOUR_OF_DAY),
+                            cal.get(Calendar.MINUTE),
+                            false
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("schedule_custom_time_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Scheduled Delivery Time", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(previewTimeLabel, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = NeonCyan)
+                        }
+                        Text("Pick Time", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = NeonMagenta)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = text.trim().isNotBlank(),
+                onClick = { onSchedule(text.trim(), effectiveDeliverAt) },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("schedule_confirm_button")
+            ) {
+                Text("Schedule Send", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun PendingScheduledMessagesDialog(
+    peerName: String,
+    records: List<ScheduledMessageRecord>,
+    onSendNow: (ScheduledMessageRecord) -> Unit,
+    onCancel: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GlassSurfaceElevated,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = NeonCyan)
+                Text("Scheduled Queue ($peerName)", color = TextPrimary, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (records.isEmpty()) {
+                    Text("No scheduled messages pending.", color = TextSecondary)
+                } else {
+                    records.forEach { rec ->
+                        val timeText = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(Date(rec.scheduledAt))
+                        GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(rec.text, color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                                Text("Sends at $timeText", color = NeonCyan, style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { onCancel(rec.id) },
+                                        modifier = Modifier.testTag("cancel_scheduled_${rec.id}")
+                                    ) {
+                                        Text("Cancel", color = NeonDanger)
+                                    }
+                                    TextButton(
+                                        onClick = { onSendNow(rec) },
+                                        modifier = Modifier.testTag("send_now_scheduled_${rec.id}")
+                                    ) {
+                                        Text("Send Now", color = NeonMint, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = NeonCyan)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ContactAlertStyleDialog(
+    peerName: String,
+    currentStyle: ContactAlertStyle?,
+    onSave: (edgeColorId: String, vibrationId: String) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedColor by remember(currentStyle) {
+        mutableStateOf(ContactEdgeColorPreset.fromId(currentStyle?.edgeColorId))
+    }
+    var selectedVibration by remember(currentStyle) {
+        mutableStateOf(ContactVibrationPreset.fromId(currentStyle?.vibrationId))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GlassSurfaceElevated,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = NeonMagenta)
+                Column {
+                    Text("VIP Light & Vibration", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text("Custom alert for $peerName", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Edge Lighting Color",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ContactEdgeColorPreset.entries.forEach { preset ->
+                        val active = selectedColor == preset
+                        val pColor = Color(preset.primaryArgb.toInt())
+                        val sColor = Color(preset.secondaryArgb.toInt())
+                        Surface(
+                            onClick = { selectedColor = preset },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) pColor.copy(alpha = 0.22f) else GlassSurface,
+                            border = BorderStroke(
+                                width = if (active) 1.5.dp else 1.dp,
+                                brush = Brush.horizontalGradient(listOf(pColor, sColor))
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vip_color_${preset.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(pColor, sColor)))
+                                )
+                                Text(
+                                    text = preset.label,
+                                    color = if (active) Color.White else TextSecondary,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = GlassBorderLight)
+
+                Text(
+                    text = "Vibration Rhythm (Tap to Preview)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContactVibrationPreset.entries.forEach { vib ->
+                        val active = selectedVibration == vib
+                        Surface(
+                            onClick = {
+                                selectedVibration = vib
+                                CallRingtoneManager.previewCustomVibration(context, vib)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) NeonMagenta.copy(alpha = 0.20f) else GlassSurface,
+                            border = BorderStroke(1.dp, if (active) NeonMagenta else GlassBorderLight.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("vip_vib_${vib.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Vibration,
+                                        contentDescription = null,
+                                        tint = if (active) NeonMagenta else NeonCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = vib.label,
+                                        color = TextPrimary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                                if (active) {
+                                    Text("SELECTED", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(selectedColor.id, selectedVibration.id) },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("vip_alert_save_button")
+            ) {
+                Text("Save VIP Alert", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (currentStyle != null) {
+                    TextButton(onClick = onReset) {
+                        Text("Reset", color = NeonOrange)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        }
+    )
+}
+

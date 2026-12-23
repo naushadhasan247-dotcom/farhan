@@ -104,6 +104,8 @@ fun ChatLockVaultSettingsDialog(
     }
 
     var pinInput by remember { mutableStateOf("") }
+    var decoyPinInput by remember { mutableStateOf("") }
+    var clearDecoyPin by remember { mutableStateOf(false) }
     var voicePhraseInput by remember { mutableStateOf("") }
     var biometricEnabled by remember(vaultState.biometricEnabled) {
         mutableStateOf(vaultState.biometricEnabled)
@@ -195,6 +197,48 @@ fun ChatLockVaultSettingsDialog(
                         .testTag("vault_setup_pin_input"),
                     colors = dialogFieldColors()
                 )
+
+                // Decoy PIN (Nakli Vault)
+                OutlinedTextField(
+                    value = decoyPinInput,
+                    onValueChange = {
+                        decoyPinInput = it.filter { c -> c.isDigit() }.take(8)
+                        if (decoyPinInput.isNotBlank()) clearDecoyPin = false
+                    },
+                    label = {
+                        Text(
+                            when {
+                                clearDecoyPin -> "Decoy PIN will be removed on Save"
+                                vaultState.hasDecoyPin -> "Decoy PIN (Saved — leave blank to keep)"
+                                else -> "Decoy PIN / Nakli Password (optional)"
+                            }
+                        )
+                    },
+                    placeholder = { Text("Opens harmless fake chats to hide real vault", color = TextSecondary) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vault_setup_decoy_pin_input"),
+                    colors = dialogFieldColors()
+                )
+                if (vaultState.hasDecoyPin && !clearDecoyPin) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = {
+                                decoyPinInput = ""
+                                clearDecoyPin = true
+                            },
+                            modifier = Modifier.testTag("vault_clear_decoy_pin_button")
+                        ) {
+                            Text("Remove Decoy PIN", color = NeonOrange)
+                        }
+                    }
+                }
 
                 // Voice Passphrase + Record Mic Button
                 Row(
@@ -539,6 +583,9 @@ fun ChatLockVaultSettingsDialog(
                         retainedExistingQuestions = retainedQuestions.toList(),
                         newQuestionDrafts = newDraftQuestions.toList(),
                         autoLockPeerUid = autoLockPeerUid,
+                        rawDecoyPin = if (clearDecoyPin) "" else decoyPinInput,
+                        keepExistingDecoyIfBlank = !clearDecoyPin,
+                        clearDecoyPin = clearDecoyPin,
                         onSuccess = onDismiss,
                         onError = { err -> errorMessage = err }
                     )

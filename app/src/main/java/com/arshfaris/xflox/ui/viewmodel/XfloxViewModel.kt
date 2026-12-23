@@ -8,6 +8,7 @@ import com.arshfaris.xflox.ai.XaiSupportService
 import com.arshfaris.xflox.ai.XfloxAiToolsService
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.data.MusicAttachment
+import com.arshfaris.xflox.data.ScheduledMessagesStore
 import com.arshfaris.xflox.data.SupabaseStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.data.XfloxRepository
@@ -18,11 +19,15 @@ import com.arshfaris.xflox.model.CallSession
 import com.arshfaris.xflox.model.ChatMessage
 import com.arshfaris.xflox.model.ChatSettings
 import com.arshfaris.xflox.model.ChatVaultState
+import com.arshfaris.xflox.model.ContactEdgeColorPreset
+import com.arshfaris.xflox.model.ContactVibrationPreset
 import com.arshfaris.xflox.model.FeedPost
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.IntruderEvent
+import com.arshfaris.xflox.model.LiveRoom
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.SavedCollectionItem
+import com.arshfaris.xflox.model.ScheduledMessageRecord
 import com.arshfaris.xflox.model.SecretMediaVaultState
 import com.arshfaris.xflox.model.SecurityQuestionRecord
 import com.arshfaris.xflox.model.StoryItem
@@ -84,7 +89,8 @@ data class SecurityQuestionDraft(
 data class VaultUnlockOutcome(
     val success: Boolean,
     val failedAttempts: Int = 0,
-    val shouldCaptureIntruderSelfie: Boolean = false
+    val shouldCaptureIntruderSelfie: Boolean = false,
+    val isDecoy: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -104,7 +110,8 @@ class XfloxViewModel(
     private val networkMonitor: NetworkConnectivityMonitor? = null,
     private val offlineSyncQueue: OfflineSyncQueue? = null,
     private val aiToolsService: XfloxAiToolsService = XfloxAiToolsService(),
-    private val secretMediaVaultStore: SecretMediaVaultStore? = appContext?.let(::SecretMediaVaultStore)
+    private val secretMediaVaultStore: SecretMediaVaultStore? = appContext?.let(::SecretMediaVaultStore),
+    private val scheduledMessagesStore: ScheduledMessagesStore? = appContext?.let(::ScheduledMessagesStore)
 ) : ViewModel() {
 
     private val sessionEmail: String = firebaseUser?.email ?: initialEmail
@@ -185,8 +192,34 @@ class XfloxViewModel(
     private val _isVaultUnlocked = MutableStateFlow(false)
     val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
 
+    private val _isDecoyVaultMode = MutableStateFlow(false)
+    val isDecoyVaultMode: StateFlow<Boolean> = _isDecoyVaultMode.asStateFlow()
+
     private val _ownerReverifyNonce = MutableStateFlow(0)
     val ownerReverifyNonce: StateFlow<Int> = _ownerReverifyNonce.asStateFlow()
+
+    private val flushingScheduledIds = mutableSetOf<String>()
+
+    val scheduledMessages: StateFlow<List<ScheduledMessageRecord>> =
+        scheduledMessagesStore?.observeScheduled(currentUserId)
+            ?.catch { emit(emptyList()) }
+            ?.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+            ?: MutableStateFlow<List<ScheduledMessageRecord>>(emptyList()).asStateFlow()
+
+    val liveRooms: StateFlow<List<LiveRoom>> =
+        repository.observeLiveRooms().catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _activeLiveRoomId = MutableStateFlow<String?>(null)
+    val activeLiveRoomId: StateFlow<String?> = _activeLiveRoomId.asStateFlow()
+
+    val activeLiveRoom: StateFlow<LiveRoom?> =
+        _activeLiveRoomId
+            .flatMapLatest { roomId ->
+                if (roomId.isNullOrBlank()) flowOf(null)
+                else repository.observeLiveRoom(roomId).catch { emit(null) }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val vaultState: StateFlow<ChatVaultState> = combine(
         chatVaultStore.observeVault(currentUserId),
@@ -412,13 +445,11 @@ class XfloxViewModel(
         if (firebaseUser != null) {
             viewModelScope.launch {
                 repository.ensureCurrentUserProfile(firebaseUser)
-                if (currentUserId != "xflox_local_preview") {
-                    repository.ensureSupabaseProfileLink(
-                        supabaseUserId = currentUserId,
-                        displayName = initialDisplayName,
-                        email = initialEmail
-                    )
-                }
+                repository.ensureSupabaseProfileLink(
+                    supabaseUserId = currentUserId,
+                    displayName = initialDisplayName,
+                    email = initialEmail
+                )
                 syncFcmToken()
             }
         }
@@ -504,13 +535,23 @@ class XfloxViewModel(
                                         if (isIncoming && isFresh && chatNotOpen) {
                                             val ctx = appContext ?: return@collect
                                             val senderName = resolvePeerProfile(msg.senderUid).displayName
+                                            val style = preferences.value.contactAlertStyles[msg.senderUid]
                                             NotificationHelper.showMessageNotification(
                                                 context = ctx,
                                                 peerUid = msg.senderUid,
                                                 senderName = senderName,
                                                 messageText = msg.text
                                             )
-                                            CallRingtoneManager.playMessageChime(ctx)
+                                            CallRingtoneManager.playMessageChime(
+                                                context = ctx,
+                                                senderUid = msg.senderUid,
+                                                styleOverride = style
+                                            )
+                                            com.arshfaris.xflox.notifications.FlashAlertManager.triggerMessageFlashBurst(
+                                                context = ctx,
+                                                peerUid = msg.senderUid,
+                                                styleOverride = style
+                                            )
                                         }
                                     }
                             }
@@ -541,6 +582,19 @@ class XfloxViewModel(
                     val expired = activeMessages.value.filter { it.expiresAt in 1..now }
                     for (msg in expired) {
                         repository.deleteMessage(chatId, msg.id)
+                    }
+                }
+                // Dispatch due scheduled messages automatically
+                val dueScheduled = scheduledMessages.value.filter { it.scheduledAt in 1..now }
+                for (item in dueScheduled) {
+                    if (flushingScheduledIds.add(item.id)) {
+                        viewModelScope.launch {
+                            try {
+                                deliverScheduledRecord(item)
+                            } finally {
+                                flushingScheduledIds.remove(item.id)
+                            }
+                        }
                     }
                 }
                 delay(1000L)
@@ -1138,6 +1192,57 @@ class XfloxViewModel(
         }
     }
 
+    fun setReelsEdgeGlowEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setReelsEdgeGlowEnabled(enabled)
+            _statusMessage.value = if (enabled) "Reels Edge Glow enabled" else "Reels Edge Glow off"
+        }
+    }
+
+    fun setCallFlashAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setCallFlashAlertEnabled(enabled)
+            if (!enabled) {
+                appContext?.let { com.arshfaris.xflox.notifications.FlashAlertManager.stopIncomingCallFlash(it) }
+            }
+            _statusMessage.value = if (enabled) "Call Flash Alert enabled" else "Call Flash Alert off"
+        }
+    }
+
+    fun setMessageFlashAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setMessageFlashAlertEnabled(enabled)
+            _statusMessage.value = if (enabled) "Message Flash Alert enabled" else "Message Flash Alert off"
+        }
+    }
+
+    fun setBeatReactiveEdgeGlowEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setBeatReactiveEdgeGlowEnabled(enabled)
+            _statusMessage.value = if (enabled) {
+                "Beat-Reactive Music Edge Glow enabled"
+            } else {
+                "Beat-Reactive Edge Glow paused"
+            }
+        }
+    }
+
+    fun setContactAlertStyle(peerUid: String, edgeColorId: String, vibrationId: String) {
+        viewModelScope.launch {
+            preferencesStore.setContactAlertStyle(peerUid, edgeColorId, vibrationId)
+            val colorLabel = ContactEdgeColorPreset.fromId(edgeColorId).label
+            val vibLabel = ContactVibrationPreset.fromId(vibrationId).label
+            _statusMessage.value = "VIP Alert saved ($colorLabel • $vibLabel)"
+        }
+    }
+
+    fun clearContactAlertStyle(peerUid: String) {
+        viewModelScope.launch {
+            preferencesStore.clearContactAlertStyle(peerUid)
+            _statusMessage.value = "Reset friend alert to default"
+        }
+    }
+
     suspend fun exportEncryptedChatBackup(passphrase: String): Result<Pair<ByteArray, Int>> {
         val myUid = currentUserId
         if (myUid.isBlank()) {
@@ -1439,6 +1544,93 @@ class XfloxViewModel(
                 _statusMessage.value = "Connection unstable • queued for instant retry"
             }
         }
+    }
+
+    // --- Scheduled Messages ---
+
+    fun scheduledMessagesForPeer(peerUid: String): List<ScheduledMessageRecord> =
+        scheduledMessages.value.filter { it.peerUid == peerUid }.sortedBy { it.scheduledAt }
+
+    fun scheduleTextMessage(
+        peerUid: String,
+        text: String,
+        deliverAtMillis: Long
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isBlank()) {
+            _statusMessage.value = "Enter message text before scheduling"
+            return
+        }
+        if (followStatusFor(peerUid) != FollowStatus.MUTUAL) {
+            _statusMessage.value = "Mutual follow-back is required to schedule messages"
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (deliverAtMillis <= now + 10_000L) {
+            _statusMessage.value = "Choose a future time at least 1 minute ahead"
+            return
+        }
+        val store = scheduledMessagesStore ?: return
+        val record = ScheduledMessageRecord(
+            id = UUID.randomUUID().toString(),
+            chatId = computeChatId(currentUserId, peerUid),
+            peerUid = peerUid,
+            text = cleanText,
+            scheduledAt = deliverAtMillis,
+            createdAt = now,
+            selfDestructSeconds = myActiveChatSettings.value.selfDestructSeconds
+        )
+        viewModelScope.launch {
+            store.addScheduled(currentUserId, record)
+            val timeStr = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date(deliverAtMillis))
+            _statusMessage.value = "Scheduled for $timeStr"
+        }
+    }
+
+    fun cancelScheduledMessage(recordId: String) {
+        val store = scheduledMessagesStore ?: return
+        viewModelScope.launch {
+            store.removeScheduled(currentUserId, recordId)
+            _statusMessage.value = "Scheduled message canceled"
+        }
+    }
+
+    fun sendScheduledMessageNow(record: ScheduledMessageRecord) {
+        viewModelScope.launch {
+            deliverScheduledRecord(record)
+            _statusMessage.value = "Scheduled message sent now"
+        }
+    }
+
+    private suspend fun deliverScheduledRecord(record: ScheduledMessageRecord) {
+        val store = scheduledMessagesStore ?: return
+        val sentAt = System.currentTimeMillis()
+        val pendingItem = PendingOutboundMessage(
+            id = record.id,
+            chatId = record.chatId,
+            peerUid = record.peerUid,
+            text = record.text,
+            selfDestructSeconds = record.selfDestructSeconds,
+            createdAt = sentAt
+        )
+        if (!isOnline.value) {
+            offlineSyncQueue?.enqueue(currentUserId, pendingItem)
+            store.removeScheduled(currentUserId, record.id)
+            return
+        }
+        val res = repository.sendMessageWithId(
+            chatId = record.chatId,
+            peerUid = record.peerUid,
+            msgId = record.id,
+            text = record.text,
+            selfDestructSeconds = record.selfDestructSeconds,
+            createdAt = sentAt
+        )
+        if (res.isFailure) {
+            offlineSyncQueue?.enqueue(currentUserId, pendingItem)
+        }
+        store.removeScheduled(currentUserId, record.id)
     }
 
     fun toggleMessageReaction(peerUid: String, message: ChatMessage, emoji: String) {
@@ -1896,16 +2088,104 @@ class XfloxViewModel(
         }
     }
 
-    // --- Chat Lock Vault Security (Biometric, Voice, PIN, Intruder Selfie & Custom Recovery) ---
+    // --- Group Audio / Video Live Rooms ---
+
+    fun createAndJoinLiveRoom(title: String, videoRoom: Boolean) {
+        if (_activeCallId.value != null) {
+            _statusMessage.value = "End your active 1:1 call before starting a Live Room"
+            return
+        }
+        viewModelScope.launch {
+            repository.createLiveRoom(
+                title = title,
+                host = currentUserProfile.value,
+                videoRoom = videoRoom
+            ).onSuccess { room ->
+                _activeLiveRoomId.value = room.id
+                agoraCallManager.joinRoomChannel(room.channelName, videoRoom, currentUserId)
+                _statusMessage.value = "Live Room started: ${room.title}"
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to create Live Room"
+            }
+        }
+    }
+
+    fun joinLiveRoom(room: LiveRoom, withVideo: Boolean = room.videoRoom) {
+        if (_activeCallId.value != null) {
+            _statusMessage.value = "End your active call before joining a Live Room"
+            return
+        }
+        viewModelScope.launch {
+            val useVideo = room.videoRoom && withVideo
+            repository.joinLiveRoom(
+                roomId = room.id,
+                me = currentUserProfile.value,
+                videoOn = useVideo
+            ).onSuccess {
+                _activeLiveRoomId.value = room.id
+                agoraCallManager.joinRoomChannel(room.channelName, useVideo, currentUserId)
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Could not join Live Room"
+            }
+        }
+    }
+
+    fun toggleLiveRoomMute() {
+        agoraCallManager.toggleMute()
+        val roomId = _activeLiveRoomId.value ?: return
+        val st = agoraCallManager.state.value
+        viewModelScope.launch {
+            repository.updateLiveRoomParticipantState(
+                roomId = roomId,
+                isMuted = st.isMuted,
+                isVideoOn = !st.isCameraOff
+            )
+        }
+    }
+
+    fun toggleLiveRoomVideo() {
+        agoraCallManager.toggleCamera()
+        val roomId = _activeLiveRoomId.value ?: return
+        val st = agoraCallManager.state.value
+        viewModelScope.launch {
+            repository.updateLiveRoomParticipantState(
+                roomId = roomId,
+                isMuted = st.isMuted,
+                isVideoOn = !st.isCameraOff
+            )
+        }
+    }
+
+    fun sendLiveRoomReaction(emoji: String) {
+        val roomId = _activeLiveRoomId.value ?: return
+        viewModelScope.launch {
+            repository.sendLiveRoomReaction(roomId, emoji)
+        }
+    }
+
+    fun leaveActiveLiveRoom() {
+        val roomId = _activeLiveRoomId.value ?: return
+        val room = activeLiveRoom.value
+        val isHost = room?.hostUid == currentUserId
+        agoraCallManager.leaveAndDestroy()
+        _activeLiveRoomId.value = null
+        viewModelScope.launch {
+            repository.leaveLiveRoom(roomId, isHost = isHost)
+        }
+    }
+
+    // --- Chat Lock Vault Security (Biometric, Voice, Real & Decoy PIN, Intruder Selfie & Recovery) ---
 
     fun isChatLocked(peerUid: String): Boolean =
         peerUid in vaultState.value.lockedPeerUids
 
     fun lockVaultSession() {
         _isVaultUnlocked.value = false
+        _isDecoyVaultMode.value = false
     }
 
     fun unlockWithBiometric() {
+        _isDecoyVaultMode.value = false
         _isVaultUnlocked.value = true
         viewModelScope.launch {
             chatVaultStore.updateVault(currentUserId) { it.copy(failedAttempts = 0) }
@@ -1915,24 +2195,32 @@ class XfloxViewModel(
     suspend fun attemptPinUnlock(rawPin: String): VaultUnlockOutcome {
         val current = vaultState.value
         val normalized = VaultCryptoHelper.normalizePin(rawPin)
-        val ok = current.pinHash.isNotBlank() &&
+        val realOk = current.pinHash.isNotBlank() &&
             VaultCryptoHelper.verifySecret(normalized, current.pinSalt, current.pinHash)
-        return if (ok) {
+        if (realOk) {
             chatVaultStore.updateVault(currentUserId) { it.copy(failedAttempts = 0) }
+            _isDecoyVaultMode.value = false
             _isVaultUnlocked.value = true
-            VaultUnlockOutcome(success = true, failedAttempts = 0, shouldCaptureIntruderSelfie = false)
-        } else {
-            var nextFailed = current.failedAttempts + 1
-            chatVaultStore.updateVault(currentUserId) { state ->
-                nextFailed = state.failedAttempts + 1
-                state.copy(failedAttempts = nextFailed)
-            }
-            VaultUnlockOutcome(
-                success = false,
-                failedAttempts = nextFailed,
-                shouldCaptureIntruderSelfie = current.intruderSelfieEnabled && nextFailed >= 2
-            )
+            return VaultUnlockOutcome(success = true, failedAttempts = 0, shouldCaptureIntruderSelfie = false, isDecoy = false)
         }
+        val decoyOk = current.decoyPinHash.isNotBlank() &&
+            VaultCryptoHelper.verifySecret(normalized, current.decoyPinSalt, current.decoyPinHash)
+        if (decoyOk) {
+            chatVaultStore.updateVault(currentUserId) { it.copy(failedAttempts = 0) }
+            _isVaultUnlocked.value = false
+            _isDecoyVaultMode.value = true
+            return VaultUnlockOutcome(success = true, failedAttempts = 0, shouldCaptureIntruderSelfie = false, isDecoy = true)
+        }
+        var nextFailed = current.failedAttempts + 1
+        chatVaultStore.updateVault(currentUserId) { state ->
+            nextFailed = state.failedAttempts + 1
+            state.copy(failedAttempts = nextFailed)
+        }
+        return VaultUnlockOutcome(
+            success = false,
+            failedAttempts = nextFailed,
+            shouldCaptureIntruderSelfie = current.intruderSelfieEnabled && nextFailed >= 2
+        )
     }
 
     suspend fun attemptVoiceUnlock(candidates: List<String>): VaultUnlockOutcome {
@@ -2018,6 +2306,9 @@ class XfloxViewModel(
         retainedExistingQuestions: List<SecurityQuestionRecord>,
         newQuestionDrafts: List<SecurityQuestionDraft>,
         autoLockPeerUid: String? = null,
+        rawDecoyPin: String = "",
+        keepExistingDecoyIfBlank: Boolean = true,
+        clearDecoyPin: Boolean = false,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
@@ -2031,6 +2322,21 @@ class XfloxViewModel(
         if (normalizedPin.isNotBlank() && normalizedPin.length < 4) {
             onError("PIN must be at least 4 digits")
             return
+        }
+
+        val normalizedDecoyPin = VaultCryptoHelper.normalizePin(rawDecoyPin)
+        if (!clearDecoyPin && normalizedDecoyPin.isNotBlank()) {
+            if (normalizedDecoyPin.length < 4) {
+                onError("Decoy PIN must be at least 4 digits")
+                return
+            }
+            val matchesNewReal = normalizedPin.isNotBlank() && normalizedDecoyPin == normalizedPin
+            val matchesOldReal = normalizedPin.isBlank() && current.pinHash.isNotBlank() &&
+                VaultCryptoHelper.verifySecret(normalizedDecoyPin, current.pinSalt, current.pinHash)
+            if (matchesNewReal || matchesOldReal) {
+                onError("Decoy PIN must be different from your Real Vault PIN")
+                return
+            }
         }
 
         val validDrafts = newQuestionDrafts.filter {
@@ -2059,6 +2365,13 @@ class XfloxViewModel(
             current.pinSalt to current.pinHash
         }
 
+        val (decoySalt, decoyHash) = when {
+            clearDecoyPin -> "" to ""
+            normalizedDecoyPin.isNotBlank() -> VaultCryptoHelper.hashSecret(normalizedDecoyPin)
+            keepExistingDecoyIfBlank -> current.decoyPinSalt to current.decoyPinHash
+            else -> "" to ""
+        }
+
         val normalizedVoice = VaultCryptoHelper.normalizeVoicePhrase(rawVoicePhrase)
         val (voiceSalt, voiceHash) = when {
             normalizedVoice.isNotBlank() -> VaultCryptoHelper.hashSecret(normalizedVoice)
@@ -2077,6 +2390,8 @@ class XfloxViewModel(
                     isConfigured = true,
                     pinSalt = pinSalt,
                     pinHash = pinHash,
+                    decoyPinSalt = decoySalt,
+                    decoyPinHash = decoyHash,
                     voicePassphraseSalt = voiceSalt,
                     voicePassphraseHash = voiceHash,
                     biometricEnabled = biometricEnabled,

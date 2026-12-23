@@ -3,7 +3,6 @@ package com.arshfaris.xflox.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +33,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import android.os.Build
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.ui.theme.CosmicBgBottom
@@ -88,23 +89,23 @@ fun CosmicBackdrop(
                 if (!isSmartPowerSave && wallpaperFile == null && palette != com.arshfaris.xflox.ui.theme.XfloxAppTheme.AMOLED_BLACK) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(palette.tertiaryAccent.copy(alpha = 0.20f), Color.Transparent),
-                            center = Offset(size.width * 0.85f, size.height * 0.14f),
+                            colors = listOf(palette.primaryAccent.copy(alpha = 0.14f), Color.Transparent),
+                            center = Offset(size.width * 0.14f, size.height * 0.16f),
                             radius = size.width * 0.72f
                         )
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(palette.secondaryAccent.copy(alpha = 0.14f), Color.Transparent),
-                            center = Offset(size.width * 0.15f, size.height * 0.45f),
-                            radius = size.width * 0.65f
+                            center = Offset(size.width * 0.88f, size.height * 0.28f),
+                            radius = size.width * 0.68f
                         )
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(palette.primaryAccent.copy(alpha = 0.12f), Color.Transparent),
-                            center = Offset(size.width * 0.50f, size.height * 0.92f),
-                            radius = size.width * 0.75f
+                            colors = listOf(palette.tertiaryAccent.copy(alpha = 0.11f), Color.Transparent),
+                            center = Offset(size.width * 0.50f, size.height * 0.90f),
+                            radius = size.width * 0.78f
                         )
                     )
                 }
@@ -151,17 +152,117 @@ fun CosmicBackdrop(
 fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 22.dp,
-    borderBrush: Brush = Brush.linearGradient(listOf(GlassBorderLight, GlassBorderAccent)),
+    borderBrush: Brush = Brush.linearGradient(
+        listOf(
+            NeonCyan.copy(alpha = 0.58f),
+            NeonViolet.copy(alpha = 0.36f),
+            NeonMagenta.copy(alpha = 0.56f)
+        )
+    ),
     content: @Composable BoxScope.() -> Unit
 ) {
+    val cardShape = RoundedCornerShape(cornerRadius)
     Surface(
         modifier = modifier
-            .border(width = 1.dp, brush = borderBrush, shape = RoundedCornerShape(cornerRadius)),
-        shape = RoundedCornerShape(cornerRadius),
-        color = GlassSurface.copy(alpha = 0.42f),
+            .shadow(
+                elevation = 14.dp,
+                shape = cardShape,
+                ambientColor = NeonCyan.copy(alpha = 0.28f),
+                spotColor = NeonMagenta.copy(alpha = 0.28f)
+            )
+            .border(width = 1.15.dp, brush = borderBrush, shape = cardShape),
+        shape = cardShape,
+        color = Color(0xCC0A0F1D),
         tonalElevation = 0.dp
     ) {
-        Box(content = content)
+        Box(
+            modifier = Modifier.background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.055f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.16f)
+                    )
+                )
+            ),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun CyberFloating3DOrbButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    orbSize: Dp = 44.dp,
+    ringStart: Color = NeonCyan,
+    ringEnd: Color = NeonMagenta,
+    fillTint: Color = Color(0xEE0D1323),
+    isActive: Boolean = false,
+    testTag: String? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .minimumInteractiveComponentSize()
+            .size(maxOf(orbSize, 48.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = Color.Transparent,
+            modifier = Modifier
+                .size(orbSize)
+                .shadow(
+                    elevation = if (isActive) 16.dp else 10.dp,
+                    shape = CircleShape,
+                    ambientColor = ringStart,
+                    spotColor = ringEnd
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isActive) {
+                            listOf(
+                                ringStart.copy(alpha = 0.34f),
+                                fillTint,
+                                ringEnd.copy(alpha = 0.28f)
+                            )
+                        } else {
+                            listOf(
+                                Color(0xF01C253D),
+                                fillTint,
+                                Color(0xF5070B14)
+                            )
+                        }
+                    )
+                )
+                .border(
+                    width = if (isActive) 1.65.dp else 1.3.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(ringStart, Color.White.copy(alpha = 0.65f), ringEnd)
+                    ),
+                    shape = CircleShape
+                )
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp)
+                        .size(width = orbSize * 0.56f, height = orbSize * 0.24f)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)
+                            )
+                        )
+                )
+                content()
+            }
+        }
     }
 }
 
@@ -192,9 +293,9 @@ fun UserAvatar(
             .size(size)
             .clip(CircleShape)
             .background(
-                Brush.linearGradient(listOf(NeonOrange, NeonMagenta, NeonViolet))
+                Brush.linearGradient(listOf(NeonCyan, NeonViolet, NeonMagenta))
             )
-            .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+            .border(1.5.dp, Color.White.copy(alpha = 0.30f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (photoUrl.isNotBlank()) {
@@ -306,55 +407,44 @@ fun CyberGlassPillToggle(
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.68f,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessMedium
         ),
         label = "cyberToggleThumb"
     )
+    val clampedProgress = thumbProgress.coerceIn(0f, 1f)
 
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (checked) 1f else 0.18f,
-        animationSpec = tween(220),
-        label = "cyberToggleGlow"
+    val offTrackLeft = Color(0xFF232B3E)
+    val offTrackMid = Color(0xFF1E2536)
+    val offTrackRight = Color(0xFF181E2D)
+    val onTrackMid = lerp(accentStart, accentEnd, 0.48f)
+
+    val trackBrush = Brush.horizontalGradient(
+        colors = listOf(
+            lerp(offTrackLeft, accentStart, clampedProgress),
+            lerp(offTrackMid, onTrackMid, clampedProgress),
+            lerp(offTrackRight, accentEnd, clampedProgress)
+        )
     )
 
-    val trackBrush = if (checked) {
-        Brush.horizontalGradient(
-            listOf(
-                accentStart.copy(alpha = 0.96f),
-                Color(0xFF7C3AED).copy(alpha = 0.92f),
-                accentEnd.copy(alpha = 0.96f)
-            )
-        )
-    } else {
-        Brush.horizontalGradient(
-            listOf(
-                Color(0xFF0D111C).copy(alpha = 0.88f),
-                Color(0xFF141824).copy(alpha = 0.84f)
-            )
-        )
-    }
+    val borderColor = lerp(
+        Color(0xFF475569).copy(alpha = 0.80f),
+        Color.White.copy(alpha = 0.36f),
+        clampedProgress
+    )
 
-    val borderBrush = if (checked) {
-        Brush.linearGradient(
-            listOf(
-                accentStart,
-                Color.White.copy(alpha = 0.85f),
-                accentEnd
-            )
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF94A3B8).copy(alpha = 0.36f),
-                Color(0xFF475569).copy(alpha = 0.22f),
-                Color(0xFF64748B).copy(alpha = 0.32f)
-            )
-        )
-    }
+    val thumbTopColor = lerp(Color(0xFFE6ECF5), Color.White, clampedProgress)
+    val thumbBottomColor = lerp(Color(0xFFC2CEDD), Color(0xFFF1F5F9), clampedProgress)
+    val thumbRimColor = lerp(
+        Color.White.copy(alpha = 0.60f),
+        Color.White,
+        clampedProgress
+    )
 
     val density = LocalDensity.current
-    val thumbTravelPx = with(density) { 26.dp.toPx() }
+    // Track 52.dp wide, 3.dp horizontal padding each side, 24.dp thumb -> 22.dp exact travel
+    val thumbTravelPx = with(density) { 22.dp.toPx() }
+    val pillShape = RoundedCornerShape(999.dp)
 
     Box(
         modifier = modifier
@@ -367,91 +457,71 @@ fun CyberGlassPillToggle(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Outer neon halo when ON; dark translucent capsule with dim metallic rim when OFF
         Box(
             modifier = Modifier
-                .size(width = 60.dp, height = 32.dp)
+                .size(width = 52.dp, height = 30.dp)
                 .then(
-                    if (checked) {
+                    if (clampedProgress > 0.05f) {
                         Modifier.shadow(
-                            elevation = 18.dp,
-                            shape = RoundedCornerShape(999.dp),
-                            ambientColor = accentStart,
-                            spotColor = accentEnd
+                            elevation = (6f * clampedProgress).dp,
+                            shape = pillShape,
+                            ambientColor = accentStart.copy(alpha = 0.35f * clampedProgress),
+                            spotColor = accentEnd.copy(alpha = 0.35f * clampedProgress)
                         )
                     } else {
                         Modifier
                     }
                 )
-                .clip(RoundedCornerShape(999.dp))
+                .clip(pillShape)
                 .background(trackBrush)
                 .border(
-                    width = if (checked) 1.6.dp else 1.1.dp,
-                    brush = borderBrush,
-                    shape = RoundedCornerShape(999.dp)
+                    width = 1.dp,
+                    color = borderColor,
+                    shape = pillShape
                 )
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            // Subtle inner energy core line
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 5.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                accentStart.copy(alpha = if (checked) 0.48f else 0.10f),
-                                accentEnd.copy(alpha = glowAlpha * 0.55f)
-                            )
+                .drawBehind {
+                    // Subtle top specular sheen for authentic glass-pill depth
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.55f
                         )
                     )
-            )
-
-            // Floating 3D glass thumb orb
+                }
+                .padding(3.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = (thumbProgress * thumbTravelPx).toInt(),
+                            x = (clampedProgress * thumbTravelPx).roundToInt(),
                             y = 0
                         )
                     }
                     .size(24.dp)
                     .shadow(
-                        elevation = if (checked) 10.dp else 3.dp,
+                        elevation = if (checked) 4.dp else 3.dp,
                         shape = CircleShape,
-                        ambientColor = accentEnd,
-                        spotColor = accentStart
+                        ambientColor = Color.Black.copy(alpha = 0.45f),
+                        spotColor = Color.Black.copy(alpha = 0.45f)
                     )
                     .clip(CircleShape)
                     .background(
-                        Brush.radialGradient(
-                            colors = if (checked) {
-                                listOf(Color.White, accentEnd.copy(alpha = 0.88f), accentStart.copy(alpha = 0.7f))
-                            } else {
-                                listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8))
-                            }
+                        Brush.verticalGradient(
+                            colors = listOf(thumbTopColor, thumbBottomColor)
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = if (checked) 0.85f else 0.42f),
+                        width = 0.6.dp,
+                        color = thumbRimColor,
                         shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (checked) accentStart.copy(alpha = 0.9f)
-                            else Color(0xFF334155)
-                        )
-                )
-            }
+                    )
+            )
         }
     }
 }

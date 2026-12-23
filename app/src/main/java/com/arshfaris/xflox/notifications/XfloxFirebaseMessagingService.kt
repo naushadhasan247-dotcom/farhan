@@ -67,6 +67,7 @@ class XfloxFirebaseMessagingService : FirebaseMessagingService() {
                     messageText = text
                 )
                 CallRingtoneManager.playMessageChime(applicationContext)
+                FlashAlertManager.triggerMessageFlashBurst(applicationContext)
             }
             "missed_call" -> {
                 val callId = data["callId"].orEmpty().ifBlank { System.currentTimeMillis().toString() }
@@ -92,6 +93,7 @@ class XfloxFirebaseMessagingService : FirebaseMessagingService() {
                     messageText = body
                 )
                 CallRingtoneManager.playMessageChime(applicationContext)
+                FlashAlertManager.triggerMessageFlashBurst(applicationContext)
             }
         }
     }

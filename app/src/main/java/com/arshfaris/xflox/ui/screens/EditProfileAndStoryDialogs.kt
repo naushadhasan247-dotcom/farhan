@@ -100,9 +100,8 @@ import com.arshfaris.xflox.model.bakeColorFilterToJpeg
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.HeartUserAvatar
-import com.arshfaris.xflox.ui.components.LiquidCrystalAquaticBackdrop
-import com.arshfaris.xflox.ui.components.LiquidCrystalForegroundDrips
-import com.arshfaris.xflox.ui.components.WaterColorTheme
+import com.arshfaris.xflox.ui.theme.NeonCyan
+import com.arshfaris.xflox.ui.theme.NeonMagenta
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.NeonHeartStoryFrame
 import com.arshfaris.xflox.ui.components.UserAvatar
@@ -280,29 +279,19 @@ fun EditProfileDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 28.dp),
             shape = RoundedCornerShape(26.dp),
-            color = Color(0xF0050A16),
+            color = Color(0xF0080C18),
             border = BorderStroke(
-                width = 1.dp,
+                width = 1.2.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        Color(0xAA9ECBFF),
-                        Color(0x888352FF),
-                        Color(0xAA45E6FF)
+                        NeonCyan.copy(alpha = 0.72f),
+                        Color(0xFF8B5CF6).copy(alpha = 0.55f),
+                        NeonMagenta.copy(alpha = 0.72f)
                     )
                 )
             )
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                LiquidCrystalAquaticBackdrop(
-                    modifier = Modifier.matchParentSize(),
-                    waterHeightFraction = 0.28f,
-                    dripCount = 8,
-                    fishCount = 5,
-                    showSideRails = false,
-                    colorTheme = WaterColorTheme.ROYAL_AURORA,
-                    fishSizeScale = 0.82f,
-                    intensity = 0.90f
-                )
 
                 Column(
                     modifier = Modifier
@@ -571,13 +560,6 @@ fun EditProfileDialog(
                         }
                     }
                 }
-
-                LiquidCrystalForegroundDrips(
-                    modifier = Modifier.matchParentSize(),
-                    edgeOnly = true,
-                    colorTheme = WaterColorTheme.ROYAL_AURORA,
-                    intensity = 0.80f
-                )
             }
         }
     }

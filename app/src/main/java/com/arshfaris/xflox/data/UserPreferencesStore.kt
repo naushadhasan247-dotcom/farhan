@@ -9,10 +9,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.arshfaris.xflox.model.ContactAlertStyle
+import com.arshfaris.xflox.model.ContactEdgeColorPreset
+import com.arshfaris.xflox.model.ContactVibrationPreset
 import com.arshfaris.xflox.model.UserAppPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.xfloxDataStore by preferencesDataStore(name = "xflox_user_prefs")
 
@@ -52,6 +56,11 @@ class UserPreferencesStore(private val context: Context) {
         val EMERGENCY_SHAKE_TO_HIDE_ENABLED = booleanPreferencesKey("emergency_shake_to_hide_enabled")
         val APP_DISGUISE_MODE_ID = stringPreferencesKey("app_disguise_mode_id")
         val SMART_BATTERY_SAVER_ENABLED = booleanPreferencesKey("smart_battery_saver_enabled")
+        val REELS_EDGE_GLOW_ENABLED = booleanPreferencesKey("reels_edge_glow_enabled")
+        val BEAT_REACTIVE_EDGE_GLOW_ENABLED = booleanPreferencesKey("beat_reactive_edge_glow_enabled")
+        val CALL_FLASH_ALERT_ENABLED = booleanPreferencesKey("call_flash_alert_enabled")
+        val MESSAGE_FLASH_ALERT_ENABLED = booleanPreferencesKey("message_flash_alert_enabled")
+        val CONTACT_ALERT_STYLES_JSON = stringPreferencesKey("contact_alert_styles_json")
         val LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
         val LAST_BACKUP_MESSAGE_COUNT = intPreferencesKey("last_backup_message_count")
     }
@@ -93,6 +102,11 @@ class UserPreferencesStore(private val context: Context) {
                 emergencyShakeToHideEnabled = prefs[Keys.EMERGENCY_SHAKE_TO_HIDE_ENABLED] ?: false,
                 appDisguiseModeId = prefs[Keys.APP_DISGUISE_MODE_ID] ?: "default",
                 smartBatterySaverEnabled = prefs[Keys.SMART_BATTERY_SAVER_ENABLED] ?: false,
+                reelsEdgeGlowEnabled = prefs[Keys.REELS_EDGE_GLOW_ENABLED] ?: true,
+                beatReactiveEdgeGlowEnabled = prefs[Keys.BEAT_REACTIVE_EDGE_GLOW_ENABLED] ?: true,
+                callFlashAlertEnabled = prefs[Keys.CALL_FLASH_ALERT_ENABLED] ?: true,
+                messageFlashAlertEnabled = prefs[Keys.MESSAGE_FLASH_ALERT_ENABLED] ?: true,
+                contactAlertStyles = parseContactStylesJson(prefs[Keys.CONTACT_ALERT_STYLES_JSON]),
                 lastBackupTimestampMs = prefs[Keys.LAST_BACKUP_TIMESTAMP_MS] ?: 0L,
                 lastBackupMessageCount = prefs[Keys.LAST_BACKUP_MESSAGE_COUNT] ?: 0
             )
@@ -217,6 +231,71 @@ class UserPreferencesStore(private val context: Context) {
         const val PRIVACY_SYNC_PREFS = "xflox_privacy_sync"
         const val KEY_OWNER_HIDE_NOTIFICATIONS = "owner_hide_notifications"
         const val KEY_OWNER_SHIELD_ENABLED = "owner_shield_enabled"
+        const val KEY_REELS_EDGE_GLOW = "reels_edge_glow_enabled"
+        const val KEY_BEAT_REACTIVE_EDGE_GLOW = "beat_reactive_edge_glow_enabled"
+        const val KEY_CALL_FLASH_ALERT = "call_flash_alert_enabled"
+        const val KEY_MESSAGE_FLASH_ALERT = "message_flash_alert_enabled"
+        const val KEY_CONTACT_ALERT_STYLES = "contact_alert_styles_json"
+
+        fun isReelsEdgeGlowEnabledSync(context: Context): Boolean =
+            context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_REELS_EDGE_GLOW, true)
+
+        fun isBeatReactiveEdgeGlowEnabledSync(context: Context): Boolean =
+            context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_BEAT_REACTIVE_EDGE_GLOW, true)
+
+        fun isCallFlashAlertEnabledSync(context: Context): Boolean =
+            context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_CALL_FLASH_ALERT, true)
+
+        fun isMessageFlashAlertEnabledSync(context: Context): Boolean =
+            context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MESSAGE_FLASH_ALERT, true)
+
+        fun getContactAlertStyleSync(context: Context, peerUid: String): ContactAlertStyle? {
+            if (peerUid.isBlank()) return null
+            val raw = context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_CONTACT_ALERT_STYLES, null)
+            return parseContactStylesJson(raw)[peerUid]
+        }
+
+        internal fun parseContactStylesJson(raw: String?): Map<String, ContactAlertStyle> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return try {
+                val root = JSONObject(raw)
+                val map = linkedMapOf<String, ContactAlertStyle>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val uid = keys.next()
+                    val obj = root.optJSONObject(uid) ?: continue
+                    map[uid] = ContactAlertStyle(
+                        peerUid = uid,
+                        edgeColorId = ContactEdgeColorPreset.fromId(obj.optString("edgeColorId")).id,
+                        vibrationId = ContactVibrationPreset.fromId(obj.optString("vibrationId")).id
+                    )
+                }
+                map
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
+        internal fun encodeContactStylesJson(map: Map<String, ContactAlertStyle>): String {
+            val root = JSONObject()
+            map.forEach { (uid, style) ->
+                if (uid.isNotBlank()) {
+                    root.put(
+                        uid,
+                        JSONObject().apply {
+                            put("edgeColorId", style.edgeColorId)
+                            put("vibrationId", style.vibrationId)
+                        }
+                    )
+                }
+            }
+            return root.toString()
+        }
     }
 
     suspend fun setAntiPeepCameraEnabled(enabled: Boolean) {
@@ -273,6 +352,72 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setSmartBatterySaverEnabled(enabled: Boolean) {
         context.xfloxDataStore.edit { it[Keys.SMART_BATTERY_SAVER_ENABLED] = enabled }
+    }
+
+    suspend fun setReelsEdgeGlowEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.REELS_EDGE_GLOW_ENABLED] = enabled }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_REELS_EDGE_GLOW, enabled)
+            .apply()
+    }
+
+    suspend fun setBeatReactiveEdgeGlowEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.BEAT_REACTIVE_EDGE_GLOW_ENABLED] = enabled }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BEAT_REACTIVE_EDGE_GLOW, enabled)
+            .apply()
+    }
+
+    suspend fun setCallFlashAlertEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.CALL_FLASH_ALERT_ENABLED] = enabled }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CALL_FLASH_ALERT, enabled)
+            .apply()
+    }
+
+    suspend fun setMessageFlashAlertEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.MESSAGE_FLASH_ALERT_ENABLED] = enabled }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MESSAGE_FLASH_ALERT, enabled)
+            .apply()
+    }
+
+    suspend fun setContactAlertStyle(peerUid: String, edgeColorId: String, vibrationId: String) {
+        if (peerUid.isBlank()) return
+        var encoded = ""
+        context.xfloxDataStore.edit { prefs ->
+            val current = parseContactStylesJson(prefs[Keys.CONTACT_ALERT_STYLES_JSON]).toMutableMap()
+            current[peerUid] = ContactAlertStyle(
+                peerUid = peerUid,
+                edgeColorId = ContactEdgeColorPreset.fromId(edgeColorId).id,
+                vibrationId = ContactVibrationPreset.fromId(vibrationId).id
+            )
+            encoded = encodeContactStylesJson(current)
+            prefs[Keys.CONTACT_ALERT_STYLES_JSON] = encoded
+        }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CONTACT_ALERT_STYLES, encoded)
+            .apply()
+    }
+
+    suspend fun clearContactAlertStyle(peerUid: String) {
+        if (peerUid.isBlank()) return
+        var encoded = ""
+        context.xfloxDataStore.edit { prefs ->
+            val current = parseContactStylesJson(prefs[Keys.CONTACT_ALERT_STYLES_JSON]).toMutableMap()
+            current.remove(peerUid)
+            encoded = encodeContactStylesJson(current)
+            prefs[Keys.CONTACT_ALERT_STYLES_JSON] = encoded
+        }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CONTACT_ALERT_STYLES, encoded)
+            .apply()
     }
 
     suspend fun recordBackupExport(timestampMs: Long, messageCount: Int) {

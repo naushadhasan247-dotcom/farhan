@@ -1037,149 +1037,20 @@ fun CreateScreen(
 
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CosmicBgTop)
+            .background(Color.Black)
     ) {
-        // Top Studio HUD (separated from viewfinder to prevent overlap on compact screens)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Destination Selector Pills (Feed / Reels / Story)
-            Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .border(1.dp, GlassBorderLight, RoundedCornerShape(999.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CaptureDestination.entries.forEach { dest ->
-                    val active = destination == dest
-                    val pillColor by animateColorAsState(
-                        targetValue = if (active) NeonMagenta else Color.Transparent,
-                        label = "destPill"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(pillColor)
-                            .clickable {
-                                destination = dest
-                                if (dest == CaptureDestination.REELS) {
-                                    isVideoMode = true
-                                }
-                            }
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                            .testTag("create_dest_${dest.name.lowercase()}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(0.dp)
-            ) {
-                IconButton(
-                    onClick = {
-                        flashMode = when (flashMode) {
-                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                            else -> ImageCapture.FLASH_MODE_OFF
-                        }
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("camera_flash_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .border(1.dp, GlassBorderLight, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val flashIcon = when (flashMode) {
-                            ImageCapture.FLASH_MODE_ON -> Icons.Rounded.FlashOn
-                            ImageCapture.FLASH_MODE_AUTO -> Icons.Rounded.FlashAuto
-                            else -> Icons.Rounded.FlashOff
-                        }
-                        Icon(
-                            imageVector = flashIcon,
-                            contentDescription = "Toggle flash",
-                            tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else NeonOrange,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = { useFrontCamera = !useFrontCamera },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("camera_flip_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .border(1.dp, GlassBorderLight, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cameraswitch,
-                            contentDescription = "Flip camera",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-
-                TopProfileCrownButton(
-                    onClick = onOpenProfile,
-                    testTag = "top_profile_button"
-                )
-            }
-        }
-
-        // Framed Camera Viewfinder (preserves proper aspect ratio & prevents bleed into controls)
+        // True Edge-to-Edge Full-Screen Camera Viewfinder (Reels / Story / Feed)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF060A15), Color(0xFF0B1224), Color(0xFF050811))
+                        listOf(Color(0xFF040710), Color(0xFF090F20), Color(0xFF03050B))
                     )
                 )
-                .border(1.dp, GlassBorderLight.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
                 .clipToBounds()
                 .pointerInput(selectedFilter) {
                     detectHorizontalDragGestures(
@@ -1246,7 +1117,7 @@ fun CreateScreen(
                         )
                         Text(
                             text = if (!hasCameraPermission) {
-                                "Enable Camera & Microphone permission to open live original camera preview."
+                                "Enable Camera & Microphone permission to open live full-screen camera preview."
                             } else if (isEmulatorEnv) {
                                 "Emulator virtual camera pattern hidden — pick a photo/video from Gallery to apply filters, or open on a real phone."
                             } else {
@@ -1333,117 +1204,12 @@ fun CreateScreen(
                 part1FreezeBitmap = twinPart1FreezeBitmap
             )
 
-            // Twin Clone inline controls pill
-            if (twinStage != TwinCloneStage.OFF) {
-                TwinCloneControlsBar(
-                    stage = twinStage,
-                    layout = twinLayout,
-                    onSelectLayout = { twinLayout = it },
-                    onResetPart1 = { resetTwinClonePart1() },
-                    onCloseTwin = {
-                        resetTwinClonePart1()
-                        twinStage = TwinCloneStage.OFF
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = if (isRecording) 54.dp else 12.dp)
-                )
-            }
-
-            // Compact Twin Clone & AI Magic Green Screen right-edge buttons
-            CameraProFxRail(
-                twinActive = twinStage != TwinCloneStage.OFF,
-                greenScreenActive = greenScreenMode != GreenScreenMode.OFF || showGreenScreenPicker,
-                onToggleTwin = {
-                    if (twinStage == TwinCloneStage.OFF) {
-                        twinStage = TwinCloneStage.READY_PART_1
-                        viewModel.postStatusMessage("Twin Clone ON: Record Part 1 in the highlighted half!")
-                    } else {
-                        resetTwinClonePart1()
-                        twinStage = TwinCloneStage.OFF
-                    }
-                },
-                onToggleGreenScreen = {
-                    showGreenScreenPicker = !showGreenScreenPicker
-                },
-                onOpenBeatSync = {
-                    if (!isRecording) {
-                        showBeatSyncDialog = true
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-            )
-
             if (showLiveCameraFeed && frameVerifiedReal) {
                 InstagramFilterAtmosphereOverlay(
                     filter = selectedFilter,
                     intensity = filterIntensity,
                     applyFallbackTint = false
                 )
-            }
-
-            // Status / Active Filter badge pinned cleanly inside top of viewfinder
-            if (isRecording) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, NeonDanger, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    val mins = recordingSeconds / 60
-                    val secs = recordingSeconds % 60
-                    Text(
-                        text = String.format(Locale.US, "REC • %02d:%02d", mins, secs),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = NeonDanger
-                    )
-                }
-            } else if (selectedFilter != CameraFilterPreset.ORIGINAL || (showLiveCameraFeed && frameVerifiedReal)) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp, start = 12.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (selectedFilter != CameraFilterPreset.ORIGINAL) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.56f))
-                                .border(1.dp, selectedFilter.glowAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = selectedFilter.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    if (showLiveCameraFeed && frameVerifiedReal) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.50f))
-                                .border(1.dp, GlassBorderLight, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "Original Camera",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = NeonCyan,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
             }
 
             if (isFinalizingVideo) {
@@ -1501,12 +1267,258 @@ fun CreateScreen(
             }
         }
 
-        // Bottom Filter Studio + Gallery / Shutter / Photo-Video Deck (zero overlap with viewfinder or floating dock)
+        // Top Translucent Gradient Protection + Floating Studio HUD
         Column(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                    )
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, GlassBorderLight, RoundedCornerShape(999.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CaptureDestination.entries.forEach { dest ->
+                        val active = destination == dest
+                        val pillColor by animateColorAsState(
+                            targetValue = if (active) NeonMagenta else Color.Transparent,
+                            label = "destPill"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(pillColor)
+                                .clickable {
+                                    destination = dest
+                                    if (dest == CaptureDestination.REELS) {
+                                        isVideoMode = true
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
+                                .testTag("create_dest_${dest.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = dest.label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            flashMode = when (flashMode) {
+                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                                else -> ImageCapture.FLASH_MODE_OFF
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("camera_flash_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .border(1.dp, GlassBorderLight, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val flashIcon = when (flashMode) {
+                                ImageCapture.FLASH_MODE_ON -> Icons.Rounded.FlashOn
+                                ImageCapture.FLASH_MODE_AUTO -> Icons.Rounded.FlashAuto
+                                else -> Icons.Rounded.FlashOff
+                            }
+                            Icon(
+                                imageVector = flashIcon,
+                                contentDescription = "Toggle flash",
+                                tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else NeonOrange,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { useFrontCamera = !useFrontCamera },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("camera_flip_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .border(1.dp, GlassBorderLight, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cameraswitch,
+                                contentDescription = "Flip camera",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    TopProfileCrownButton(
+                        onClick = onOpenProfile,
+                        testTag = "top_profile_button"
+                    )
+                }
+            }
+
+            // Floating Recording / Active Filter & FX Pill
+            if (isRecording) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, NeonDanger, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    val mins = recordingSeconds / 60
+                    val secs = recordingSeconds % 60
+                    Text(
+                        text = String.format(Locale.US, "REC • %02d:%02d", mins, secs),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = NeonDanger
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedFilter != CameraFilterPreset.ORIGINAL) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .border(1.dp, selectedFilter.glowAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = selectedFilter.displayName,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .border(1.dp, NeonCyan.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (showLiveCameraFeed && frameVerifiedReal) {
+                                "Full Screen • ${CameraFilterPreset.entries.size} FX"
+                            } else {
+                                "${CameraFilterPreset.entries.size} Pro Filters"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = NeonCyan,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (twinStage != TwinCloneStage.OFF) {
+                TwinCloneControlsBar(
+                    stage = twinStage,
+                    layout = twinLayout,
+                    onSelectLayout = { twinLayout = it },
+                    onResetPart1 = { resetTwinClonePart1() },
+                    onCloseTwin = {
+                        resetTwinClonePart1()
+                        twinStage = TwinCloneStage.OFF
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+        }
+
+        // Right-edge Floating Pro FX Rail (Twin Clone, AI Green Screen, Beat-Sync)
+        CameraProFxRail(
+            twinActive = twinStage != TwinCloneStage.OFF,
+            greenScreenActive = greenScreenMode != GreenScreenMode.OFF || showGreenScreenPicker,
+            onToggleTwin = {
+                if (twinStage == TwinCloneStage.OFF) {
+                    twinStage = TwinCloneStage.READY_PART_1
+                    viewModel.postStatusMessage("Twin Clone ON: Record Part 1 in the highlighted half!")
+                } else {
+                    resetTwinClonePart1()
+                    twinStage = TwinCloneStage.OFF
+                }
+            },
+            onToggleGreenScreen = {
+                showGreenScreenPicker = !showGreenScreenPicker
+            },
+            onOpenBeatSync = {
+                if (!isRecording) {
+                    showBeatSyncDialog = true
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp, bottom = 72.dp)
+        )
+
+        // Floating Bottom Filter Studio + Gallery / Shutter / Photo-Video Deck over Full-Screen Viewfinder
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.56f),
+                            Color.Black.copy(alpha = 0.84f)
+                        )
+                    )
+                )
                 .navigationBarsPadding()
-                .padding(top = 8.dp, bottom = 108.dp),
+                .padding(top = 18.dp, bottom = 106.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (selectedFilter != CameraFilterPreset.ORIGINAL) {

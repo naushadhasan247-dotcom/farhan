@@ -113,7 +113,7 @@ fun CurvedRotatingDock(
         }
     }
 
-    fun triggerTabSelectWithWaterSplash(tab: DockTab) {
+    fun triggerTabSelect(tab: DockTab) {
         splashTab = tab
         splashNonce++
         onSelectTab(tab)
@@ -126,19 +126,6 @@ fun CurvedRotatingDock(
     val inactiveSlate = Color(0xFFB3BFD4)
 
     val isSmartPowerSave = com.arshfaris.xflox.security.LocalSmartPowerSaveActive.current
-    val dockWaterClock = rememberAquaticClockState(
-        waterDurationMs = 3400,
-        dripDurationMs = 2600,
-        bubbleDurationMs = 5200,
-        fishDurationMs = 9200
-    )
-    val dockWaterTheme = when (selectedTab) {
-        DockTab.HOME -> WaterColorTheme.EMERALD_CORAL
-        DockTab.REELS -> WaterColorTheme.CRIMSON_ABYSS
-        DockTab.CREATE -> WaterColorTheme.ROYAL_AURORA
-        DockTab.CHAT -> WaterColorTheme.NEON_LAGOON
-        DockTab.PROFILE -> WaterColorTheme.ROYAL_AURORA
-    }
     val orbPulse: Float
     val orbitSpin: Float
     if (isSmartPowerSave) {
@@ -194,11 +181,11 @@ fun CurvedRotatingDock(
                             if (dragAccumulated > stepThreshold) {
                                 dragAccumulated = 0f
                                 val prev = (selectedIndex - 1 + tabs.size) % tabs.size
-                                triggerTabSelectWithWaterSplash(tabs[prev])
+                                triggerTabSelect(tabs[prev])
                             } else if (dragAccumulated < -stepThreshold) {
                                 dragAccumulated = 0f
                                 val next = (selectedIndex + 1) % tabs.size
-                                triggerTabSelectWithWaterSplash(tabs[next])
+                                triggerTabSelect(tabs[next])
                             }
                         }
                     )
@@ -304,25 +291,36 @@ fun CurvedRotatingDock(
                     cap = StrokeCap.Round
                 )
 
-                // Dark smoked frosted obsidian armored glass interior with live aquarium waves & tiny colorful fish!
+                // Deep frosted obsidian glass interior
                 drawPath(
                     path = outerArmor,
                     brush = Brush.verticalGradient(
-                        0.0f to Color(0xBD121A2C),
-                        0.45f to Color(0xC80C1424),
-                        1.0f to Color(0xDC060B16)
+                        0.0f to Color(0xD4101728),
+                        0.45f to Color(0xE00A0F1D),
+                        1.0f to Color(0xEE050811)
                     )
                 )
 
                 clipPath(outerArmor) {
-                    drawDockAquariumInterior(
-                        topY = shoulderY,
-                        bottomY = chinBottomY,
-                        waterPhase = dockWaterClock.waterPhase,
-                        fishSwimClock = dockWaterClock.fishSwimClock,
-                        dripClock = dockWaterClock.dripClock,
-                        pulse = orbPulse,
-                        theme = dockWaterTheme
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                leftNeon.copy(alpha = 0.08f * orbPulse),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.22f, shoulderY + 12.dp.toPx()),
+                            radius = w * 0.42f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                rightNeon.copy(alpha = 0.08f * orbPulse),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.78f, shoulderY + 12.dp.toPx()),
+                            radius = w * 0.42f
+                        )
                     )
                 }
 
@@ -435,14 +433,14 @@ fun CurvedRotatingDock(
                     selected = selectedTab == DockTab.HOME,
                     inactiveColor = inactiveSlate,
                     pulse = orbPulse,
-                    onClick = { triggerTabSelectWithWaterSplash(DockTab.HOME) }
+                    onClick = { triggerTabSelect(DockTab.HOME) }
                 )
                 MinimalDockNavItem(
                     tab = DockTab.REELS,
                     selected = selectedTab == DockTab.REELS,
                     inactiveColor = inactiveSlate,
                     pulse = orbPulse,
-                    onClick = { triggerTabSelectWithWaterSplash(DockTab.REELS) }
+                    onClick = { triggerTabSelect(DockTab.REELS) }
                 )
 
                 Spacer(modifier = Modifier.width(80.dp))
@@ -452,18 +450,18 @@ fun CurvedRotatingDock(
                     selected = selectedTab == DockTab.CHAT,
                     inactiveColor = inactiveSlate,
                     pulse = orbPulse,
-                    onClick = { triggerTabSelectWithWaterSplash(DockTab.CHAT) }
+                    onClick = { triggerTabSelect(DockTab.CHAT) }
                 )
                 MinimalDockNavItem(
                     tab = DockTab.PROFILE,
                     selected = selectedTab == DockTab.PROFILE,
                     inactiveColor = inactiveSlate,
                     pulse = orbPulse,
-                    onClick = { triggerTabSelectWithWaterSplash(DockTab.PROFILE) }
+                    onClick = { triggerTabSelect(DockTab.PROFILE) }
                 )
             }
 
-            // Interactive liquid water ripple & bubble splash burst when tapping Home, Reels/Video, etc.
+            // Crisp cyber neon pulse ring when tapping a dock tab (zero water/bubbles)
             if (splashProgress.value < 0.999f) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val xFrac = when (splashTab) {
@@ -478,11 +476,17 @@ fun CurvedRotatingDock(
                     } else {
                         size.height - navBarBottom.toPx() - 38.dp.toPx()
                     }
-                    drawLiquidTapSplashBurst(
-                        origin = Offset(size.width * xFrac, originY),
-                        progress = splashProgress.value,
-                        accentColor = if (splashTab == DockTab.REELS) rightNeon else leftNeon,
-                        secondaryColor = midViolet
+                    val p = splashProgress.value
+                    val fade = (1f - p).coerceIn(0f, 1f)
+                    val ringRadius = (10f + p * 34f).dp.toPx()
+                    val ringCenter = Offset(size.width * xFrac, originY)
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            listOf(leftNeon.copy(alpha = fade * 0.7f), rightNeon.copy(alpha = fade * 0.7f))
+                        ),
+                        radius = ringRadius,
+                        center = ringCenter,
+                        style = Stroke(width = (2.4f * fade).dp.toPx().coerceAtLeast(0.5f))
                     )
                 }
             }
@@ -504,7 +508,7 @@ fun CurvedRotatingDock(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { triggerTabSelectWithWaterSplash(DockTab.CREATE) }
+                    ) { triggerTabSelect(DockTab.CREATE) }
                     .semantics {
                         role = Role.Button
                         contentDescription = "Create post, reel or story"

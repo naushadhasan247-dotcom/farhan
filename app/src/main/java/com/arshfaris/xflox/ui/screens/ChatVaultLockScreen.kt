@@ -196,6 +196,8 @@ fun ChatVaultLockScreen(
             val outcome = viewModel.attemptPinUnlock(pinToVerify)
             if (outcome.success) {
                 pinInput = ""
+                feedbackMessage = null
+                isErrorFeedback = false
                 onUnlocked()
             } else {
                 pinInput = ""

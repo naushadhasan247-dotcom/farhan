@@ -30,8 +30,11 @@ enum class CaptureDestination(val label: String) {
 enum class FilterCategory(val label: String) {
     ALL("All"),
     BEAUTY("White & Beauty"),
+    CYBER_NEON("Cyber Neon"),
+    CINEMA("Cinema"),
     STUDIO("Studio"),
-    MOOD("Mood")
+    MOOD("Mood"),
+    RETRO("Retro")
 }
 
 enum class CameraFilterPreset(
@@ -350,6 +353,331 @@ enum class CameraFilterPreset(
         vignetteAlpha = 0.26f,
         previewSwatchTop = Color(0xFFE2E8F0),
         previewSwatchBottom = Color(0xFF090D16)
+    ),
+
+    // --- Additional Luminous White & Beauty ---
+    PORCELAIN(
+        displayName = "Porcelain",
+        category = FilterCategory.BEAUTY,
+        matrixValues = floatArrayOf(
+            1.21f, 0.03f, 0.04f, 0f, 22f,
+            0.03f, 1.20f, 0.05f, 0f, 20f,
+            0.04f, 0.05f, 1.26f, 0f, 26f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFFF8FA),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFDE8F3),
+        vignetteAlpha = 0.04f,
+        bloomColor = Color.White,
+        bloomAlpha = 0.22f,
+        previewSwatchTop = Color(0xFFFFFFFF),
+        previewSwatchBottom = Color(0xFFF9A8D4)
+    ),
+    CLOUD_GLOW(
+        displayName = "Cloud Glow",
+        category = FilterCategory.BEAUTY,
+        matrixValues = floatArrayOf(
+            1.15f, 0.04f, 0.05f, 0f, 24f,
+            0.04f, 1.18f, 0.05f, 0f, 24f,
+            0.06f, 0.06f, 1.26f, 0f, 30f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFEFF6FF),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFBAE6FD),
+        bloomColor = Color(0xFFF0F9FF),
+        bloomAlpha = 0.24f,
+        previewSwatchTop = Color(0xFFF8FAFC),
+        previewSwatchBottom = Color(0xFF93C5FD)
+    ),
+
+    // --- Cyber Neon & Futuristic ---
+    CYBER_PUNK(
+        displayName = "Cyber Punk",
+        category = FilterCategory.CYBER_NEON,
+        matrixValues = floatArrayOf(
+            1.28f, -0.10f, 0.20f, 0f, -6f,
+            -0.06f, 1.04f, 0.22f, 0f, 4f,
+            0.22f, 0.12f, 1.38f, 0f, 16f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFF0080),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFF00F0FF),
+        vignetteAlpha = 0.24f,
+        leakColor = Color(0xFF00F0FF),
+        leakAlpha = 0.18f,
+        previewSwatchTop = Color(0xFF00F0FF),
+        previewSwatchBottom = Color(0xFFFF007F)
+    ),
+    SYNTHWAVE(
+        displayName = "Synthwave",
+        category = FilterCategory.CYBER_NEON,
+        matrixValues = floatArrayOf(
+            1.24f, 0.02f, 0.22f, 0f, 8f,
+            -0.04f, 0.96f, 0.18f, 0f, -4f,
+            0.24f, 0.08f, 1.34f, 0f, 18f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFA855F7),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFD946EF),
+        vignetteAlpha = 0.20f,
+        leakColor = Color(0xFFFB7185),
+        leakAlpha = 0.16f,
+        previewSwatchTop = Color(0xFFEC4899),
+        previewSwatchBottom = Color(0xFF4C1D95)
+    ),
+    TOXIC_MINT(
+        displayName = "Toxic Mint",
+        category = FilterCategory.CYBER_NEON,
+        matrixValues = floatArrayOf(
+            0.86f, 0.04f, 0.06f, 0f, -4f,
+            0.08f, 1.28f, 0.12f, 0f, 12f,
+            0.04f, 0.14f, 1.18f, 0f, 8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF10B981),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFF34D399),
+        vignetteAlpha = 0.20f,
+        leakColor = Color(0xFF00F2FF),
+        leakAlpha = 0.12f,
+        previewSwatchTop = Color(0xFF6EE7B7),
+        previewSwatchBottom = Color(0xFF064E3B)
+    ),
+    ULTRA_VIOLET(
+        displayName = "Ultra Violet",
+        category = FilterCategory.CYBER_NEON,
+        matrixValues = floatArrayOf(
+            1.14f, 0.04f, 0.26f, 0f, 4f,
+            -0.02f, 0.96f, 0.16f, 0f, 2f,
+            0.22f, 0.12f, 1.42f, 0f, 22f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF7C3AED),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFA78BFA),
+        vignetteAlpha = 0.22f,
+        bloomColor = Color(0xFFDDD6FE),
+        bloomAlpha = 0.14f,
+        previewSwatchTop = Color(0xFFC4B5FD),
+        previewSwatchBottom = Color(0xFF3B0764)
+    ),
+    HOLO_PRISM(
+        displayName = "Holo Prism",
+        category = FilterCategory.CYBER_NEON,
+        matrixValues = floatArrayOf(
+            1.16f, 0.08f, 0.14f, 0f, 12f,
+            0.06f, 1.18f, 0.16f, 0f, 14f,
+            0.14f, 0.12f, 1.32f, 0f, 20f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF38BDF8),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFF67E8F9),
+        vignetteAlpha = 0.10f,
+        leakColor = Color(0xFFF472B6),
+        leakAlpha = 0.16f,
+        bloomColor = Color(0xFFE0F2FE),
+        bloomAlpha = 0.15f,
+        previewSwatchTop = Color(0xFF67E8F9),
+        previewSwatchBottom = Color(0xFFA855F7)
+    ),
+
+    // --- Cinema Looks ---
+    TEAL_ORANGE(
+        displayName = "Teal & Orange",
+        category = FilterCategory.CINEMA,
+        matrixValues = floatArrayOf(
+            1.28f, 0.06f, -0.06f, 0f, 8f,
+            0.02f, 1.08f, 0.06f, 0f, 2f,
+            -0.08f, 0.14f, 1.24f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF0EA5E9),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFFF97316),
+        vignetteAlpha = 0.24f,
+        leakColor = Color(0xFFFB923C),
+        leakAlpha = 0.12f,
+        previewSwatchTop = Color(0xFFFB923C),
+        previewSwatchBottom = Color(0xFF0F766E)
+    ),
+    MIDNIGHT_BLUE(
+        displayName = "Midnight Blue",
+        category = FilterCategory.CINEMA,
+        matrixValues = floatArrayOf(
+            0.88f, 0.02f, 0.10f, 0f, -6f,
+            0.02f, 0.98f, 0.14f, 0f, 0f,
+            0.08f, 0.16f, 1.32f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF1D4ED8),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFF60A5FA),
+        vignetteAlpha = 0.28f,
+        previewSwatchTop = Color(0xFF60A5FA),
+        previewSwatchBottom = Color(0xFF0B132B)
+    ),
+    BLOCKBUSTER(
+        displayName = "Blockbuster",
+        category = FilterCategory.CINEMA,
+        matrixValues = floatArrayOf(
+            1.24f, -0.04f, -0.04f, 0f, -4f,
+            -0.02f, 1.18f, 0.02f, 0f, -2f,
+            -0.04f, 0.06f, 1.26f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF0284C7),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFF38BDF8),
+        vignetteAlpha = 0.28f,
+        previewSwatchTop = Color(0xFFBAE6FD),
+        previewSwatchBottom = Color(0xFF111827)
+    ),
+    WARM_AMBER(
+        displayName = "Warm Amber",
+        category = FilterCategory.CINEMA,
+        matrixValues = floatArrayOf(
+            1.26f, 0.08f, 0.02f, 0f, 12f,
+            0.04f, 1.10f, 0.02f, 0f, 6f,
+            0f, 0.02f, 0.84f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF59E0B),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFBBF24),
+        vignetteAlpha = 0.20f,
+        leakColor = Color(0xFFF59E0B),
+        leakAlpha = 0.14f,
+        previewSwatchTop = Color(0xFFFCD34D),
+        previewSwatchBottom = Color(0xFF92400E)
+    ),
+    VELVET_DARK(
+        displayName = "Velvet Dark",
+        category = FilterCategory.CINEMA,
+        matrixValues = floatArrayOf(
+            1.14f, -0.04f, 0.04f, 0f, -12f,
+            -0.04f, 1.06f, 0.04f, 0f, -12f,
+            0.04f, 0.04f, 1.20f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF881337),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFB7185),
+        vignetteAlpha = 0.34f,
+        previewSwatchTop = Color(0xFFF43F5E),
+        previewSwatchBottom = Color(0xFF09050F)
+    ),
+
+    // --- Studio & Editorial Extra ---
+    CHROME_LUX(
+        displayName = "Chrome Lux",
+        category = FilterCategory.STUDIO,
+        matrixValues = floatArrayOf(
+            1.18f, 0.06f, 0.06f, 0f, 4f,
+            0.06f, 1.18f, 0.06f, 0f, 4f,
+            0.06f, 0.08f, 1.24f, 0f, 8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFE2E8F0),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFFF1F5F9),
+        vignetteAlpha = 0.16f,
+        previewSwatchTop = Color(0xFFF8FAFC),
+        previewSwatchBottom = Color(0xFF334155)
+    ),
+    EMERALD_MIST(
+        displayName = "Emerald Mist",
+        category = FilterCategory.MOOD,
+        matrixValues = floatArrayOf(
+            0.94f, 0.06f, 0.04f, 0f, 4f,
+            0.04f, 1.18f, 0.08f, 0f, 10f,
+            0.04f, 0.10f, 1.10f, 0f, 8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF059669),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFF34D399),
+        vignetteAlpha = 0.16f,
+        bloomColor = Color(0xFFD1FAE5),
+        bloomAlpha = 0.12f,
+        previewSwatchTop = Color(0xFFA7F3D0),
+        previewSwatchBottom = Color(0xFF065F46)
+    ),
+
+    // --- Retro & Analog Film ---
+    POLAROID_77(
+        displayName = "Polaroid 77",
+        category = FilterCategory.RETRO,
+        matrixValues = floatArrayOf(
+            1.10f, 0.08f, 0.02f, 0f, 14f,
+            0.04f, 1.06f, 0.06f, 0f, 10f,
+            0.02f, 0.08f, 0.90f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFEF08A),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFFDE047),
+        vignetteAlpha = 0.22f,
+        bloomColor = Color(0xFFFFFBEB),
+        bloomAlpha = 0.14f,
+        previewSwatchTop = Color(0xFFFEF08A),
+        previewSwatchBottom = Color(0xFF713F12)
+    ),
+    KODAK_GOLD(
+        displayName = "Kodak Gold",
+        category = FilterCategory.RETRO,
+        matrixValues = floatArrayOf(
+            1.22f, 0.10f, 0.02f, 0f, 10f,
+            0.06f, 1.12f, 0.02f, 0f, 6f,
+            0f, 0.04f, 0.82f, 0f, 2f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFBBF24),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFF59E0B),
+        vignetteAlpha = 0.20f,
+        leakColor = Color(0xFFFB923C),
+        leakAlpha = 0.14f,
+        previewSwatchTop = Color(0xFFFDE047),
+        previewSwatchBottom = Color(0xFFB45309)
+    ),
+    SEPIA_WASH(
+        displayName = "Sepia Wash",
+        category = FilterCategory.RETRO,
+        matrixValues = floatArrayOf(
+            0.44f, 0.72f, 0.18f, 0f, 10f,
+            0.36f, 0.64f, 0.15f, 0f, 4f,
+            0.26f, 0.50f, 0.12f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFD97706),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFFCD34D),
+        vignetteAlpha = 0.28f,
+        previewSwatchTop = Color(0xFFFDE68A),
+        previewSwatchBottom = Color(0xFF451A03)
+    ),
+    DISPOSABLE(
+        displayName = "Disposable",
+        category = FilterCategory.RETRO,
+        matrixValues = floatArrayOf(
+            1.14f, 0.04f, 0.04f, 0f, 8f,
+            0.04f, 1.16f, 0.04f, 0f, 10f,
+            0.02f, 0.08f, 0.94f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF4ADE80),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFF86EFAC),
+        vignetteAlpha = 0.24f,
+        leakColor = Color(0xFFF97316),
+        leakAlpha = 0.16f,
+        previewSwatchTop = Color(0xFF86EFAC),
+        previewSwatchBottom = Color(0xFF14532D)
     );
 
     fun scaledMatrixValues(intensity: Float = 1f): FloatArray {

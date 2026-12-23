@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -102,16 +103,17 @@ import com.arshfaris.xflox.media.WhatsAppStatusExporter
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.ReelItem
+import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.sync.NetworkGenerationTier
 import com.arshfaris.xflox.sync.StreamingProfile
+import com.arshfaris.xflox.ui.components.CosmicBackdrop
+import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
 import com.arshfaris.xflox.ui.components.DEFAULT_REACTION_EMOJIS
 import com.arshfaris.xflox.ui.components.EmojiRainBurst
 import com.arshfaris.xflox.ui.components.EmojiRainOverlay
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
-import com.arshfaris.xflox.ui.components.LiquidCrystalAquaticBackdrop
-import com.arshfaris.xflox.ui.components.LiquidCrystalForegroundDrips
 import com.arshfaris.xflox.ui.components.MxGestureHudPill
 import com.arshfaris.xflox.ui.components.PocketBlackoutOverlay
 import com.arshfaris.xflox.ui.components.ReactionPickerStrip
@@ -119,7 +121,6 @@ import com.arshfaris.xflox.ui.components.ReelsHandsFreeController
 import com.arshfaris.xflox.ui.components.Speed2xHudBadge
 import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.UserAvatar
-import com.arshfaris.xflox.ui.components.WaterColorTheme
 import com.arshfaris.xflox.ui.components.WhatsAppExportProgressPill
 import com.arshfaris.xflox.ui.components.ZenModeExitPill
 import com.arshfaris.xflox.ui.components.applyWindowBrightness
@@ -127,6 +128,7 @@ import com.arshfaris.xflox.ui.components.resetWindowBrightness
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
+import com.arshfaris.xflox.ui.theme.NeonViolet
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.theme.XfloxPrimaryButtonGradient
@@ -215,6 +217,7 @@ fun ReelsScreen(
     DisposableEffect(Unit) {
         ReelsOfflineCacheManager.refreshCount(context)
         onDispose {
+            BeatAudioReactiveEngine.release()
             ReelsPlayerPool.releaseAll()
             resetWindowBrightness(activity)
             onImmersiveChromeHiddenChanged(false)
@@ -280,44 +283,52 @@ fun ReelsScreen(
             }
     ) {
         if (reels.isEmpty()) {
-            if (!isInPipMode) {
-                LiquidCrystalAquaticBackdrop(
-                    waterHeightFraction = 0.28f,
-                    dripCount = 10,
-                    fishCount = 9,
-                    bubbleCount = 16,
-                    showSideRails = true,
-                    fullHeightWater = true,
-                    sideStreams = true,
-                    colorTheme = WaterColorTheme.CRIMSON_ABYSS,
-                    fishSizeScale = 1.06f,
-                    intensity = 0.98f
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderBrush = Brush.linearGradient(listOf(NeonCyan, NeonViolet, NeonMagenta))
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = NeonMagenta,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text(
-                            text = "No Reels Published Yet",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .shadow(16.dp, CircleShape, ambientColor = NeonCyan, spotColor = NeonMagenta)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF17223B), Color(0xFF0A0F1D))
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.6.dp,
+                                        brush = Brush.linearGradient(listOf(NeonCyan, NeonMagenta)),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                            Text(
+                                text = "No Reels Published Yet",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
                         Text(
                             text = "No reels yet",
                             style = MaterialTheme.typography.bodyMedium,
@@ -347,6 +358,7 @@ fun ReelsScreen(
                         }
                     }
                 }
+            }
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { reels.size })
@@ -548,9 +560,15 @@ fun ReelsScreen(
             ) {
                 Surface(
                     onClick = onBackHome,
-                    modifier = Modifier.testTag("reels_back_button"),
+                    modifier = Modifier
+                        .shadow(12.dp, RoundedCornerShape(24.dp), ambientColor = NeonCyan, spotColor = NeonMagenta)
+                        .testTag("reels_back_button"),
                     shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.55f)
+                    color = Color(0xCC090E1B),
+                    border = BorderStroke(
+                        width = 1.2.dp,
+                        brush = Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.85f), NeonMagenta.copy(alpha = 0.85f)))
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -560,7 +578,7 @@ fun ReelsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back to Home",
-                            tint = Color.White,
+                            tint = NeonCyan,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -581,17 +599,18 @@ fun ReelsScreen(
                         cachedOfflineCount = cachedReelCount
                     )
 
-                    IconButton(
+                    CyberFloating3DOrbButton(
                         onClick = onOpenCreate,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .testTag("reels_create_shortcut")
+                        orbSize = 42.dp,
+                        ringStart = NeonCyan,
+                        ringEnd = NeonMagenta,
+                        testTag = "reels_create_shortcut"
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Create Reel",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -634,16 +653,7 @@ fun ReelsScreen(
             )
         }
 
-        // Flowing liquid aqua streams along edges (disabled in PiP / Zen / Pocket for zero distraction & battery save)
-        if (!hideChrome) {
-            LiquidCrystalForegroundDrips(
-                edgeOnly = true,
-                showSideStreams = true,
-                showEdgeBubbles = true,
-                colorTheme = WaterColorTheme.CRIMSON_ABYSS,
-                intensity = 0.92f
-            )
-        }
+        // Clean deep obsidian Reels viewport without aquatic/drip overlays
 
         // WhatsApp Status export progress indicator
         whatsappExportStatus?.let { status ->
@@ -902,6 +912,18 @@ private fun ReelVideoPage(
                 pooledAudio?.player?.playWhenReady = isActive && !effectivePaused
             }
 
+            LaunchedEffect(isActive, effectivePaused, pooledVideo, pooledAudio) {
+                if (isActive) {
+                    val sessionId = pooledAudio?.player?.audioSessionId?.takeIf { it > 0 }
+                        ?: pooledVideo.player.audioSessionId
+                    BeatAudioReactiveEngine.updatePlaybackState(
+                        context = context,
+                        audioSessionId = sessionId,
+                        isPlaying = !effectivePaused
+                    )
+                }
+            }
+
             DisposableEffect(pooledVideo, pooledAudio) {
                 onDispose {
                     ReelsPlayerPool.recycle(pooledVideo)
@@ -979,113 +1001,168 @@ private fun ReelVideoPage(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(
+                    // Sleek Frosted Dark-Glass Card for Author, Filter, Caption & Music
+                    GlassCard(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        cornerRadius = 20.dp,
+                        borderBrush = Brush.linearGradient(
+                            listOf(
+                                NeonCyan.copy(alpha = 0.72f),
+                                NeonViolet.copy(alpha = 0.45f),
+                                NeonMagenta.copy(alpha = 0.72f)
+                            )
+                        )
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenAuthorProfile)
-                                    .padding(end = 6.dp, top = 2.dp, bottom = 2.dp)
-                                    .testTag("reel_author_${reel.authorUid}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                UserAvatar(
-                                    photoUrl = reel.authorPhotoUrl,
-                                    displayName = reel.authorName,
-                                    size = 42.dp
-                                )
-                                Text(
-                                    text = reel.authorName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
-                            }
-                            if (!isOwnReel) {
-                                FollowActionButton(
-                                    status = followStatus,
-                                    onClick = onToggleFollow,
-                                    testTag = "reel_follow_${reel.authorUid}"
-                                )
-                            }
-                        }
-
-                        if (reelFilter != CameraFilterPreset.ORIGINAL) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                                    .border(1.dp, reelFilter.glowAccent.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = reelFilter.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = reelFilter.glowAccent
-                                )
-                            }
-                        }
-
-                        if (reel.caption.isNotBlank()) {
-                            Text(
-                                text = reel.caption,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                        }
-
-                        if (hasMusic) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color.Black.copy(alpha = 0.62f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta))
-                                )
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(onClick = onOpenAuthorProfile)
+                                        .padding(end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                        .testTag("reel_author_${reel.authorUid}"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MusicNote,
-                                        contentDescription = "Reel audio",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = 1.8.dp,
+                                                brush = Brush.sweepGradient(listOf(NeonCyan, NeonViolet, NeonMagenta, NeonCyan)),
+                                                shape = CircleShape
+                                            )
+                                            .padding(2.5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = reel.authorPhotoUrl,
+                                            displayName = reel.authorName,
+                                            size = 38.dp
+                                        )
+                                    }
                                     Text(
-                                        text = listOfNotNull(
-                                            reel.musicTitle.ifBlank { "Original Music" },
-                                            reel.musicArtist.takeIf { it.isNotBlank() }
-                                        ).joinToString(" • "),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        text = reel.authorName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (!isOwnReel) {
+                                    FollowActionButton(
+                                        status = followStatus,
+                                        onClick = onToggleFollow,
+                                        testTag = "reel_follow_${reel.authorUid}"
+                                    )
+                                }
+                            }
+
+                            if (reelFilter != CameraFilterPreset.ORIGINAL) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xCC0A101F))
+                                        .border(1.dp, reelFilter.glowAccent.copy(alpha = 0.8f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = reelFilter.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = reelFilter.glowAccent
+                                    )
+                                }
+                            }
+
+                            if (reel.caption.isNotBlank()) {
+                                Text(
+                                    text = reel.caption,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (hasMusic) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xCC080D1B),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta))
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = "Reel audio",
+                                            tint = NeonCyan,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                reel.musicTitle.ifBlank { "Original Music" },
+                                                reel.musicArtist.takeIf { it.isNotBlank() }
+                                            ).joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Right Action Rail (Likes + Emoji Rain, Save, WhatsApp Status 'X Flox', Auto-Scroll, Zen, Pocket)
+                    // Right Action Rail: Floating 3D Neon Frosted-Glass Orbs (Likes + Emoji Rain, Save, WhatsApp 'X Flox', Auto-Scroll, Pocket, Zen)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
+                                .shadow(
+                                    elevation = if (isLiked) 16.dp else 10.dp,
+                                    shape = CircleShape,
+                                    ambientColor = NeonMagenta,
+                                    spotColor = NeonCyan
+                                )
                                 .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = if (isLiked) {
+                                            listOf(NeonMagenta.copy(alpha = 0.42f), Color(0xEC160C24), NeonCyan.copy(alpha = 0.20f))
+                                        } else {
+                                            listOf(Color(0xF01C253D), Color(0xEE0C1222), Color(0xF5070B14))
+                                        }
+                                    )
+                                )
+                                .border(
+                                    width = if (isLiked) 1.65.dp else 1.3.dp,
+                                    brush = Brush.linearGradient(
+                                        listOf(NeonMagenta, Color.White.copy(alpha = 0.65f), NeonCyan)
+                                    ),
+                                    shape = CircleShape
+                                )
                                 .semantics { contentDescription = "Like reel, long press for Emoji Rain reactions" }
                                 .combinedClickable(
                                     role = Role.Button,
@@ -1098,101 +1175,112 @@ private fun ReelVideoPage(
                                 .testTag("reel_like_${reel.id}"),
                             contentAlignment = Alignment.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 2.dp)
+                                    .size(width = 26.dp, height = 10.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent))
+                                    )
+                            )
                             Icon(
                                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = "Like reel",
                                 tint = if (isLiked) NeonMagenta else Color.White,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(25.dp)
                             )
                         }
                         if (showLikeCount) {
                             Text(
                                 text = reel.likes.size.toString(),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
                         }
 
-                        IconButton(
+                        CyberFloating3DOrbButton(
                             onClick = onToggleSave,
-                            modifier = Modifier.testTag("reel_save_${reel.id}")
+                            orbSize = 44.dp,
+                            ringStart = NeonCyan,
+                            ringEnd = NeonViolet,
+                            isActive = isSaved,
+                            testTag = "reel_save_${reel.id}"
                         ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                 contentDescription = if (isSaved) "Remove saved reel" else "Save reel",
-                                tint = if (isSaved) Color(0xFF00F2FF) else Color.White,
-                                modifier = Modifier.size(25.dp)
+                                tint = if (isSaved) NeonCyan else Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
 
                         // 1-Tap WhatsApp Status share with 'X Flox' watermark & auto 30s split
-                        IconButton(
+                        CyberFloating3DOrbButton(
                             onClick = onShareWhatsAppStatus,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF25D366).copy(alpha = 0.22f))
-                                .border(1.dp, Color(0xFF25D366).copy(alpha = 0.72f), CircleShape)
-                                .testTag("reel_whatsapp_share_${reel.id}")
+                            orbSize = 44.dp,
+                            ringStart = Color(0xFF25D366),
+                            ringEnd = NeonCyan,
+                            isActive = true,
+                            testTag = "reel_whatsapp_share_${reel.id}"
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = "Share to WhatsApp Status with X Flox watermark",
-                                tint = Color(0xFF25D366),
-                                modifier = Modifier.size(22.dp)
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(21.dp)
                             )
                         }
 
                         // Auto-Scroll Mode toggle
-                        IconButton(
+                        CyberFloating3DOrbButton(
                             onClick = onToggleAutoScroll,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(
-                                    if (autoScrollEnabled) Color(0xFF00F5A0).copy(alpha = 0.25f)
-                                    else Color.Black.copy(alpha = 0.35f)
-                                )
-                                .testTag("reel_autoscroll_toggle")
+                            orbSize = 44.dp,
+                            ringStart = Color(0xFF00F5A0),
+                            ringEnd = NeonCyan,
+                            isActive = autoScrollEnabled,
+                            testTag = "reel_autoscroll_toggle"
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwipeUp,
                                 contentDescription = if (autoScrollEnabled) "Disable Auto-Scroll" else "Enable Auto-Scroll",
-                                tint = if (autoScrollEnabled) Color(0xFF00F5A0) else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(22.dp)
+                                tint = if (autoScrollEnabled) Color(0xFF00F5A0) else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(21.dp)
                             )
                         }
 
                         // Screen-Off Audio (Pocket) Mode toggle
-                        IconButton(
+                        CyberFloating3DOrbButton(
                             onClick = onTogglePocketMode,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(
-                                    if (pocketModeEnabled) NeonCyan.copy(alpha = 0.25f)
-                                    else Color.Black.copy(alpha = 0.35f)
-                                )
-                                .testTag("reel_pocket_mode_toggle")
+                            orbSize = 44.dp,
+                            ringStart = NeonCyan,
+                            ringEnd = NeonMagenta,
+                            isActive = pocketModeEnabled,
+                            testTag = "reel_pocket_mode_toggle"
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Headphones,
                                 contentDescription = "Pocket audio-only mode",
-                                tint = if (pocketModeEnabled) NeonCyan else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(22.dp)
+                                tint = if (pocketModeEnabled) NeonCyan else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(21.dp)
                             )
                         }
 
                         // Clean Screen (Zen Mode) toggle
-                        IconButton(
+                        CyberFloating3DOrbButton(
                             onClick = onToggleZenMode,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .testTag("reel_zen_mode_toggle")
+                            orbSize = 44.dp,
+                            ringStart = NeonViolet,
+                            ringEnd = NeonMagenta,
+                            isActive = zenModeEnabled,
+                            testTag = "reel_zen_mode_toggle"
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.VisibilityOff,
                                 contentDescription = if (zenModeEnabled) "Exit Zen mode" else "Clean Screen Zen mode",
-                                tint = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(21.dp)
+                                tint = if (zenModeEnabled) NeonMagenta else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

@@ -56,8 +56,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthScreen(
     onGoogleAuthSuccess: () -> Unit,
-    onSupabaseAuthSuccess: (SupabaseSession) -> Unit,
-    onLivePreviewClick: (() -> Unit)? = null
+    onSupabaseAuthSuccess: (SupabaseSession) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -191,7 +190,6 @@ fun AuthScreen(
                 )
             }
         },
-        onLivePreviewClick = onLivePreviewClick,
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
         errorMessage = errorMessage
@@ -572,7 +570,6 @@ fun XfloxAuthScreen(
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
     onBiometricClick: () -> Unit = {},
-    onLivePreviewClick: (() -> Unit)? = null,
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
     errorMessage: String? = null
@@ -584,7 +581,6 @@ fun XfloxAuthScreen(
         onBiometricClick = onBiometricClick,
         onCreateAccountClick = onCreateAccountClick,
         onForgotPasswordClick = onForgotPasswordClick,
-        onLivePreviewClick = onLivePreviewClick,
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
         errorMessage = errorMessage

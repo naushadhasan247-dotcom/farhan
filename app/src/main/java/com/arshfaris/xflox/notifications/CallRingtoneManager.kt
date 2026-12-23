@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.arshfaris.xflox.data.UserPreferencesStore
+import com.arshfaris.xflox.model.ContactAlertStyle
+import com.arshfaris.xflox.model.ContactVibrationPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +35,12 @@ object CallRingtoneManager {
     private val soundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Synchronized
-    fun startRinging(context: Context, callId: String) {
+    fun startRinging(
+        context: Context,
+        callId: String,
+        callerUid: String = "",
+        styleOverride: ContactAlertStyle? = null
+    ) {
         if (activeCallId == callId && (mediaPlayer?.isPlaying == true || fallbackRingtone?.isPlaying == true)) {
             return
         }
@@ -82,7 +90,9 @@ object CallRingtoneManager {
             }
         }
 
-        startVibration(appCtx)
+        val style = styleOverride ?: UserPreferencesStore.getContactAlertStyleSync(appCtx, callerUid)
+        val vibPreset = ContactVibrationPreset.fromId(style?.vibrationId)
+        startVibration(appCtx, vibPreset.callPattern)
     }
 
     @Synchronized
@@ -113,8 +123,14 @@ object CallRingtoneManager {
     /**
      * Plays a crisp dual-pulse "ton-ton" message arrival chime.
      */
-    fun playMessageChime(context: Context) {
+    fun playMessageChime(
+        context: Context,
+        senderUid: String = "",
+        styleOverride: ContactAlertStyle? = null
+    ) {
         val appCtx = context.applicationContext
+        val style = styleOverride ?: UserPreferencesStore.getContactAlertStyleSync(appCtx, senderUid)
+        val vibPreset = ContactVibrationPreset.fromId(style?.vibrationId)
         chimeJob?.cancel()
         chimeJob = soundScope.launch {
             var playedTone = false
@@ -142,8 +158,12 @@ object CallRingtoneManager {
                 } catch (_: Throwable) {
                 }
             }
-            pulseShortVibration(appCtx)
+            pulseShortVibration(appCtx, vibPreset.messagePattern)
         }
+    }
+
+    fun previewCustomVibration(context: Context, preset: ContactVibrationPreset) {
+        pulseShortVibration(context.applicationContext, preset.messagePattern)
     }
 
     private fun resolveVibrator(context: Context): Vibrator? = try {
@@ -158,11 +178,13 @@ object CallRingtoneManager {
         null
     }
 
-    private fun startVibration(context: Context) {
+    private fun startVibration(
+        context: Context,
+        pattern: LongArray = ContactVibrationPreset.DEFAULT.callPattern
+    ) {
         try {
             val vibrator = resolveVibrator(context) ?: return
             if (!vibrator.hasVibrator()) return
-            val pattern = longArrayOf(0L, 650L, 450L, 650L, 900L)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0))
             } else {
@@ -180,11 +202,13 @@ object CallRingtoneManager {
         }
     }
 
-    private fun pulseShortVibration(context: Context) {
+    private fun pulseShortVibration(
+        context: Context,
+        pattern: LongArray = ContactVibrationPreset.DEFAULT.messagePattern
+    ) {
         try {
             val vibrator = resolveVibrator(context) ?: return
             if (!vibrator.hasVibrator()) return
-            val pattern = longArrayOf(0L, 70L, 90L, 70L)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {

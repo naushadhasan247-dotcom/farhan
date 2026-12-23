@@ -116,9 +116,6 @@ import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
-import com.arshfaris.xflox.ui.components.LiquidCrystalAquaticBackdrop
-import com.arshfaris.xflox.ui.components.LiquidCrystalForegroundDrips
-import com.arshfaris.xflox.ui.components.WaterColorTheme
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -163,6 +160,7 @@ fun HomeScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
+    val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -173,6 +171,7 @@ fun HomeScreen(
     var bannerAdLoaded by remember(selectedAdNetwork) { mutableStateOf(false) }
     var inspectedUserUid by remember { mutableStateOf<String?>(null) }
     var pendingUnfollowUser by remember { mutableStateOf<UserProfile?>(null) }
+    var showLiveRoomsSheet by remember { mutableStateOf(false) }
 
     val otherUsers = remember(allUsers, currentUser.uid, searchQuery, prefs.mutedUids, prefs.hiddenWords) {
         allUsers
@@ -268,20 +267,6 @@ fun HomeScreen(
                 radius = w * 0.82f
             )
         }
-
-        // Full-screen crystal-clear flowing water, rising bubbles, side streams & mini swimming fish behind Home Feed
-        LiquidCrystalAquaticBackdrop(
-            waterHeightFraction = 0.25f,
-            dripCount = 10,
-            fishCount = 9,
-            bubbleCount = 16,
-            showSideRails = true,
-            fullHeightWater = true,
-            sideStreams = true,
-            colorTheme = WaterColorTheme.EMERALD_CORAL,
-            fishSizeScale = 1.05f,
-            intensity = 0.98f
-        )
 
         LazyColumn(
             modifier = Modifier
@@ -605,15 +590,17 @@ fun HomeScreen(
                 }
             }
 
-            // 4. LOWER INNOVATIVE MODULE: LIVE MATRIX Symmetrical Holographic Oscilloscope
+            // 4. LOWER INNOVATIVE MODULE: LIVE MATRIX Symmetrical Holographic Oscilloscope & Live Rooms
             item {
                 LiveMatrixWaveModule(
-                    onlineCount = connectedCount,
+                    onlineCount = if (liveRooms.isNotEmpty()) {
+                        liveRooms.sumOf { it.participants.size.coerceAtLeast(1) }
+                    } else {
+                        connectedCount
+                    },
                     mutualCount = mutualCount,
                     wavePhase = wavePhase,
-                    onJoinClick = {
-                        if (mutualCount > 0) onOpenChatTab() else onOpenReels()
-                    }
+                    onJoinClick = { showLiveRoomsSheet = true }
                 )
             }
 
@@ -701,15 +688,6 @@ fun HomeScreen(
                 }
             }
         }
-
-        // Flowing liquid aqua streams, rising bubbles & falling glass drops along both sides of Home Feed
-        LiquidCrystalForegroundDrips(
-            edgeOnly = true,
-            showSideStreams = true,
-            showEdgeBubbles = true,
-            colorTheme = WaterColorTheme.EMERALD_CORAL,
-            intensity = 0.90f
-        )
     }
 
     if (showStoryCreator) {
@@ -747,6 +725,13 @@ fun HomeScreen(
                 savingPostTarget = null
             },
             onDismiss = { savingPostTarget = null }
+        )
+    }
+
+    if (showLiveRoomsSheet) {
+        LiveRoomsModalSheet(
+            viewModel = viewModel,
+            onDismiss = { showLiveRoomsSheet = false }
         )
     }
 

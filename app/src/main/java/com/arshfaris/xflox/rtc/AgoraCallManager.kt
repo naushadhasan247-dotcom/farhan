@@ -26,10 +26,12 @@ data class AgoraCallUiState(
     val isEngineReady: Boolean = false,
     val isJoined: Boolean = false,
     val remoteUid: Int? = null,
+    val remoteUids: Set<Int> = emptySet(),
     val isMuted: Boolean = false,
     val isCameraOff: Boolean = true,
     val isSpeakerOn: Boolean = true,
     val isFrontCamera: Boolean = true,
+    val isDualCameraEnabled: Boolean = false,
     val isScreenSharing: Boolean = false,
     val isLowBitrateMode: Boolean = false,
     val voiceChangerPreset: AgoraVoiceChangerPreset = AgoraVoiceChangerPreset.NORMAL,
@@ -55,8 +57,10 @@ class AgoraCallManager(private val context: Context) {
 
         override fun onUserJoined(uid: Int, elapsed: Int) {
             _state.update {
+                val updated = it.remoteUids + uid
                 it.copy(
                     remoteUid = uid,
+                    remoteUids = updated,
                     statusNote = "Live"
                 )
             }
@@ -64,9 +68,11 @@ class AgoraCallManager(private val context: Context) {
 
         override fun onUserOffline(uid: Int, reason: Int) {
             _state.update {
+                val remaining = it.remoteUids - uid
                 it.copy(
-                    remoteUid = null,
-                    statusNote = "Peer left the call"
+                    remoteUid = remaining.firstOrNull(),
+                    remoteUids = remaining,
+                    statusNote = if (remaining.isEmpty()) "Peer left" else "Live"
                 )
             }
         }
@@ -193,9 +199,23 @@ class AgoraCallManager(private val context: Context) {
         _state.update { it.copy(isCameraOff = nextCameraOff) }
     }
 
+    fun joinRoomChannel(channelName: String, isVideo: Boolean, localUidSeed: String) {
+        joinCall(channelName = channelName, isVideo = isVideo, localUidSeed = localUidSeed)
+        _state.update {
+            it.copy(
+                isSpeakerOn = true,
+                statusNote = if (isVideo) "Live Video Room" else "Live Audio Room"
+            )
+        }
+    }
+
     fun switchCamera() {
         rtcEngine?.switchCamera()
         _state.update { it.copy(isFrontCamera = !it.isFrontCamera) }
+    }
+
+    fun toggleDualCamera() {
+        _state.update { it.copy(isDualCameraEnabled = !it.isDualCameraEnabled) }
     }
 
     fun toggleSpeaker() {

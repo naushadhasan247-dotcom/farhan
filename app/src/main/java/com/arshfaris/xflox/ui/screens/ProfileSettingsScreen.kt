@@ -56,7 +56,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
@@ -132,9 +134,7 @@ import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
-import com.arshfaris.xflox.ui.components.LiquidCrystalAquaticBackdrop
-import com.arshfaris.xflox.ui.components.LiquidCrystalForegroundDrips
-import com.arshfaris.xflox.ui.components.WaterColorTheme
+import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
@@ -188,6 +188,8 @@ fun ProfileSettingsScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showStoryCreator by remember { mutableStateOf(false) }
     var showCloseFriendsDialog by remember { mutableStateOf(false) }
+    var showVipAlertsSheet by remember { mutableStateOf(false) }
+    var vipPickerTarget by remember { mutableStateOf<com.arshfaris.xflox.model.UserProfile?>(null) }
     var showVaultSettings by remember { mutableStateOf(false) }
     var showSecretMediaVault by remember { mutableStateOf(false) }
     var showAppDisguiseDialog by remember { mutableStateOf(false) }
@@ -289,22 +291,7 @@ fun ProfileSettingsScreen(
         context.startActivity(Intent.createChooser(sendIntent, "Share X Flox Profile"))
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Pinned full-screen crystal-clear liquid water, caustics, side streams, bubbles, drips & swimming mini fish
-        val activeWaterTheme = if (showAllSettings) WaterColorTheme.NEON_LAGOON else WaterColorTheme.ROYAL_AURORA
-        LiquidCrystalAquaticBackdrop(
-            waterHeightFraction = if (showAllSettings) 0.27f else 0.24f,
-            dripCount = if (showAllSettings) 12 else 10,
-            fishCount = 9,
-            bubbleCount = 18,
-            showSideRails = true,
-            fullHeightWater = true,
-            sideStreams = true,
-            colorTheme = activeWaterTheme,
-            fishSizeScale = 1.08f,
-            intensity = if (showAllSettings) 1.0f else 0.96f
-        )
-
+    CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1101,6 +1088,90 @@ fun ProfileSettingsScreen(
                 }
             }
 
+            // SMART LIGHTING & FLASH ALERTS (Front Edge Glow + Rear LED Flash)
+            val showReelsEdgeGlowRow = matchesQuery(
+                "Reels Edge Glow",
+                "neon cyan magenta front screen edge lighting border reels calls messages glow"
+            )
+            val showCallFlashRow = matchesQuery(
+                "Call Flash Alert",
+                "rear camera flashlight led blink incoming call alert"
+            )
+            val showMessageFlashRow = matchesQuery(
+                "Message Flash Alert",
+                "rear camera flashlight led 3 blink burst new message notification"
+            )
+            val showBeatReactiveRow = matchesQuery(
+                "Beat-Reactive Edge Glow",
+                "music beat audio visualizer edge lighting pulse reels"
+            )
+            val showVipFriendsRow = matchesQuery(
+                "VIP Friend Light & Vibe",
+                "custom friend edge color vibration alert call message"
+            )
+            if (showReelsEdgeGlowRow || showBeatReactiveRow || showCallFlashRow || showMessageFlashRow || showVipFriendsRow) {
+                SettingsSectionCard(title = "SMART LIGHTING & FLASH ALERTS", accent = NeonCyan) {
+                    if (showReelsEdgeGlowRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Reels Edge Glow",
+                            subtitle = "Sleek neon cyan & magenta border on Reels, calls & messages",
+                            checked = prefs.reelsEdgeGlowEnabled,
+                            accent = if (prefs.reelsEdgeGlowEnabled) NeonCyan else TextSecondary,
+                            testTag = "settings_reels_edge_glow",
+                            onCheckedChange = { viewModel.setReelsEdgeGlowEnabled(it) }
+                        )
+                    }
+                    if (showReelsEdgeGlowRow && (showBeatReactiveRow || showCallFlashRow || showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
+                    if (showBeatReactiveRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = "Beat-Reactive Edge Glow",
+                            subtitle = "Sync neon screen border pulse to Reels & music audio beats",
+                            checked = prefs.beatReactiveEdgeGlowEnabled,
+                            accent = if (prefs.beatReactiveEdgeGlowEnabled) NeonViolet else TextSecondary,
+                            testTag = "settings_beat_reactive_edge_glow",
+                            onCheckedChange = { viewModel.setBeatReactiveEdgeGlowEnabled(it) }
+                        )
+                    }
+                    if (showBeatReactiveRow && (showCallFlashRow || showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
+                    if (showCallFlashRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.FlashOn,
+                            title = "Call Flash Alert",
+                            subtitle = "Rapidly blink rear LED flash during incoming calls until answered",
+                            checked = prefs.callFlashAlertEnabled,
+                            accent = if (prefs.callFlashAlertEnabled) NeonMagenta else TextSecondary,
+                            testTag = "settings_call_flash_alert",
+                            onCheckedChange = { viewModel.setCallFlashAlertEnabled(it) }
+                        )
+                    }
+                    if (showCallFlashRow && (showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
+                    if (showMessageFlashRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Message Flash Alert",
+                            subtitle = "Quick 3-flash rear LED burst on new messages (never on Reels)",
+                            checked = prefs.messageFlashAlertEnabled,
+                            accent = if (prefs.messageFlashAlertEnabled) NeonMint else TextSecondary,
+                            testTag = "settings_message_flash_alert",
+                            onCheckedChange = { viewModel.setMessageFlashAlertEnabled(it) }
+                        )
+                    }
+                    if (showMessageFlashRow && showVipFriendsRow) SettingsRowDivider()
+                    if (showVipFriendsRow) {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Vibration,
+                            title = "VIP Friend Light & Vibe",
+                            subtitle = "${prefs.contactAlertStyles.size} custom friend alerts configured",
+                            accent = NeonMagenta,
+                            testTag = "settings_vip_friend_alerts",
+                            onClick = { showVipAlertsSheet = true }
+                        )
+                    }
+                }
+            }
+
             // APPEARANCE & CUSTOM THEMES
             val showThemeRow = matchesQuery(
                 "Dark Neon Themes",
@@ -1746,15 +1817,6 @@ fun ProfileSettingsScreen(
             }
         }
         }
-
-        // Foreground flowing side water streams, trickling glass drops & edge bubbles visible while scrolling Settings/Profile
-        LiquidCrystalForegroundDrips(
-            edgeOnly = true,
-            showSideStreams = true,
-            showEdgeBubbles = true,
-            colorTheme = if (showAllSettings) WaterColorTheme.NEON_LAGOON else WaterColorTheme.ROYAL_AURORA,
-            intensity = if (showAllSettings) 0.92f else 0.80f
-        )
     }
 
     if (showEditDialog) {
@@ -1918,6 +1980,108 @@ fun ProfileSettingsScreen(
                     Text("Done", color = NeonCyan)
                 }
             }
+        )
+    }
+    if (showVipAlertsSheet) {
+        val candidateUsers = remember(allUsers, profile.uid) {
+            allUsers.filter { it.uid != profile.uid && !it.isSuspended }
+        }
+        AlertDialog(
+            onDismissRequest = { showVipAlertsSheet = false },
+            containerColor = com.arshfaris.xflox.ui.theme.GlassSurfaceElevated,
+            title = {
+                Column {
+                    Text("VIP Friend Light & Vibe", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Set custom edge light colors & vibrations per friend",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonCyan
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (candidateUsers.isEmpty()) {
+                        Text(
+                            text = "No friends available yet",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    } else {
+                        candidateUsers.forEach { friend ->
+                            val style = prefs.contactAlertStyles[friend.uid]
+                            val edgePreset = style?.let { com.arshfaris.xflox.model.ContactEdgeColorPreset.fromId(it.edgeColorId) }
+                            val vibPreset = style?.let { com.arshfaris.xflox.model.ContactVibrationPreset.fromId(it.vibrationId) }
+                            val borderTint = edgePreset?.let { Color(it.primaryArgb.toInt()) } ?: GlassBorderLight.copy(alpha = 0.35f)
+                            Surface(
+                                onClick = { vipPickerTarget = friend },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (style != null) borderTint.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, borderTint),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    UserAvatar(photoUrl = friend.photoUrl, displayName = friend.displayName, size = 36.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = friend.displayName.ifBlank { "X Flox User" },
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (edgePreset != null && vibPreset != null) {
+                                                "${edgePreset.label} • ${vibPreset.label}"
+                                            } else {
+                                                "Standard alert • Tap to customize"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (edgePreset != null) borderTint else TextSecondary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Customize alert",
+                                        tint = if (edgePreset != null) borderTint else TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVipAlertsSheet = false }) {
+                    Text("Done", color = NeonCyan)
+                }
+            }
+        )
+    }
+    val vipTarget = vipPickerTarget
+    if (vipTarget != null) {
+        ContactAlertStyleDialog(
+            peerName = vipTarget.displayName.ifBlank { "Friend" },
+            currentStyle = prefs.contactAlertStyles[vipTarget.uid],
+            onSave = { edgeColorId, vibrationId ->
+                viewModel.setContactAlertStyle(vipTarget.uid, edgeColorId, vibrationId)
+                vipPickerTarget = null
+            },
+            onReset = {
+                viewModel.clearContactAlertStyle(vipTarget.uid)
+                vipPickerTarget = null
+            },
+            onDismiss = { vipPickerTarget = null }
         )
     }
     val sheet = activeSheet

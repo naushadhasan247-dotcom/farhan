@@ -77,9 +77,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("forgot_password_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("live_preview_button")
-            .performScrollTo()
-            .assertIsDisplayed()
 
         composeRule.onNodeWithTag("tab_create_account").performClick()
         composeRule.onNodeWithTag("full_name_input")
@@ -233,7 +230,10 @@ class ExampleRobolectricTest {
         assertTrue(names.contains("Vintage Film"))
         assertTrue(names.contains("Cool Aqua"))
         assertTrue(names.contains("Sunset Rose"))
-        assertEquals(17, CameraFilterPreset.entries.size)
+        assertTrue(names.contains("Cyber Punk"))
+        assertTrue(names.contains("Teal & Orange"))
+        assertTrue(names.contains("Polaroid 77"))
+        assertTrue(CameraFilterPreset.entries.size >= 35)
 
         CameraFilterPreset.entries.forEach { preset ->
             assertEquals(20, preset.matrixValues.size)

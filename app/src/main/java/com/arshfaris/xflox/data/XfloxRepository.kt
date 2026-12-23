@@ -1413,4 +1413,159 @@ class XfloxRepository(
     } catch (e: Exception) {
         Result.failure(e)
     }
+
+    // --- Group Audio / Video Live Rooms ---
+
+    fun observeLiveRooms(): Flow<List<com.arshfaris.xflox.model.LiveRoom>> = callbackFlow {
+        val ref = database.getReference("liveRooms")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val cutoff = System.currentTimeMillis() - 6 * 3_600_000L
+                val rooms = snapshot.children.mapNotNull { snap ->
+                    snap.getValue(com.arshfaris.xflox.model.LiveRoom::class.java)
+                }.filter { room ->
+                    room.id.isNotBlank() && room.participants.isNotEmpty() && room.createdAt >= cutoff
+                }.sortedByDescending { it.createdAt }
+                trySend(rooms)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    fun observeLiveRoom(roomId: String): Flow<com.arshfaris.xflox.model.LiveRoom?> = callbackFlow {
+        val ref = database.getReference("liveRooms").child(roomId)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val room = snapshot.getValue(com.arshfaris.xflox.model.LiveRoom::class.java)
+                trySend(room?.takeIf { it.id.isNotBlank() })
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(null)
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    suspend fun createLiveRoom(
+        title: String,
+        host: UserProfile,
+        videoRoom: Boolean
+    ): Result<com.arshfaris.xflox.model.LiveRoom> = try {
+        val myUid = requireUid()
+        val ref = database.getReference("liveRooms").push()
+        val roomId = ref.key ?: UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val hostName = host.displayName.ifBlank { host.handle }.ifBlank { "Host" }
+        val hostParticipant = com.arshfaris.xflox.model.LiveRoomParticipant(
+            uid = myUid,
+            displayName = hostName,
+            photoUrl = host.photoUrl,
+            isMuted = false,
+            isVideoOn = videoRoom,
+            joinedAt = now
+        )
+        val room = com.arshfaris.xflox.model.LiveRoom(
+            id = roomId,
+            title = title.trim().ifBlank { "$hostName's Lounge" }.take(44),
+            hostUid = myUid,
+            hostName = hostName,
+            hostPhotoUrl = host.photoUrl,
+            channelName = "xflox_room_${roomId.takeLast(12)}",
+            videoRoom = videoRoom,
+            createdAt = now,
+            participants = mapOf(myUid to hostParticipant)
+        )
+        ref.setValue(room).await()
+        Result.success(room)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun joinLiveRoom(
+        roomId: String,
+        me: UserProfile,
+        videoOn: Boolean
+    ): Result<Unit> = try {
+        val myUid = requireUid()
+        val participant = com.arshfaris.xflox.model.LiveRoomParticipant(
+            uid = myUid,
+            displayName = me.displayName.ifBlank { me.handle }.ifBlank { "Guest" },
+            photoUrl = me.photoUrl,
+            isMuted = false,
+            isVideoOn = videoOn,
+            joinedAt = System.currentTimeMillis()
+        )
+        database.getReference("liveRooms")
+            .child(roomId)
+            .child("participants")
+            .child(myUid)
+            .setValue(participant)
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun updateLiveRoomParticipantState(
+        roomId: String,
+        isMuted: Boolean,
+        isVideoOn: Boolean
+    ): Result<Unit> = try {
+        val myUid = requireUid()
+        database.getReference("liveRooms")
+            .child(roomId)
+            .child("participants")
+            .child(myUid)
+            .updateChildren(
+                mapOf(
+                    "isMuted" to isMuted,
+                    "isVideoOn" to isVideoOn
+                )
+            )
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun sendLiveRoomReaction(roomId: String, emoji: String): Result<Unit> = try {
+        requireUid()
+        database.getReference("liveRooms")
+            .child(roomId)
+            .updateChildren(mapOf("lastReaction" to emoji))
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun leaveLiveRoom(roomId: String, isHost: Boolean): Result<Unit> = try {
+        val myUid = requireUid()
+        val roomRef = database.getReference("liveRooms").child(roomId)
+        if (isHost) {
+            roomRef.removeValue().await()
+        } else {
+            roomRef.child("participants").child(myUid).removeValue().await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 }

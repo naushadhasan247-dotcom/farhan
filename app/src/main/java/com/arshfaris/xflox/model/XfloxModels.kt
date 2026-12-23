@@ -316,6 +316,11 @@ data class UserAppPreferences(
     val emergencyShakeToHideEnabled: Boolean = false,
     val appDisguiseModeId: String = "default",
     val smartBatterySaverEnabled: Boolean = false,
+    val reelsEdgeGlowEnabled: Boolean = true,
+    val beatReactiveEdgeGlowEnabled: Boolean = true,
+    val callFlashAlertEnabled: Boolean = true,
+    val messageFlashAlertEnabled: Boolean = true,
+    val contactAlertStyles: Map<String, ContactAlertStyle> = emptyMap(),
     val lastBackupTimestampMs: Long = 0L,
     val lastBackupMessageCount: Int = 0
 )
@@ -363,6 +368,8 @@ data class ChatVaultState(
     val isConfigured: Boolean = false,
     val pinHash: String = "",
     val pinSalt: String = "",
+    val decoyPinHash: String = "",
+    val decoyPinSalt: String = "",
     val voicePassphraseHash: String = "",
     val voicePassphraseSalt: String = "",
     val biometricEnabled: Boolean = true,
@@ -372,6 +379,87 @@ data class ChatVaultState(
     val failedAttempts: Int = 0,
     val intruderEvents: List<IntruderEvent> = emptyList(),
     val hasUnseenIntruderAlert: Boolean = false
+) {
+    val hasDecoyPin: Boolean get() = decoyPinHash.isNotBlank() && decoyPinSalt.isNotBlank()
+}
+
+enum class ContactEdgeColorPreset(
+    val id: String,
+    val label: String,
+    val primaryArgb: Long,
+    val secondaryArgb: Long
+) {
+    CYBER_CYAN("cyber_cyan", "Cyan / Magenta", 0xFF00F5FFL, 0xFFFF007FL),
+    NEON_MAGENTA("neon_magenta", "Hot Magenta", 0xFFFF007FL, 0xFFA855F7L),
+    ROYAL_GOLD("royal_gold", "Royal Gold", 0xFFFACC15L, 0xFFF97316L),
+    MATRIX_MINT("matrix_mint", "Emerald Mint", 0xFF10B981L, 0xFF00F5FFL),
+    ULTRA_VIOLET("ultra_violet", "Ultra Violet", 0xFF8B5CF6L, 0xFFEC4899L),
+    SOLAR_FLAME("solar_flame", "Solar Flame", 0xFFFF6B00L, 0xFFF43F5EL);
+
+    companion object {
+        fun fromId(id: String?): ContactEdgeColorPreset =
+            entries.firstOrNull { it.id == id } ?: CYBER_CYAN
+    }
+}
+
+enum class ContactVibrationPreset(
+    val id: String,
+    val label: String,
+    val messagePattern: LongArray,
+    val callPattern: LongArray
+) {
+    DEFAULT("default", "Standard", longArrayOf(0L, 70L, 90L, 70L), longArrayOf(0L, 650L, 450L, 650L, 900L)),
+    PULSE("pulse", "Soft Pulse", longArrayOf(0L, 120L, 80L, 120L), longArrayOf(0L, 400L, 250L, 400L, 600L)),
+    RAPID("rapid", "Rapid Double", longArrayOf(0L, 55L, 55L, 55L, 55L, 55L), longArrayOf(0L, 180L, 120L, 180L, 120L, 180L, 450L)),
+    HEARTBEAT("heartbeat", "Heartbeat", longArrayOf(0L, 90L, 110L, 160L), longArrayOf(0L, 180L, 160L, 380L, 700L)),
+    SOS("sos", "VIP Rhythm", longArrayOf(0L, 60L, 60L, 60L, 120L, 150L), longArrayOf(0L, 220L, 140L, 220L, 300L, 520L, 500L));
+
+    companion object {
+        fun fromId(id: String?): ContactVibrationPreset =
+            entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
+data class ContactAlertStyle(
+    val peerUid: String = "",
+    val edgeColorId: String = ContactEdgeColorPreset.CYBER_CYAN.id,
+    val vibrationId: String = ContactVibrationPreset.DEFAULT.id
+)
+
+data class ScheduledMessageRecord(
+    val id: String = "",
+    val chatId: String = "",
+    val peerUid: String = "",
+    val text: String = "",
+    val scheduledAt: Long = 0L,
+    val createdAt: Long = 0L,
+    val selfDestructSeconds: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveRoomParticipant(
+    val uid: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val isMuted: Boolean = false,
+    val isVideoOn: Boolean = false,
+    val joinedAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveRoom(
+    val id: String = "",
+    val title: String = "",
+    val hostUid: String = "",
+    val hostName: String = "",
+    val hostPhotoUrl: String = "",
+    val channelName: String = "",
+    val videoRoom: Boolean = false,
+    val createdAt: Long = 0L,
+    val participants: Map<String, LiveRoomParticipant> = emptyMap(),
+    val lastReaction: String = ""
 )
 
 data class SecretVaultMediaItem(

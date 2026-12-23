@@ -90,6 +90,9 @@ import com.arshfaris.xflox.data.isVerifiedXfloxUser
 import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.CallSession
 import com.arshfaris.xflox.model.CaptureDestination
+import com.arshfaris.xflox.model.ContactEdgeColorPreset
+import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
+import com.arshfaris.xflox.notifications.FlashAlertManager
 import com.arshfaris.xflox.notifications.NotificationHelper
 import com.arshfaris.xflox.rtc.AgoraCallManager
 import com.arshfaris.xflox.security.ChatVaultStore
@@ -98,6 +101,8 @@ import com.arshfaris.xflox.sync.OfflineSyncQueue
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CurvedRotatingDock
 import com.arshfaris.xflox.ui.components.DockTab
+import com.arshfaris.xflox.ui.components.EdgeLightingMode
+import com.arshfaris.xflox.ui.components.SmartEdgeLightingOverlay
 import com.arshfaris.xflox.ui.screens.AdminControlCenterDialog
 import com.arshfaris.xflox.ui.screens.AgoraCallOverlay
 import com.arshfaris.xflox.ui.screens.AuthScreen
@@ -108,6 +113,7 @@ import com.arshfaris.xflox.ui.screens.ForceUpdateGateScreen
 import com.arshfaris.xflox.ui.screens.HomeScreen
 import com.arshfaris.xflox.ui.screens.InAppUpdateManagerHelper
 import com.arshfaris.xflox.ui.screens.IncomingCallFullScreenOverlay
+import com.arshfaris.xflox.ui.screens.LiveRoomStageOverlay
 import com.arshfaris.xflox.ui.screens.ProfileSettingsScreen
 import com.arshfaris.xflox.ui.screens.ReelsScreen
 import com.arshfaris.xflox.ui.screens.SuspendedAccountScreen
@@ -328,11 +334,10 @@ fun XfloxAppRoot(
             it.requiresForceUpdate(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
         }
     val mustForceUpdate = playUpdatePending || activeRootUpdateConfig != null
-    var isLivePreviewMode by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (mustForceUpdate && sbSession == null && !isLivePreviewMode) {
+        if (mustForceUpdate && sbSession == null) {
             ForceUpdateGateScreen(
                 config = activeRootUpdateConfig ?: remoteUpdateConfig,
                 isCheckingPlayUpdate = isCheckingPlayUpdate,
@@ -340,40 +345,30 @@ fun XfloxAppRoot(
                 onCheckPlayAndInstall = { triggerPlayUpdateCheck() },
                 onRecheckRemoteConfig = { recheckTick++ }
             )
-        } else if (sbSession == null && !isLivePreviewMode) {
+        } else if (sbSession == null) {
             AuthScreen(
                 onGoogleAuthSuccess = {
-                    isLivePreviewMode = false
                     verificationTick++
                 },
                 onSupabaseAuthSuccess = { session ->
-                    isLivePreviewMode = false
                     supabaseSession = session
                     verificationTick++
                     scope.launch {
                         runCatching { supabaseSessionStore.saveSession(session) }
                     }
-                },
-                onLivePreviewClick = {
-                    isLivePreviewMode = true
                 }
             )
         } else {
-            val previewOnly = sbSession == null && isLivePreviewMode
             // Strict 3-service architecture:
             // - Supabase Auth owns user identity & sessionId (never overridden by Firebase UID).
             // - Cloudinary owns video/reels/photo uploads & 4G/5G adaptive URL delivery.
             // - Firebase Realtime Database stores reels feed metadata, likes, comments & interactions linked to Supabase User ID.
-            val sessionId = if (previewOnly) "xflox_local_preview" else sbSession!!.userId
-            val initialDisplayName = if (previewOnly) "X Flox Preview" else {
-                sbSession?.fullName?.takeIf { it.isNotBlank() }
-                    ?: verifiedFirebaseUser?.displayName.orEmpty()
-            }
-            val initialUsername = if (previewOnly) "xflox_preview" else sbSession?.username.orEmpty()
-            val initialEmail = if (previewOnly) "" else {
-                sbSession?.email?.takeIf { it.isNotBlank() }
-                    ?: verifiedFirebaseUser?.email.orEmpty()
-            }
+            val sessionId = sbSession.userId
+            val initialDisplayName = sbSession.fullName.takeIf { it.isNotBlank() }
+                ?: verifiedFirebaseUser?.displayName.orEmpty()
+            val initialUsername = sbSession.username
+            val initialEmail = sbSession.email.takeIf { it.isNotBlank() }
+                ?: verifiedFirebaseUser?.email.orEmpty()
 
             key(sessionId) {
                 AuthenticatedXfloxShell(
@@ -382,21 +377,15 @@ fun XfloxAppRoot(
                     initialDisplayName = initialDisplayName,
                     initialUsername = initialUsername,
                     initialEmail = initialEmail,
-                    isLivePreview = previewOnly,
                     onSignOut = {
-                        if (previewOnly) {
-                            isLivePreviewMode = false
-                        } else {
-                            val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
-                            supabaseSession = null
-                            isLivePreviewMode = false
-                            AuthHelper.signOut(
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                context = context,
-                                supabaseAccessToken = tokenToRevoke
-                            )
-                        }
+                        val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
+                        supabaseSession = null
+                        AuthHelper.signOut(
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            context = context,
+                            supabaseAccessToken = tokenToRevoke
+                        )
                     },
                     pendingNotificationIntent = pendingNotificationIntent,
                     onConsumeNotificationIntent = onConsumeNotificationIntent,
@@ -426,7 +415,6 @@ private fun AuthenticatedXfloxShell(
     initialDisplayName: String,
     initialUsername: String,
     initialEmail: String,
-    isLivePreview: Boolean = false,
     onSignOut: () -> Unit,
     pendingNotificationIntent: Intent? = null,
     onConsumeNotificationIntent: () -> Unit = {},
@@ -547,6 +535,7 @@ private fun AuthenticatedXfloxShell(
 
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
+    val activeLiveRoom by viewModel.activeLiveRoom.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val appPrefs by viewModel.preferences.collectAsStateWithLifecycle()
     val chatPeers by viewModel.chatPeers.collectAsStateWithLifecycle()
@@ -668,6 +657,7 @@ private fun AuthenticatedXfloxShell(
 
     val isReelsTabVisible = activeCall == null &&
         incomingCall == null &&
+        activeLiveRoom == null &&
         currentRoute == "main" &&
         mainTabs.getOrElse(mainPagerState.currentPage) { DockTab.HOME } == DockTab.REELS
 
@@ -681,9 +671,48 @@ private fun AuthenticatedXfloxShell(
         onDispose { onReelsPipEligibilityChanged(false) }
     }
 
-    // Always show the curved neon bottom dock across ALL main tabs unless hidden by PiP, Zen, or Pocket mode
+    val messageEdgeGlowPulse by FlashAlertManager.messageEdgeGlowPulse.collectAsStateWithLifecycle()
+    val messageEdgeColorPreset by FlashAlertManager.messageEdgeGlowColorPreset.collectAsStateWithLifecycle()
+    val beatEnergy by BeatAudioReactiveEngine.beatEnergy.collectAsStateWithLifecycle()
+    var messageEdgeGlowActive by remember { mutableStateOf(false) }
+    LaunchedEffect(messageEdgeGlowPulse) {
+        if (messageEdgeGlowPulse > 0L) {
+            messageEdgeGlowActive = true
+            kotlinx.coroutines.delay(2_600L)
+            messageEdgeGlowActive = false
+        }
+    }
+
+    val isChatSurfaceVisible = activeCall == null &&
+        incomingCall == null &&
+        activeLiveRoom == null &&
+        (currentRoute.startsWith("chat/") ||
+            (currentRoute == "main" && mainTabs.getOrElse(mainPagerState.currentPage) { DockTab.HOME } == DockTab.CHAT))
+
+    val edgeGlowActive = !isInPipMode && (
+        messageEdgeGlowActive ||
+            (isReelsTabVisible && appPrefs.reelsEdgeGlowEnabled) ||
+            isChatSurfaceVisible
+        )
+    val edgeGlowMode = if (messageEdgeGlowActive) {
+        EdgeLightingMode.NEW_MESSAGE_PULSE
+    } else {
+        EdgeLightingMode.REELS_CONTINUOUS
+    }
+    val customMessageEdgeColors = remember(messageEdgeGlowActive, messageEdgeColorPreset) {
+        if (messageEdgeGlowActive) {
+            val primary = Color(messageEdgeColorPreset.primaryArgb.toInt())
+            val secondary = Color(messageEdgeColorPreset.secondaryArgb.toInt())
+            listOf(primary, primary.copy(alpha = 0.92f), secondary, secondary.copy(alpha = 0.92f), primary)
+        } else {
+            null
+        }
+    }
+
+    // Always show the curved neon bottom dock across ALL main tabs unless hidden by PiP, Zen, Pocket mode, or active Live Room
     val showCurvedDock = activeCall == null &&
         incomingCall == null &&
+        activeLiveRoom == null &&
         currentRoute == "main" &&
         !isInPipMode &&
         !(isReelsTabVisible && reelsImmersiveChromeHidden)
@@ -818,11 +847,42 @@ private fun AuthenticatedXfloxShell(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // Full-Screen Incoming Call Overlay with Animated Neon Edge Lighting
+            // Smooth Neon Front Screen Edge Lighting (Beat-Reactive on Reels & VIP colored on messages)
+            if (activeCall == null && incomingCall == null) {
+                SmartEdgeLightingOverlay(
+                    active = edgeGlowActive,
+                    mode = edgeGlowMode,
+                    colors = customMessageEdgeColors,
+                    beatReactive = isReelsTabVisible && appPrefs.beatReactiveEdgeGlowEnabled && !messageEdgeGlowActive,
+                    beatEnergy = beatEnergy,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Active Group Audio / Video Live Room Full-Screen Stage
+            val liveRoom = activeLiveRoom
+            if (liveRoom != null && activeCall == null && incomingCall == null) {
+                LiveRoomStageOverlay(
+                    room = liveRoom,
+                    viewModel = viewModel,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Full-Screen Incoming Call Overlay with Animated VIP Neon Edge Lighting
             val ringing = incomingCall
             if (ringing != null && activeCall == null) {
+                val callerEdgeColors = remember(ringing.callerUid, appPrefs.contactAlertStyles) {
+                    appPrefs.contactAlertStyles[ringing.callerUid]?.let { style ->
+                        val p = ContactEdgeColorPreset.fromId(style.edgeColorId)
+                        val primary = Color(p.primaryArgb.toInt())
+                        val secondary = Color(p.secondaryArgb.toInt())
+                        listOf(primary, primary.copy(alpha = 0.92f), secondary, secondary.copy(alpha = 0.92f), primary)
+                    }
+                }
                 IncomingCallFullScreenOverlay(
                     call = ringing,
+                    edgeColors = callerEdgeColors,
                     onAccept = {
                         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
                         if (ringing.videoCall) needed.add(Manifest.permission.CAMERA)
@@ -852,36 +912,6 @@ private fun AuthenticatedXfloxShell(
                     watchTogetherEnabled = appPrefs.callWatchTogetherEnabled,
                     onEndCall = { viewModel.endActiveCall() }
                 )
-            }
-
-            if (isLivePreview && !isInPipMode && !(isReelsTabVisible && reelsImmersiveChromeHidden)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = if (showCurvedDock) 102.dp else 14.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xC9050F20))
-                        .border(1.dp, Color(0x9939ECFF), RoundedCornerShape(999.dp))
-                        .clickable { onSignOut() }
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF39ECFF))
-                    )
-                    Text(
-                        text = "Preview • Sign In",
-                        color = Color(0xFFE6F6FF),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
             }
 
             SnackbarHost(

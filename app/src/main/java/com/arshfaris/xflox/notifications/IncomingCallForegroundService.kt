@@ -92,7 +92,8 @@ class IncomingCallForegroundService : Service() {
                 }
 
                 acquireWakeLock()
-                CallRingtoneManager.startRinging(this, callId)
+                CallRingtoneManager.startRinging(this, callId, callerUid = callerUid)
+                FlashAlertManager.startIncomingCallFlash(this)
                 scheduleMissedTimeout(callId, callerUid, calleeUid, callerName, isVideo)
                 return START_STICKY
             }
@@ -172,6 +173,7 @@ class IncomingCallForegroundService : Service() {
         timeoutJob = null
         currentCallId = null
         CallRingtoneManager.stopRinging(this)
+        FlashAlertManager.stopIncomingCallFlash(this)
         NotificationHelper.cancelCallNotifications(this)
         releaseWakeLock()
     }
@@ -210,7 +212,8 @@ class IncomingCallForegroundService : Service() {
                 ContextCompat.startForegroundService(appCtx, intent)
             } catch (_: Throwable) {
                 // Fallback when Android restricts FGS launch from background
-                CallRingtoneManager.startRinging(appCtx, callId)
+                CallRingtoneManager.startRinging(appCtx, callId, callerUid = callerUid)
+                FlashAlertManager.startIncomingCallFlash(appCtx)
                 NotificationHelper.showIncomingCallNotification(
                     appCtx, callId, callerUid, calleeUid, callerName, callerPhotoUrl, isVideo
                 )
@@ -220,6 +223,7 @@ class IncomingCallForegroundService : Service() {
         fun stop(context: Context) {
             val appCtx = context.applicationContext
             CallRingtoneManager.stopRinging(appCtx)
+            FlashAlertManager.stopIncomingCallFlash(appCtx)
             NotificationHelper.cancelCallNotifications(appCtx)
             try {
                 appCtx.stopService(Intent(appCtx, IncomingCallForegroundService::class.java))

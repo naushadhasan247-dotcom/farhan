@@ -15,7 +15,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.LinearEasing
@@ -47,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
@@ -329,6 +332,225 @@ internal fun LiveCallCameraPreviewSurface(
 }
 
 @Composable
+internal fun DualCallCameraSurface(
+    primaryIsFront: Boolean,
+    hasCameraPermission: Boolean,
+    onSwapPrimary: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isTestRuntime = remember { isRobolectricCallTestRuntime() }
+    var concurrentFailed by remember(primaryIsFront, hasCameraPermission) { mutableStateOf(false) }
+
+    if (!hasCameraPermission || isTestRuntime || concurrentFailed) {
+        Box(modifier = modifier.fillMaxSize()) {
+            LiveCallCameraPreviewSurface(
+                isFrontCamera = primaryIsFront,
+                hasCameraPermission = hasCameraPermission,
+                onRequestCameraPermission = onRequestCameraPermission,
+                modifier = Modifier.fillMaxSize()
+            )
+            DualCameraSecondaryPipCard(
+                secondaryLabel = if (primaryIsFront) "REAR" else "FRONT",
+                subtitle = if (isTestRuntime) "DUAL CAM" else "Tap to Swap",
+                onClick = onSwapPrimary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 66.dp, end = 14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF172554), Color(0xFF090E1C))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cameraswitch,
+                            contentDescription = "Swap dual camera lens",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = if (primaryIsFront) "Rear Standby" else "Front Standby",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
+    val primaryView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    val secondaryView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { primaryView },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        DualCameraSecondaryPipCard(
+            secondaryLabel = if (primaryIsFront) "REAR" else "FRONT",
+            subtitle = "LIVE DUAL",
+            onClick = onSwapPrimary,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 66.dp, end = 14.dp)
+        ) {
+            AndroidView(
+                factory = { secondaryView },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, primaryIsFront, hasCameraPermission, displayRotation) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        var providerRef: ProcessCameraProvider? = null
+        var p1: Preview? = null
+        var p2: Preview? = null
+        var disposed = false
+
+        providerFuture.addListener({
+            if (disposed) return@addListener
+            try {
+                val provider = providerFuture.get()
+                providerRef = provider
+                val concurrentPair = provider.availableConcurrentCameraInfos.firstOrNull { pair ->
+                    val hasFront = pair.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
+                    val hasBack = pair.any { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+                    hasFront && hasBack
+                }
+                if (concurrentPair == null) {
+                    concurrentFailed = true
+                    return@addListener
+                }
+                val frontInfo = concurrentPair.first { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
+                val backInfo = concurrentPair.first { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+                val primarySelector = if (primaryIsFront) frontInfo.cameraSelector else backInfo.cameraSelector
+                val secondarySelector = if (primaryIsFront) backInfo.cameraSelector else frontInfo.cameraSelector
+
+                val primaryPreview = Preview.Builder()
+                    .setTargetRotation(displayRotation)
+                    .build()
+                    .apply { surfaceProvider = primaryView.surfaceProvider }
+                val secondaryPreview = Preview.Builder()
+                    .setTargetRotation(displayRotation)
+                    .build()
+                    .apply { surfaceProvider = secondaryView.surfaceProvider }
+
+                p1 = primaryPreview
+                p2 = secondaryPreview
+
+                val primaryGroup = UseCaseGroup.Builder().addUseCase(primaryPreview).build()
+                val secondaryGroup = UseCaseGroup.Builder().addUseCase(secondaryPreview).build()
+
+                val primaryConfig = ConcurrentCamera.SingleCameraConfig(
+                    primarySelector,
+                    primaryGroup,
+                    lifecycleOwner
+                )
+                val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
+                    secondarySelector,
+                    secondaryGroup,
+                    lifecycleOwner
+                )
+
+                provider.unbindAll()
+                provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+            } catch (_: Throwable) {
+                concurrentFailed = true
+            }
+        }, ContextCompat.getMainExecutor(context))
+
+        onDispose {
+            disposed = true
+            runCatching {
+                p1?.surfaceProvider = null
+                p2?.surfaceProvider = null
+                providerRef?.unbindAll()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DualCameraSecondaryPipCard(
+    secondaryLabel: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xCC0A1020),
+        modifier = modifier
+            .size(width = 114.dp, height = 164.dp)
+            .shadow(16.dp, RoundedCornerShape(18.dp), ambientColor = NeonCyan, spotColor = NeonMagenta)
+            .border(
+                width = 1.6.dp,
+                brush = Brush.linearGradient(listOf(NeonCyan, NeonMagenta)),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .testTag("dual_camera_pip_card")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            content()
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xB3050814))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = secondaryLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = NeonCyan
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun AgoraCallOverlay(
     call: CallSession,
     myUid: String,
@@ -428,6 +650,7 @@ fun AgoraCallOverlay(
         elapsedSeconds = elapsedSeconds,
         statusLabel = when {
             rtcState.isScreenSharing -> "Sharing Screen"
+            rtcState.isDualCameraEnabled && isVideoActive -> "Dual Cam • Front & Rear"
             rtcState.remoteUid != null -> "Live HD Video"
             isVideoActive && !hasCameraPermission -> "Camera Permission Needed"
             isVideoActive -> "${if (rtcState.isFrontCamera) "Front" else "Rear"} Cam • Live"
@@ -439,6 +662,8 @@ fun AgoraCallOverlay(
         isFrontCamera = rtcState.isFrontCamera,
         isScreenSharing = rtcState.isScreenSharing,
         showSwitchCamera = isVideoActive,
+        isDualCameraEnabled = rtcState.isDualCameraEnabled,
+        hideTopRightPip = rtcState.isDualCameraEnabled && isVideoActive && hasCameraPermission && !showRemoteVideo,
         voiceChangerEnabled = voiceChangerEnabled,
         watchTogetherEnabled = watchTogetherEnabled,
         activeVoiceChanger = rtcState.voiceChangerPreset,
@@ -490,6 +715,13 @@ fun AgoraCallOverlay(
                 callManager.switchCamera()
             }
         },
+        onToggleDualCamera = {
+            if (!hasCameraPermission) {
+                callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+            } else {
+                callManager.toggleDualCamera()
+            }
+        },
         onEndCall = onEndCall,
         fullBleedVideoBackground = when {
             showRemoteVideo -> {
@@ -504,6 +736,17 @@ fun AgoraCallOverlay(
                         update = { view ->
                             callManager.attachRemoteView(view, remoteUid)
                         }
+                    )
+                }
+            }
+            isVideoActive && rtcState.isDualCameraEnabled -> {
+                {
+                    DualCallCameraSurface(
+                        primaryIsFront = rtcState.isFrontCamera,
+                        hasCameraPermission = hasCameraPermission,
+                        onSwapPrimary = { callManager.switchCamera() },
+                        onRequestCameraPermission = requestCallPermissions,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -588,6 +831,8 @@ internal fun FrostedNeonCallStage(
     isFrontCamera: Boolean = true,
     isScreenSharing: Boolean,
     showSwitchCamera: Boolean = false,
+    isDualCameraEnabled: Boolean = false,
+    hideTopRightPip: Boolean = false,
     voiceChangerEnabled: Boolean = true,
     watchTogetherEnabled: Boolean = true,
     activeVoiceChanger: AgoraVoiceChangerPreset = AgoraVoiceChangerPreset.NORMAL,
@@ -597,6 +842,7 @@ internal fun FrostedNeonCallStage(
     onToggleVideo: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onSwitchCamera: (() -> Unit)? = null,
+    onToggleDualCamera: (() -> Unit)? = null,
     onOpenChat: (() -> Unit)? = null,
     onEndCall: () -> Unit,
     fullBleedVideoBackground: (@Composable BoxScope.() -> Unit)? = null,
@@ -668,6 +914,8 @@ internal fun FrostedNeonCallStage(
         isFrontCamera = isFrontCamera,
         isScreenSharing = isScreenSharing,
         showSwitchCamera = showSwitchCamera,
+        isDualCameraEnabled = isDualCameraEnabled,
+        hideTopRightPip = hideTopRightPip,
         voiceChangerEnabled = voiceChangerEnabled,
         watchTogetherEnabled = watchTogetherEnabled,
         activeVoiceChanger = activeVoiceChanger,
@@ -682,6 +930,7 @@ internal fun FrostedNeonCallStage(
         onToggleVideo = onToggleVideo,
         onToggleScreenShare = onToggleScreenShare,
         onSwitchCamera = onSwitchCamera,
+        onToggleDualCamera = onToggleDualCamera,
         onOpenChat = onOpenChat,
         onEndCall = onEndCall,
         fullBleedVideoBackground = fullBleedVideoBackground,
@@ -825,7 +1074,7 @@ private fun CallBottomHudArc(
 @Composable
 fun NeonEdgeLightingFrame(
     active: Boolean,
-    colors: List<Color> = listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan),
+    colors: List<Color> = listOf(NeonCyan, NeonMagenta, NeonCyan),
     borderWidth: Dp = 4.dp,
     modifier: Modifier = Modifier
 ) {
@@ -834,24 +1083,24 @@ fun NeonEdgeLightingFrame(
     val angle: Float
     val glowPulse: Float
     if (isSmartPowerSave) {
-        angle = 0f
-        glowPulse = 0.65f
+        angle = 25f
+        glowPulse = 0.72f
     } else {
         val transition = rememberInfiniteTransition(label = "neonEdgeLighting")
         val aAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "edgeSweepAngle"
         )
         val aPulse by transition.animateFloat(
-            initialValue = 0.55f,
+            initialValue = 0.62f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200),
+                animation = tween(durationMillis = 760),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "edgeGlowPulse"
@@ -860,48 +1109,14 @@ fun NeonEdgeLightingFrame(
         glowPulse = aPulse
     }
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val center = Offset(w / 2f, h / 2f)
-        val outerGlowPx = (borderWidth * 3.4f).toPx()
-        val midGlowPx = (borderWidth * 1.9f).toPx()
-        val corePx = borderWidth.toPx()
-        val cornerPx = 28.dp.toPx()
-
-        val sweep = Brush.sweepGradient(
-            colors = colors,
-            center = center
-        )
-
-        rotate(degrees = angle, pivot = center) {
-            drawRoundRect(
-                brush = sweep,
-                topLeft = Offset(corePx / 2f, corePx / 2f),
-                size = Size(w - corePx, h - corePx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = outerGlowPx),
-                alpha = 0.20f * glowPulse
-            )
-            drawRoundRect(
-                brush = sweep,
-                topLeft = Offset(corePx / 2f, corePx / 2f),
-                size = Size(w - corePx, h - corePx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = midGlowPx),
-                alpha = 0.45f * glowPulse
-            )
-            drawRoundRect(
-                brush = sweep,
-                topLeft = Offset(corePx / 2f, corePx / 2f),
-                size = Size(w - corePx, h - corePx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = corePx),
-                alpha = 0.95f
-            )
-        }
-    }
+    com.arshfaris.xflox.ui.components.NeonPerimeterBorderCanvas(
+        colors = colors,
+        angle = angle,
+        glowPulse = glowPulse,
+        borderWidth = borderWidth,
+        cornerRadius = 28.dp,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -909,6 +1124,7 @@ fun IncomingCallFullScreenOverlay(
     call: CallSession,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    edgeColors: List<Color>? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalXfloxThemePalette.current
@@ -958,11 +1174,7 @@ fun IncomingCallFullScreenOverlay(
         ) {
             NeonEdgeLightingFrame(
                 active = true,
-                colors = if (call.videoCall) {
-                    listOf(palette.secondaryAccent, palette.primaryAccent, palette.tertiaryAccent, palette.secondaryAccent)
-                } else {
-                    listOf(NeonMint, palette.primaryAccent, palette.tertiaryAccent, palette.secondaryAccent, NeonMint)
-                },
+                colors = edgeColors ?: listOf(NeonCyan, NeonCyan.copy(alpha = 0.92f), NeonMagenta, NeonMagenta.copy(alpha = 0.92f), NeonCyan),
                 borderWidth = 4.5.dp,
                 modifier = Modifier.fillMaxSize()
             )

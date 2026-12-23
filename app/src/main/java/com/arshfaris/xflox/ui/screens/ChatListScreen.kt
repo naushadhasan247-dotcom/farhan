@@ -21,7 +21,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -109,6 +112,7 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.security.observeTouchesNonConsuming
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
+import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
@@ -130,8 +134,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
 
-private val ChatCyberCyan = Color(0xFF00F2FF)
-private val ChatCyberMagenta = Color(0xFFFF2B9B)
+private val ChatCyberCyan = Color(0xFF00F0FF)
+private val ChatCyberMagenta = Color(0xFFFF1E86)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -149,8 +153,10 @@ fun ChatListScreen(
     val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
+    val isDecoyVaultMode by viewModel.isDecoyVaultMode.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val ownerReverifyNonce by viewModel.ownerReverifyNonce.collectAsStateWithLifecycle()
 
     var showMutualOnly by remember { mutableStateOf(false) }
@@ -158,9 +164,12 @@ fun ChatListScreen(
     var showVaultGate by remember { mutableStateOf(false) }
     var showVaultSettings by remember { mutableStateOf(false) }
     var showOwnerShieldDialog by remember { mutableStateOf(false) }
+    var showLiveRoomsSheet by remember { mutableStateOf(false) }
+    var activeDecoyThread by remember { mutableStateOf<DecoyVaultChatThread?>(null) }
     var pendingUnfollowPeer by remember { mutableStateOf<UserProfile?>(null) }
     var inspectedProfileUid by remember { mutableStateOf<String?>(null) }
     val selfUid = currentUser.uid.ifBlank { viewModel.currentUserId }
+    val anyVaultOpen = isVaultUnlocked || isDecoyVaultMode
 
     val listFaceStore = remember(context) { com.arshfaris.xflox.security.OwnerFaceTemplateStore(context) }
     val listFaceRevision by com.arshfaris.xflox.security.OwnerFaceTemplateStore.revision.collectAsStateWithLifecycle()
@@ -294,6 +303,7 @@ fun ChatListScreen(
         basePeers.filter { it.uid !in vaultState.lockedPeerUids }
     }
 
+    CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -317,21 +327,25 @@ fun ChatListScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 114.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Clean Instagram-style Messages Header
+            // Sleek Frosted Cyber Messages Header with 3D Neon Orbs
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
+                    CyberFloating3DOrbButton(
                         onClick = onBackHome,
-                        modifier = Modifier.testTag("chat_list_back_button")
+                        orbSize = 40.dp,
+                        ringStart = ChatCyberCyan,
+                        ringEnd = NeonViolet,
+                        testTag = "chat_list_back_button"
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back to Home",
-                            tint = TextPrimary
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -345,36 +359,23 @@ fun ChatListScreen(
                         Text(
                             text = "Direct Messages",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = ChatCyberCyan
                         )
                     }
-                    IconButton(
+                    CyberFloating3DOrbButton(
                         onClick = { showOwnerShieldDialog = true },
-                        modifier = Modifier.testTag("chat_list_owner_shield_button")
+                        orbSize = 40.dp,
+                        ringStart = if (prefs.ownerChatShieldEnabled) NeonMint else ChatCyberCyan,
+                        ringEnd = if (prefs.ownerChatShieldEnabled) ChatCyberCyan else ChatCyberMagenta,
+                        isActive = prefs.ownerChatShieldEnabled,
+                        testTag = "chat_list_owner_shield_button"
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (prefs.ownerChatShieldEnabled) NeonMint.copy(alpha = 0.20f)
-                                    else Color.White.copy(alpha = 0.08f)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (prefs.ownerChatShieldEnabled) NeonMint.copy(alpha = 0.85f)
-                                    else Color.White.copy(alpha = 0.20f),
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (prefs.ownerChatShieldEnabled) Icons.Rounded.Security else Icons.Rounded.Shield,
-                                contentDescription = if (prefs.ownerChatShieldEnabled) "Owner-Only Shield Active" else "Enable Owner-Only Shield",
-                                tint = if (prefs.ownerChatShieldEnabled) NeonMint else TextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (prefs.ownerChatShieldEnabled) Icons.Rounded.Security else Icons.Rounded.Shield,
+                            contentDescription = if (prefs.ownerChatShieldEnabled) "Owner-Only Shield Active" else "Enable Owner-Only Shield",
+                            tint = if (prefs.ownerChatShieldEnabled) NeonMint else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     TopProfileCrownButton(
                         onClick = onOpenProfile,
@@ -383,7 +384,7 @@ fun ChatListScreen(
                 }
             }
 
-            // Always-Visible Sleek Cyber Glass Search Bar right inside Chat!
+            // Sleek Frosted Dark-Glass Search Bar with Neon Cyan-Magenta Border
             item(key = "always_visible_chat_search") {
                 OutlinedTextField(
                     value = searchQuery,
@@ -407,25 +408,34 @@ fun ChatListScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            ambientColor = ChatCyberCyan.copy(alpha = 0.28f),
+                            spotColor = ChatCyberMagenta.copy(alpha = 0.25f)
+                        )
                         .typingLoveBubbleAnchor(searchQuery)
                         .testTag("chat_search_input"),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ChatCyberCyan,
-                        unfocusedBorderColor = ChatCyberCyan.copy(alpha = 0.42f),
-                        focusedContainerColor = Color(0xCC0D1322),
-                        unfocusedContainerColor = Color(0xB00B1120),
+                        unfocusedBorderColor = ChatCyberCyan.copy(alpha = 0.52f),
+                        focusedContainerColor = Color(0xDE080D1B),
+                        unfocusedContainerColor = Color(0xCC070B17),
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary
                     )
                 )
             }
 
-            // Filter Chips
+            // Filter Chips + Live Rooms Launcher
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
                     FilterChip(
                         selected = !showMutualOnly,
                         onClick = { showMutualOnly = false },
@@ -445,6 +455,26 @@ fun ChatListScreen(
                             selectedLabelColor = ChatCyberCyan
                         ),
                         modifier = Modifier.testTag("filter_mutual_chats")
+                    )
+                    FilterChip(
+                        selected = showLiveRoomsSheet,
+                        onClick = { showLiveRoomsSheet = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Live Rooms (${liveRooms.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = ChatCyberCyan.copy(alpha = 0.14f),
+                            labelColor = ChatCyberCyan,
+                            iconColor = ChatCyberCyan,
+                            selectedContainerColor = ChatCyberCyan.copy(alpha = 0.28f),
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("chat_list_live_rooms_button")
                     )
                 }
             }
@@ -473,86 +503,89 @@ fun ChatListScreen(
                 }
 
                 item(key = "personal_self_chat_row") {
-                    Row(
+                    GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF101526).copy(alpha = 0.72f))
-                            .border(
-                                1.dp,
-                                Brush.horizontalGradient(listOf(ChatCyberCyan.copy(alpha = 0.35f), ChatCyberMagenta.copy(alpha = 0.35f))),
-                                RoundedCornerShape(18.dp)
-                            )
+                            .clip(RoundedCornerShape(22.dp))
                             .clickable { onOpenChat(selfUid) }
-                            .padding(horizontal = 12.dp, vertical = 11.dp)
                             .testTag("chat_list_self_chat"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        borderBrush = Brush.horizontalGradient(
+                            listOf(ChatCyberCyan.copy(alpha = 0.72f), NeonViolet.copy(alpha = 0.50f), ChatCyberMagenta.copy(alpha = 0.72f))
+                        )
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    2.dp,
-                                    Brush.sweepGradient(listOf(ChatCyberCyan, ChatCyberMagenta, NeonOrange, ChatCyberCyan)),
-                                    CircleShape
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        2.dp,
+                                        Brush.sweepGradient(listOf(ChatCyberCyan, ChatCyberMagenta, NeonViolet, ChatCyberCyan)),
+                                        CircleShape
+                                    )
+                                    .padding(3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                UserAvatar(
+                                    photoUrl = currentUser.photoUrl,
+                                    displayName = currentUser.displayName,
+                                    size = 46.dp
                                 )
-                                .padding(3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            UserAvatar(
-                                photoUrl = currentUser.photoUrl,
-                                displayName = currentUser.displayName,
-                                size = 46.dp
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${currentUser.displayName.ifBlank { "You" }} (You)",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (prefs.ownerChatShieldEnabled) {
-                                    "Lock-Free Face Shield ON • Local only"
-                                } else {
-                                    "Tap to open chat • Voice notes & calls inside"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (prefs.ownerChatShieldEnabled) NeonMint else Color(0xFF9EB0CC),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(ChatCyberMagenta.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = "Open chat",
-                                tint = ChatCyberMagenta,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${currentUser.displayName.ifBlank { "You" }} (You)",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (prefs.ownerChatShieldEnabled) {
+                                        "Lock-Free Face Shield ON • Local only"
+                                    } else {
+                                        "Tap to open chat • Voice notes & calls inside"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (prefs.ownerChatShieldEnabled) NeonMint else Color(0xFF9EB0CC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            CyberFloating3DOrbButton(
+                                onClick = { onOpenChat(selfUid) },
+                                orbSize = 40.dp,
+                                ringStart = ChatCyberMagenta,
+                                ringEnd = ChatCyberCyan,
+                                isActive = true
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = "Open chat",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (lockedPeers.isNotEmpty()) {
+            if (lockedPeers.isNotEmpty() || isDecoyVaultMode) {
+                val displayedVaultCount = if (isDecoyVaultMode) DefaultDecoyThreads.size else lockedPeers.size
                 item(key = "locked_chats_vault_section") {
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
                             .clickable {
-                                if (!isVaultUnlocked) {
+                                if (!anyVaultOpen) {
                                     if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
                                         showVaultGate = true
                                     } else {
@@ -582,28 +615,28 @@ fun ChatListScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (isVaultUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Security,
+                                        imageVector = if (anyVaultOpen) Icons.Rounded.LockOpen else Icons.Rounded.Security,
                                         contentDescription = "Locked Chats Vault",
-                                        tint = if (isVaultUnlocked) NeonMint else ChatCyberCyan
+                                        tint = if (anyVaultOpen) NeonMint else ChatCyberCyan
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Locked Chats (${lockedPeers.size})",
+                                        text = "Locked Chats ($displayedVaultCount)",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = if (isVaultUnlocked) {
+                                        text = if (anyVaultOpen) {
                                             "Vault unlocked • Tap a chat to enter"
                                         } else {
                                             "Tap to unlock with Fingerprint, Voice or PIN"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isVaultUnlocked) NeonMint else ChatCyberCyan
+                                        color = if (anyVaultOpen) NeonMint else ChatCyberCyan
                                     )
                                 }
-                                if (isVaultUnlocked) {
+                                if (anyVaultOpen) {
                                     OutlinedButton(
                                         onClick = { viewModel.lockVaultSession() },
                                         shape = RoundedCornerShape(12.dp),
@@ -614,7 +647,14 @@ fun ChatListScreen(
                                 }
                             }
 
-                            if (isVaultUnlocked) {
+                            if (isDecoyVaultMode) {
+                                DefaultDecoyThreads.forEach { thread ->
+                                    DecoyThreadRow(
+                                        thread = thread,
+                                        onOpen = { activeDecoyThread = thread }
+                                    )
+                                }
+                            } else if (isVaultUnlocked) {
                                 lockedPeers.forEach { lockedPeer ->
                                     LockedPeerRow(
                                         peer = lockedPeer,
@@ -664,7 +704,14 @@ fun ChatListScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
                             .clickable { onOpenChat(peer.uid) }
-                            .testTag("chat_list_item_${peer.uid}")
+                            .testTag("chat_list_item_${peer.uid}"),
+                        borderBrush = Brush.linearGradient(
+                            if (isMutual) {
+                                listOf(ChatCyberCyan.copy(alpha = 0.78f), NeonViolet.copy(alpha = 0.45f), ChatCyberMagenta.copy(alpha = 0.78f))
+                            } else {
+                                listOf(ChatCyberCyan.copy(alpha = 0.44f), ChatCyberMagenta.copy(alpha = 0.40f))
+                            }
+                        )
                     ) {
                         Column(
                             modifier = Modifier
@@ -679,14 +726,24 @@ fun ChatListScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
+                                        .size(54.dp)
                                         .clip(CircleShape)
+                                        .border(
+                                            width = if (isMutual) 1.8.dp else 1.2.dp,
+                                            brush = Brush.sweepGradient(
+                                                listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                        .padding(2.5.dp)
                                         .clickable { inspectedProfileUid = peer.uid }
-                                        .testTag("chat_peer_avatar_${peer.uid}")
+                                        .testTag("chat_peer_avatar_${peer.uid}"),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     UserAvatar(
                                         photoUrl = peer.photoUrl,
                                         displayName = peer.displayName,
-                                        size = 50.dp
+                                        size = 48.dp
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -728,64 +785,42 @@ fun ChatListScreen(
                                     }
                                 }
 
-                                // Direct Visible Voice & Video Call Icons right on the row!
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isMutual) ChatCyberCyan.copy(alpha = 0.16f)
-                                            else Color.White.copy(alpha = 0.06f)
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isMutual) ChatCyberCyan.copy(alpha = 0.72f)
-                                            else Color.White.copy(alpha = 0.18f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            if (isMutual) startRealCall(peer, isVideo = false)
-                                            else viewModel.postStatusMessage("Follow each other first to unlock Voice Call")
-                                        }
-                                        .testTag("chat_row_audio_${peer.uid}"),
-                                    contentAlignment = Alignment.Center
+                                // Floating 3D Neon Frosted-Glass Voice & Video Call Orbs right on the row
+                                CyberFloating3DOrbButton(
+                                    onClick = {
+                                        if (isMutual) startRealCall(peer, isVideo = false)
+                                        else viewModel.postStatusMessage("Follow each other first to unlock Voice Call")
+                                    },
+                                    orbSize = 40.dp,
+                                    ringStart = if (isMutual) ChatCyberCyan else Color(0xFF475569),
+                                    ringEnd = if (isMutual) NeonViolet else Color(0xFF334155),
+                                    isActive = isMutual,
+                                    testTag = "chat_row_audio_${peer.uid}"
                                 ) {
                                     Icon(
                                         imageVector = if (isBlocked) Icons.Rounded.PhoneDisabled else Icons.Rounded.Call,
                                         contentDescription = "Voice call ${peer.displayName}",
                                         tint = if (isMutual) ChatCyberCyan else TextSecondary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isMutual) ChatCyberMagenta.copy(alpha = 0.22f)
-                                            else Color.White.copy(alpha = 0.06f)
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isMutual) ChatCyberMagenta.copy(alpha = 0.85f)
-                                            else Color.White.copy(alpha = 0.18f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            if (isMutual) startRealCall(peer, isVideo = true)
-                                            else viewModel.postStatusMessage("Follow each other first to unlock Video Call")
-                                        }
-                                        .testTag("chat_row_video_${peer.uid}"),
-                                    contentAlignment = Alignment.Center
+                                CyberFloating3DOrbButton(
+                                    onClick = {
+                                        if (isMutual) startRealCall(peer, isVideo = true)
+                                        else viewModel.postStatusMessage("Follow each other first to unlock Video Call")
+                                    },
+                                    orbSize = 40.dp,
+                                    ringStart = if (isMutual) ChatCyberMagenta else Color(0xFF475569),
+                                    ringEnd = if (isMutual) ChatCyberCyan else Color(0xFF334155),
+                                    isActive = isMutual,
+                                    testTag = "chat_row_video_${peer.uid}"
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Videocam,
                                         contentDescription = "Video call ${peer.displayName}",
                                         tint = if (isMutual) ChatCyberMagenta else TextSecondary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -810,14 +845,25 @@ fun ChatListScreen(
                                 } else {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(NeonMint.copy(alpha = 0.14f))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (isBlocked) NeonOrange.copy(alpha = 0.14f)
+                                                else Color(0xCC0A1322)
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                brush = Brush.horizontalGradient(
+                                                    if (isBlocked) listOf(NeonOrange, NeonDanger)
+                                                    else listOf(ChatCyberCyan.copy(alpha = 0.78f), ChatCyberMagenta.copy(alpha = 0.75f))
+                                                ),
+                                                shape = RoundedCornerShape(999.dp)
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
                                         Text(
                                             text = if (isBlocked) "Blocked" else "Open Chat",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (isBlocked) NeonOrange else NeonMint
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isBlocked) NeonOrange else ChatCyberCyan
                                         )
                                     }
                                 }
@@ -828,7 +874,7 @@ fun ChatListScreen(
             }
         }
 
-        if (showVaultGate && !isVaultUnlocked) {
+        if (showVaultGate && !anyVaultOpen) {
             BackHandler { showVaultGate = false }
             ChatVaultLockScreen(
                 title = "Locked Chats Vault",
@@ -837,6 +883,14 @@ fun ChatListScreen(
                 viewModel = viewModel,
                 onUnlocked = { showVaultGate = false },
                 onBack = { showVaultGate = false }
+            )
+        }
+
+        val currentDecoy = activeDecoyThread
+        if (currentDecoy != null) {
+            DecoyThreadDialog(
+                thread = currentDecoy,
+                onDismiss = { activeDecoyThread = null }
             )
         }
 
@@ -878,6 +932,12 @@ fun ChatListScreen(
                 onDismiss = { inspectedProfileUid = null }
             )
         }
+        if (showLiveRoomsSheet) {
+            LiveRoomsModalSheet(
+                viewModel = viewModel,
+                onDismiss = { showLiveRoomsSheet = false }
+            )
+        }
         if (isChatListShieldHidden) {
             com.arshfaris.xflox.security.OwnerPrivacyShieldOverlay(
                 reason = listShieldReason,
@@ -886,6 +946,7 @@ fun ChatListScreen(
                 onBack = onBackHome
             )
         }
+    }
     }
 }
 
@@ -905,6 +966,7 @@ internal fun LocalCallPreviewOverlay(
     var speakerOn by remember { mutableStateOf(true) }
     var videoEnabled by remember { mutableStateOf(isVideo) }
     var useFrontCamera by remember { mutableStateOf(true) }
+    var isDualCamera by remember { mutableStateOf(false) }
     var isScreenSharing by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
 
@@ -965,6 +1027,7 @@ internal fun LocalCallPreviewOverlay(
         statusLabel = when {
             isScreenSharing -> "Sharing Screen"
             micMuted -> "Mic Muted"
+            videoEnabled && isDualCamera -> "Dual Cam • Front & Rear"
             videoEnabled && !hasCameraPermission -> "Camera Permission Needed"
             videoEnabled -> "${if (useFrontCamera) "Front" else "Rear"} Cam • Live"
             else -> "HD Voice Call"
@@ -975,6 +1038,8 @@ internal fun LocalCallPreviewOverlay(
         isFrontCamera = useFrontCamera,
         isScreenSharing = isScreenSharing,
         showSwitchCamera = showSwitch,
+        isDualCameraEnabled = isDualCamera,
+        hideTopRightPip = videoEnabled && isDualCamera && hasCameraPermission,
         onToggleSpeaker = {
             speakerOn = !speakerOn
             runCatching {
@@ -993,6 +1058,7 @@ internal fun LocalCallPreviewOverlay(
         onToggleVideo = {
             val next = !videoEnabled
             videoEnabled = next
+            if (!next) isDualCamera = false
             if (next && !hasCameraPermission) {
                 callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
             }
@@ -1023,20 +1089,43 @@ internal fun LocalCallPreviewOverlay(
                 useFrontCamera = !useFrontCamera
             }
         },
+        onToggleDualCamera = {
+            if (!hasCameraPermission) {
+                callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+            } else {
+                isDualCamera = !isDualCamera
+            }
+        },
         onOpenChat = onDismiss,
         onEndCall = onDismiss,
-        fullBleedVideoBackground = if (videoEnabled) {
-            {
-                LiveCallCameraPreviewSurface(
-                    isFrontCamera = useFrontCamera,
-                    hasCameraPermission = hasCameraPermission,
-                    onRequestCameraPermission = {
-                        callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+        fullBleedVideoBackground = when {
+            videoEnabled && isDualCamera -> {
+                {
+                    DualCallCameraSurface(
+                        primaryIsFront = useFrontCamera,
+                        hasCameraPermission = hasCameraPermission,
+                        onSwapPrimary = { useFrontCamera = !useFrontCamera },
+                        onRequestCameraPermission = {
+                            callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
-        } else null,
+            videoEnabled -> {
+                {
+                    LiveCallCameraPreviewSurface(
+                        isFrontCamera = useFrontCamera,
+                        hasCameraPermission = hasCameraPermission,
+                        onRequestCameraPermission = {
+                            callPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            else -> null
+        },
         localVideoPip = null
     )
 }
@@ -1084,3 +1173,152 @@ private fun LockedPeerRow(
         )
     }
 }
+
+private data class DecoyVaultChatThread(
+    val id: String,
+    val title: String,
+    val handle: String,
+    val messages: List<Pair<Boolean, String>>
+)
+
+private val DefaultDecoyThreads = listOf(
+    DecoyVaultChatThread(
+        id = "decoy_orders",
+        title = "Order Updates",
+        handle = "@delivery_desk",
+        messages = listOf(
+            false to "Package #XF-4821 has shipped and arrives tomorrow afternoon.",
+            true to "Thanks, please leave it at the front reception.",
+            false to "Noted! Tracking alert is active."
+        )
+    ),
+    DecoyVaultChatThread(
+        id = "decoy_study",
+        title = "Study Notes",
+        handle = "@study_archive",
+        messages = listOf(
+            false to "Uploaded Chapter 6 summary slides and practice quiz.",
+            true to "Got it, reviewing the formulas tonight."
+        )
+    ),
+    DecoyVaultChatThread(
+        id = "decoy_gym",
+        title = "Gym Tracker",
+        handle = "@fitness_log",
+        messages = listOf(
+            false to "Leg day checklist: squats 4x8, RDL 3x10, 20m incline walk.",
+            true to "Completed 4 sets, logging recovery shake."
+        )
+    )
+)
+
+@Composable
+private fun DecoyThreadRow(
+    thread: DecoyVaultChatThread,
+    onOpen: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(GlassSurface.copy(alpha = 0.72f))
+            .clickable(onClick = onOpen)
+            .padding(10.dp)
+            .testTag("decoy_vault_peer_${thread.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        UserAvatar(
+            photoUrl = "",
+            displayName = thread.title,
+            size = 40.dp
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = thread.title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = thread.messages.lastOrNull()?.second ?: thread.handle,
+                style = MaterialTheme.typography.labelSmall,
+                color = ChatCyberCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.LockOpen,
+            contentDescription = "Open chat",
+            tint = NeonMint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun DecoyThreadDialog(
+    thread: DecoyVaultChatThread,
+    onDismiss: () -> Unit
+) {
+    var localMessages by remember(thread.id) { mutableStateOf(thread.messages) }
+    var draft by remember(thread.id) { mutableStateOf("") }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = com.arshfaris.xflox.ui.theme.GlassSurfaceElevated,
+        title = {
+            Column {
+                Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text(thread.handle, style = MaterialTheme.typography.labelSmall, color = ChatCyberCyan)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                localMessages.forEach { (fromMe, text) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (fromMe) Arrangement.End else Arrangement.Start
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (fromMe) ChatCyberMagenta.copy(alpha = 0.22f)
+                                    else GlassSurface
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(text = text, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Reply...", color = TextSecondary) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    val clean = draft.trim()
+                    if (clean.isNotBlank()) {
+                        localMessages = localMessages + (true to clean)
+                        draft = ""
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(if (draft.isNotBlank()) "Send" else "Close", color = ChatCyberCyan)
+            }
+        }
+    )
+}
+

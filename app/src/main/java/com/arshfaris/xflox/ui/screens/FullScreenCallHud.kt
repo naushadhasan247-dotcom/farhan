@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.rtc.AgoraVoiceChangerPreset
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.theme.NeonCyan
@@ -111,6 +112,8 @@ internal fun FullScreenCallHud(
     isFrontCamera: Boolean,
     isScreenSharing: Boolean,
     showSwitchCamera: Boolean,
+    isDualCameraEnabled: Boolean = false,
+    hideTopRightPip: Boolean = false,
     voiceChangerEnabled: Boolean,
     watchTogetherEnabled: Boolean,
     activeVoiceChanger: AgoraVoiceChangerPreset,
@@ -125,6 +128,7 @@ internal fun FullScreenCallHud(
     onToggleVideo: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onSwitchCamera: (() -> Unit)?,
+    onToggleDualCamera: (() -> Unit)? = null,
     onOpenChat: (() -> Unit)?,
     onEndCall: () -> Unit,
     fullBleedVideoBackground: (@Composable BoxScope.() -> Unit)?,
@@ -140,8 +144,8 @@ internal fun FullScreenCallHud(
     val currentVoiceEffect = if (onCycleVoiceChanger != null) activeVoiceChanger else localVoiceEffect
     var isRecordingCall by remember { mutableStateOf(false) }
     var showArFiltersBar by remember { mutableStateOf(false) }
-    val arFilters = remember { listOf("None", "Cyber Neon", "Holo Glow", "Crystal Tint") }
-    var selectedArFilter by remember { mutableStateOf("None") }
+    val arFilters = remember { CameraFilterPreset.entries }
+    var selectedArFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     val translatorLanguages = remember { listOf("EN", "HI", "ES", "AR", "FR") }
     var translatorLangIdx by remember { mutableIntStateOf(0) }
     val moodSentimentPct = remember(elapsedSeconds) {
@@ -175,33 +179,20 @@ internal fun FullScreenCallHud(
             }
 
             // Optional AR filter tint over full-screen video
-            if (selectedArFilter != "None") {
+            if (selectedArFilter != CameraFilterPreset.ORIGINAL) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            when (selectedArFilter) {
-                                "Cyber Neon" -> Brush.verticalGradient(
-                                    listOf(
-                                        NeonCyan.copy(alpha = 0.16f),
-                                        Color.Transparent,
-                                        NeonMagenta.copy(alpha = 0.18f)
-                                    )
+                            Brush.verticalGradient(
+                                listOf(
+                                    selectedArFilter.previewSwatchTop.copy(alpha = 0.14f),
+                                    selectedArFilter.overlayTint.copy(
+                                        alpha = selectedArFilter.overlayAlpha.coerceAtLeast(0.14f).coerceAtMost(0.32f)
+                                    ),
+                                    selectedArFilter.glowAccent.copy(alpha = 0.18f)
                                 )
-                                "Holo Glow" -> Brush.radialGradient(
-                                    listOf(
-                                        NeonViolet.copy(alpha = 0.22f),
-                                        Color.Transparent
-                                    )
-                                )
-                                else -> Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.12f),
-                                        NeonCyan.copy(alpha = 0.08f),
-                                        Color.Transparent
-                                    )
-                                )
-                            }
+                            )
                         )
                 )
             }
@@ -489,7 +480,7 @@ internal fun FullScreenCallHud(
         }
 
         // LAYER 3: Sleek Floating Picture-in-Picture (PiP) Card in Top-Right Corner
-        if (hasFullScreenVideo) {
+        if (hasFullScreenVideo && !hideTopRightPip) {
             TopRightFloatingPipCard(
                 peerName = peerName,
                 peerPhotoUrl = peerPhotoUrl,
@@ -580,15 +571,15 @@ internal fun FullScreenCallHud(
                                 Surface(
                                     onClick = { selectedArFilter = filter },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (active) NeonCyan.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                                    color = if (active) filter.glowAccent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.08f),
                                     modifier = Modifier.border(
                                         1.dp,
-                                        if (active) NeonCyan else Color.White.copy(alpha = 0.18f),
+                                        if (active) filter.glowAccent else Color.White.copy(alpha = 0.18f),
                                         RoundedCornerShape(999.dp)
                                     )
                                 ) {
                                     Text(
-                                        text = filter,
+                                        text = if (filter == CameraFilterPreset.ORIGINAL) "None" else filter.displayName,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = if (active) Color.White else TextSecondary,
                                         maxLines = 1,
@@ -690,10 +681,20 @@ internal fun FullScreenCallHud(
                             testTag = "call_mini_flip_camera_button"
                         )
                     }
+                    if (isVideoOn && onToggleDualCamera != null) {
+                        FrostedUtilityPill(
+                            icon = Icons.Rounded.Cameraswitch,
+                            label = if (isDualCameraEnabled) "Dual ON" else "Dual Cam",
+                            isActive = isDualCameraEnabled,
+                            accentColor = Color(0xFF10B981),
+                            onClick = onToggleDualCamera,
+                            testTag = "call_dual_camera_button"
+                        )
+                    }
                     FrostedUtilityPill(
                         icon = Icons.Rounded.Add,
-                        label = "AR Filter",
-                        isActive = showArFiltersBar || selectedArFilter != "None",
+                        label = if (selectedArFilter == CameraFilterPreset.ORIGINAL) "AR Filter" else selectedArFilter.displayName,
+                        isActive = showArFiltersBar || selectedArFilter != CameraFilterPreset.ORIGINAL,
                         accentColor = NeonMagenta,
                         onClick = { showArFiltersBar = !showArFiltersBar },
                         testTag = "call_ar_filters_button"
