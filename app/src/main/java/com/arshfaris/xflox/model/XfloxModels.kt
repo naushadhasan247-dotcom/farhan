@@ -1,0 +1,461 @@
+package com.arshfaris.xflox.model
+
+import androidx.annotation.Keep
+import com.google.firebase.database.IgnoreExtraProperties
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+sealed interface UiState<out T> {
+    data object Idle : UiState<Nothing>
+    data object Loading : UiState<Nothing>
+    data class Streaming(val text: String) : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class SelfDestructOption(val seconds: Long, val label: String) {
+    OFF(0L, "Off"),
+    TEN_SECONDS(10L, "10s"),
+    ONE_MINUTE(60L, "1m"),
+    TWENTY_FOUR_HOURS(86400L, "24h");
+
+    companion object {
+        fun fromSeconds(seconds: Long): SelfDestructOption =
+            entries.firstOrNull { it.seconds == seconds } ?: OFF
+    }
+}
+
+enum class AdNetworkType(val displayName: String) {
+    ADMOB("Google AdMob"),
+    UNITY("Unity Ads"),
+    STARTIO("Start.io")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    val uid: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val email: String = "",
+    val photoUrl: String = "",
+    val bio: String = "",
+    val shortCode: String = "",
+    val accountType: String = "Personal",
+    val isSuspended: Boolean = false,
+    val usernameChangeMonth: String = "",
+    val usernameChangeCountInMonth: Int = 0,
+    val extraUsernameCredits: Int = 0,
+    val supabaseUserId: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+data class UsernameQuotaStatus(
+    val monthKey: String,
+    val freeUsedThisMonth: Int,
+    val freeRemaining: Int,
+    val extraCredits: Int
+) {
+    val totalRemaining: Int get() = freeRemaining + extraCredits
+    val canChangeUsername: Boolean get() = totalRemaining > 0
+}
+
+object UsernameQuotaManager {
+    const val FREE_MONTHLY_LIMIT = 3
+
+    fun currentMonthKey(nowMillis: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM", Locale.US).format(Date(nowMillis))
+
+    fun computeQuota(
+        profile: UserProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): UsernameQuotaStatus {
+        val monthKey = currentMonthKey(nowMillis)
+        val used = if (profile.usernameChangeMonth == monthKey) {
+            profile.usernameChangeCountInMonth.coerceIn(0, FREE_MONTHLY_LIMIT)
+        } else {
+            0
+        }
+        val freeRemaining = (FREE_MONTHLY_LIMIT - used).coerceAtLeast(0)
+        val credits = profile.extraUsernameCredits.coerceAtLeast(0)
+        return UsernameQuotaStatus(
+            monthKey = monthKey,
+            freeUsedThisMonth = used,
+            freeRemaining = freeRemaining,
+            extraCredits = credits
+        )
+    }
+
+    fun consumeQuotaOnUsernameChange(
+        profile: UserProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Triple<String, Int, Int> {
+        val status = computeQuota(profile, nowMillis)
+        return when {
+            status.freeRemaining > 0 -> {
+                Triple(status.monthKey, status.freeUsedThisMonth + 1, status.extraCredits)
+            }
+            status.extraCredits > 0 -> {
+                Triple(status.monthKey, FREE_MONTHLY_LIMIT, status.extraCredits - 1)
+            }
+            else -> {
+                throw IllegalStateException(
+                    "Monthly username change limit (3/3) reached. Watch an ad to unlock +1 change."
+                )
+            }
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChatSettings(
+    val uid: String = "",
+    val wallpaperUrl: String = "",
+    val selfDestructSeconds: Long = 0L,
+    val callsLocked: Boolean = false,
+    val antiScreenshot: Boolean = false,
+    val updatedAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    val id: String = "",
+    val senderUid: String = "",
+    val receiverUid: String = "",
+    val text: String = "",
+    val imageUrl: String = "",
+    val audioUrl: String = "",
+    val audioDurationSec: Int = 0,
+    val videoUrl: String = "",
+    val replyToId: String = "",
+    val replyToText: String = "",
+    val pollQuestion: String = "",
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, Int> = emptyMap(),
+    val reactions: Map<String, String> = emptyMap(),
+    val pinned: Boolean = false,
+    val createdAt: Long = 0L,
+    val expiresAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReelItem(
+    val id: String = "",
+    val authorUid: String = "",
+    val supabaseUserId: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String = "",
+    val videoUrl: String = "",
+    val caption: String = "",
+    val filterName: String = "Original",
+    val musicTitle: String = "",
+    val musicArtist: String = "",
+    val musicUrl: String = "",
+    val likes: Map<String, Boolean> = emptyMap(),
+    val createdAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReelComment(
+    val id: String = "",
+    val reelId: String = "",
+    val authorUid: String = "",
+    val supabaseUserId: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String = "",
+    val text: String = "",
+    val createdAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FeedPost(
+    val id: String = "",
+    val authorUid: String = "",
+    val supabaseUserId: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorPhotoUrl: String = "",
+    val mediaUrl: String = "",
+    val isVideo: Boolean = false,
+    val caption: String = "",
+    val filterName: String = "Original",
+    val likes: Map<String, Boolean> = emptyMap(),
+    val createdAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryItem(
+    val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorPhotoUrl: String = "",
+    val mediaUrl: String = "",
+    val isVideo: Boolean = false,
+    val caption: String = "",
+    val filterName: String = "Original",
+    val audience: String = "PUBLIC",
+    val musicTitle: String = "",
+    val musicArtist: String = "",
+    val musicUrl: String = "",
+    val createdAt: Long = 0L,
+    val expiresAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SavedCollectionItem(
+    val id: String = "",
+    val isReel: Boolean = false,
+    val collectionName: String = "Favorites",
+    val savedAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSession(
+    val callId: String = "",
+    val chatId: String = "",
+    val channelName: String = "",
+    val callerUid: String = "",
+    val callerName: String = "",
+    val callerPhotoUrl: String = "",
+    val calleeUid: String = "",
+    val calleeName: String = "",
+    val calleePhotoUrl: String = "",
+    val videoCall: Boolean = true,
+    val status: String = "ringing",
+    val createdAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportTicket(
+    val id: String = "",
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val category: String = "General",
+    val subject: String = "",
+    val message: String = "",
+    val status: String = "Open",
+    val createdAt: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportChatMessage(
+    val id: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderHandle: String = "",
+    val senderEmail: String = "",
+    val isAdmin: Boolean = false,
+    val text: String = "",
+    val attachmentUrl: String = "",
+    val createdAt: Long = 0L
+)
+
+data class SupportThreadSummary(
+    val userUid: String,
+    val displayName: String,
+    val handle: String,
+    val email: String,
+    val isSuspended: Boolean,
+    val lastMessage: String,
+    val updatedAt: Long,
+    val messages: List<SupportChatMessage>
+)
+
+data class XaiChatMessage(
+    val id: String,
+    val isFromUser: Boolean,
+    val text: String,
+    val isError: Boolean = false
+)
+
+data class UserAppPreferences(
+    val hiddenWords: List<String> = emptyList(),
+    val favoritesUids: Set<String> = emptySet(),
+    val mutedUids: Set<String> = emptySet(),
+    val showLikeShareCounts: Boolean = true,
+    val dataSaverEnabled: Boolean = false,
+    val allowDownloads: Boolean = true,
+    val highContrastCaptions: Boolean = false,
+    val languageLabel: String = "English (Auto-Translate)",
+    val teenSupervisionEnabled: Boolean = false,
+    val contentPreferenceMode: String = "Balanced",
+    val accountType: String = "Personal",
+    val reelsVoiceControlEnabled: Boolean = false,
+    val reelsHandGestureEnabled: Boolean = false,
+    val appThemeId: String = "cyber_neon",
+    val customWallpaperPath: String = "",
+    val wallpaperDimAlpha: Float = 0.45f,
+    val wallpaperBlurDp: Float = 0f,
+    val ownerChatShieldEnabled: Boolean = false,
+    val ownerAutoLockOnTouchAndNotification: Boolean = true,
+    val antiPeepCameraEnabled: Boolean = false,
+    val antiPeepTiltEnabled: Boolean = true,
+    val antiPeepAutoHideOnPause: Boolean = true,
+    val darknessScreenFlashEnabled: Boolean = true,
+    val secretHeaderTripleTapEnabled: Boolean = true,
+    val touchlessAirGesturesEnabled: Boolean = false,
+    val airGesturePalmWaveEnabled: Boolean = true,
+    val airGestureClosedFistEnabled: Boolean = true,
+    val airGestureThumbsUpEnabled: Boolean = true,
+    val callVoiceChangerEnabled: Boolean = true,
+    val callWatchTogetherEnabled: Boolean = true,
+    val emergencyShakeToHideEnabled: Boolean = false,
+    val appDisguiseModeId: String = "default",
+    val smartBatterySaverEnabled: Boolean = false,
+    val lastBackupTimestampMs: Long = 0L,
+    val lastBackupMessageCount: Int = 0
+)
+
+enum class FollowStatus {
+    NONE,
+    FOLLOWING,
+    FOLLOW_BACK,
+    MUTUAL
+}
+
+val VaultPresetQuestions = listOf(
+    "What is your school name?",
+    "What is your date of birth?",
+    "What is your childhood nickname?",
+    "What city were you born in?"
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SecurityQuestionRecord(
+    val id: String = "",
+    val question: String = "",
+    val salt: String = "",
+    val answerHash: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class VaultRecoveryPayload(
+    val questions: List<SecurityQuestionRecord> = emptyList(),
+    val updatedAt: Long = 0L
+)
+
+data class IntruderEvent(
+    val id: String = "",
+    val timestamp: Long = 0L,
+    val attemptCount: Int = 0,
+    val savedUri: String = "",
+    val savedLocationLabel: String = "",
+    val targetPeerUid: String = ""
+)
+
+data class ChatVaultState(
+    val isConfigured: Boolean = false,
+    val pinHash: String = "",
+    val pinSalt: String = "",
+    val voicePassphraseHash: String = "",
+    val voicePassphraseSalt: String = "",
+    val biometricEnabled: Boolean = true,
+    val intruderSelfieEnabled: Boolean = true,
+    val lockedPeerUids: Set<String> = emptySet(),
+    val securityQuestions: List<SecurityQuestionRecord> = emptyList(),
+    val failedAttempts: Int = 0,
+    val intruderEvents: List<IntruderEvent> = emptyList(),
+    val hasUnseenIntruderAlert: Boolean = false
+)
+
+data class SecretVaultMediaItem(
+    val id: String = "",
+    val chatId: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val isVideo: Boolean = false,
+    val localFilePath: String = "",
+    val remoteUrl: String = "",
+    val savedAt: Long = 0L
+)
+
+data class SecretMediaVaultState(
+    val autoSaveEnabled: Boolean = true,
+    val passwordSalt: String = "",
+    val passwordHash: String = "",
+    val items: List<SecretVaultMediaItem> = emptyList()
+) {
+    val hasPassword: Boolean get() = passwordHash.isNotBlank() && passwordSalt.isNotBlank()
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateConfig(
+    val minRequiredVersionCode: Int = 1,
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String = "1.0",
+    val forceUpdate: Boolean = true,
+    val updateTitle: String = "New Xflox Update Available",
+    val releaseNotes: String = "Please update Xflox to the latest version to continue using all features.",
+    val updateUrl: String = "",
+    val apkDownloadUrl: String = "",
+    val source: String = "FIREBASE_RTDB",
+    val githubRepo: String = "",
+    val updatedAt: Long = 0L
+) {
+    val resolvedDownloadUrl: String
+        get() = apkDownloadUrl.trim().ifBlank { updateUrl.trim() }
+
+    val sourceDisplayLabel: String
+        get() = when (source.uppercase(Locale.US)) {
+            "GITHUB" -> "Official Release"
+            "FIREBASE_REMOTE_CONFIG" -> "Live Update"
+            "SUPABASE" -> "Cloud Update"
+            else -> "Live Policy"
+        }
+
+    fun requiresForceUpdate(currentVersionCode: Int, currentVersionName: String = ""): Boolean {
+        val targetVersion = maxOf(minRequiredVersionCode, latestVersionCode)
+        val newerCode = targetVersion > currentVersionCode
+        val newerName = currentVersionName.isNotBlank() &&
+            compareSemVer(latestVersionName, currentVersionName) > 0
+        return forceUpdate && (newerCode || newerName)
+    }
+
+    companion object {
+        fun compareSemVer(remoteRaw: String, localRaw: String): Int {
+            val remoteParts = parseVersionParts(remoteRaw)
+            val localParts = parseVersionParts(localRaw)
+            if (remoteParts.isEmpty() || localParts.isEmpty()) return 0
+            val maxLen = maxOf(remoteParts.size, localParts.size)
+            for (i in 0 until maxLen) {
+                val r = remoteParts.getOrElse(i) { 0 }
+                val l = localParts.getOrElse(i) { 0 }
+                if (r != l) return r.compareTo(l)
+            }
+            return 0
+        }
+
+        private fun parseVersionParts(raw: String): List<Int> {
+            val cleaned = raw.trim()
+                .removePrefix("v")
+                .removePrefix("V")
+                .substringBefore("-")
+                .substringBefore("+")
+                .trim()
+            if (cleaned.isBlank()) return emptyList()
+            return Regex("\\d+").findAll(cleaned)
+                .mapNotNull { it.value.toIntOrNull() }
+                .toList()
+        }
+    }
+}
+
+fun computeChatId(uidA: String, uidB: String): String =
+    if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"

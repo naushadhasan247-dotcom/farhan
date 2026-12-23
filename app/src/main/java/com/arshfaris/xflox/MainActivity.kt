@@ -1,0 +1,897 @@
+package com.arshfaris.xflox
+
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.WindowManager
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.arshfaris.xflox.ai.XaiSupportService
+import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.config.configureAppCheck
+import com.arshfaris.xflox.data.AuthHelper
+import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.SupabaseSession
+import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.SupabaseStorageService
+import com.arshfaris.xflox.data.UserPreferencesStore
+import com.arshfaris.xflox.data.XfloxRepository
+import com.arshfaris.xflox.data.authStateFlow
+import com.arshfaris.xflox.data.isVerifiedXfloxUser
+import com.arshfaris.xflox.model.AppUpdateConfig
+import com.arshfaris.xflox.model.CallSession
+import com.arshfaris.xflox.model.CaptureDestination
+import com.arshfaris.xflox.notifications.NotificationHelper
+import com.arshfaris.xflox.rtc.AgoraCallManager
+import com.arshfaris.xflox.security.ChatVaultStore
+import com.arshfaris.xflox.sync.NetworkConnectivityMonitor
+import com.arshfaris.xflox.sync.OfflineSyncQueue
+import com.arshfaris.xflox.ui.components.CosmicBackdrop
+import com.arshfaris.xflox.ui.components.CurvedRotatingDock
+import com.arshfaris.xflox.ui.components.DockTab
+import com.arshfaris.xflox.ui.screens.AdminControlCenterDialog
+import com.arshfaris.xflox.ui.screens.AgoraCallOverlay
+import com.arshfaris.xflox.ui.screens.AuthScreen
+import com.arshfaris.xflox.ui.screens.ChatListScreen
+import com.arshfaris.xflox.ui.screens.ChatScreen
+import com.arshfaris.xflox.ui.screens.CreateScreen
+import com.arshfaris.xflox.ui.screens.ForceUpdateGateScreen
+import com.arshfaris.xflox.ui.screens.HomeScreen
+import com.arshfaris.xflox.ui.screens.InAppUpdateManagerHelper
+import com.arshfaris.xflox.ui.screens.IncomingCallFullScreenOverlay
+import com.arshfaris.xflox.ui.screens.ProfileSettingsScreen
+import com.arshfaris.xflox.ui.screens.ReelsScreen
+import com.arshfaris.xflox.ui.screens.SuspendedAccountScreen
+import com.arshfaris.xflox.ui.screens.XfloxSplashScreen
+import com.arshfaris.xflox.ui.theme.XfloxTheme
+import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
+import com.arshfaris.xflox.update.AutoUpdateManager
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+class MainActivity : FragmentActivity() {
+    private val latestNotificationIntent = MutableStateFlow<Intent?>(null)
+    private val _isInPipMode = MutableStateFlow(false)
+    private var canAutoEnterPipForReels: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Mandatory App Check initialization BEFORE setContent or any Firebase AI Logic calls
+        configureAppCheck(this, intent)
+        enableLockScreenWakeSupport()
+        latestNotificationIntent.value = intent
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        setContent {
+            val prefsStore = remember(applicationContext) { UserPreferencesStore(applicationContext) }
+            val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(
+                initialValue = com.arshfaris.xflox.model.UserAppPreferences()
+            )
+            val batteryStatus = com.arshfaris.xflox.security.rememberDeviceBatteryStatus()
+            val smartPowerSaveActive = com.arshfaris.xflox.security.DeviceBatteryStatus.shouldActivateSmartPowerSave(
+                featureEnabled = userPrefs.smartBatterySaverEnabled,
+                levelPercent = batteryStatus.levelPercent,
+                isCharging = batteryStatus.isCharging
+            )
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.arshfaris.xflox.security.LocalDeviceBatteryStatus provides batteryStatus,
+                com.arshfaris.xflox.security.LocalSmartPowerSaveActive provides smartPowerSaveActive
+            ) {
+                XfloxTheme(
+                    appThemeId = userPrefs.appThemeId,
+                    customWallpaperPath = userPrefs.customWallpaperPath,
+                    wallpaperDimAlpha = userPrefs.wallpaperDimAlpha,
+                    wallpaperBlurDp = userPrefs.wallpaperBlurDp
+                ) {
+                    val pendingIntent by latestNotificationIntent.collectAsStateWithLifecycle()
+                    val isInPipMode by _isInPipMode.collectAsStateWithLifecycle()
+                    XfloxAppRoot(
+                        pendingNotificationIntent = pendingIntent,
+                        onConsumeNotificationIntent = { latestNotificationIntent.value = null },
+                        isInPipMode = isInPipMode,
+                        onReelsPipEligibilityChanged = { eligible ->
+                            canAutoEnterPipForReels = eligible
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (canAutoEnterPipForReels && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(9, 16))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        _isInPipMode.value = isInPictureInPictureMode
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        enableLockScreenWakeSupport()
+        latestNotificationIntent.value = intent
+    }
+
+    private fun enableLockScreenWakeSupport() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            } else {
+                @Suppress("DEPRECATION")
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+}
+
+@Composable
+fun XfloxAppRoot(
+    pendingNotificationIntent: Intent? = null,
+    onConsumeNotificationIntent: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onReelsPipEligibilityChanged: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val rootRepo = remember(context) { XfloxRepository(context.applicationContext) }
+    var recheckTick by remember { mutableIntStateOf(0) }
+    val remoteUpdateConfig by remember(rootRepo, recheckTick) {
+        rootRepo.observeAppUpdateConfig().catch { emit(AppUpdateConfig()) }
+    }.collectAsStateWithLifecycle(initialValue = AppUpdateConfig())
+
+    var playUpdatePending by remember { mutableStateOf(false) }
+    var isCheckingPlayUpdate by remember { mutableStateOf(false) }
+    var resolvedUpdateConfig by remember { mutableStateOf<AppUpdateConfig?>(null) }
+
+    val playUpdateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != android.app.Activity.RESULT_OK) {
+            playUpdatePending = true
+        }
+    }
+
+    fun triggerPlayUpdateCheck() {
+        isCheckingPlayUpdate = true
+        InAppUpdateManagerHelper.checkAndTriggerImmediatePlayUpdate(
+            context = context,
+            launcher = playUpdateLauncher
+        ) { hasUpdate, _ ->
+            playUpdatePending = hasUpdate
+            isCheckingPlayUpdate = false
+        }
+    }
+
+    LaunchedEffect(remoteUpdateConfig, recheckTick) {
+        if (recheckTick == 0) {
+            kotlinx.coroutines.delay(450L)
+        }
+        isCheckingPlayUpdate = true
+        val detected = AutoUpdateManager.checkForMandatoryUpdate(
+            rtdbFallback = remoteUpdateConfig,
+            forceRemoteFetch = recheckTick > 0
+        )
+        resolvedUpdateConfig = detected
+        isCheckingPlayUpdate = false
+    }
+
+    var skipInitialResumeCheck by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(600L)
+        triggerPlayUpdateCheck()
+        skipInitialResumeCheck = false
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !skipInitialResumeCheck) {
+                triggerPlayUpdateCheck()
+                scope.launch {
+                    resolvedUpdateConfig = AutoUpdateManager.checkForMandatoryUpdate(
+                        rtdbFallback = remoteUpdateConfig,
+                        forceRemoteFetch = false
+                    )
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val currentUser by Firebase.auth
+        .authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
+    var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var verificationTick by remember { mutableIntStateOf(0) }
+
+    // Restore persisted encrypted Supabase session on cold start and refresh if near expiry
+    LaunchedEffect(Unit) {
+        val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
+        val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
+            SupabaseAuthService().refreshSession(restored.refreshToken).getOrElse { restored }
+        } else {
+            restored
+        }
+        if (resolved != restored) {
+            runCatching { supabaseSessionStore.saveSession(resolved) }
+        }
+        supabaseSession = resolved
+    }
+
+    val verifiedFirebaseUser = remember(currentUser, verificationTick) {
+        currentUser?.takeIf { it.isVerifiedXfloxUser() }
+    }
+    val sbSession = supabaseSession
+
+    val activeRootUpdateConfig = resolvedUpdateConfig
+        ?: remoteUpdateConfig.takeIf {
+            it.requiresForceUpdate(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        }
+    val mustForceUpdate = playUpdatePending || activeRootUpdateConfig != null
+    var isLivePreviewMode by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (mustForceUpdate && sbSession == null && !isLivePreviewMode) {
+            ForceUpdateGateScreen(
+                config = activeRootUpdateConfig ?: remoteUpdateConfig,
+                isCheckingPlayUpdate = isCheckingPlayUpdate,
+                isAdminUser = false,
+                onCheckPlayAndInstall = { triggerPlayUpdateCheck() },
+                onRecheckRemoteConfig = { recheckTick++ }
+            )
+        } else if (sbSession == null && !isLivePreviewMode) {
+            AuthScreen(
+                onGoogleAuthSuccess = {
+                    isLivePreviewMode = false
+                    verificationTick++
+                },
+                onSupabaseAuthSuccess = { session ->
+                    isLivePreviewMode = false
+                    supabaseSession = session
+                    verificationTick++
+                    scope.launch {
+                        runCatching { supabaseSessionStore.saveSession(session) }
+                    }
+                },
+                onLivePreviewClick = {
+                    isLivePreviewMode = true
+                }
+            )
+        } else {
+            val previewOnly = sbSession == null && isLivePreviewMode
+            // Strict 3-service architecture:
+            // - Supabase Auth owns user identity & sessionId (never overridden by Firebase UID).
+            // - Cloudinary owns video/reels/photo uploads & 4G/5G adaptive URL delivery.
+            // - Firebase Realtime Database stores reels feed metadata, likes, comments & interactions linked to Supabase User ID.
+            val sessionId = if (previewOnly) "xflox_local_preview" else sbSession!!.userId
+            val initialDisplayName = if (previewOnly) "X Flox Preview" else {
+                sbSession?.fullName?.takeIf { it.isNotBlank() }
+                    ?: verifiedFirebaseUser?.displayName.orEmpty()
+            }
+            val initialUsername = if (previewOnly) "xflox_preview" else sbSession?.username.orEmpty()
+            val initialEmail = if (previewOnly) "" else {
+                sbSession?.email?.takeIf { it.isNotBlank() }
+                    ?: verifiedFirebaseUser?.email.orEmpty()
+            }
+
+            key(sessionId) {
+                AuthenticatedXfloxShell(
+                    sessionUserId = sessionId,
+                    firebaseUser = verifiedFirebaseUser,
+                    initialDisplayName = initialDisplayName,
+                    initialUsername = initialUsername,
+                    initialEmail = initialEmail,
+                    isLivePreview = previewOnly,
+                    onSignOut = {
+                        if (previewOnly) {
+                            isLivePreviewMode = false
+                        } else {
+                            val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
+                            supabaseSession = null
+                            isLivePreviewMode = false
+                            AuthHelper.signOut(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                context = context,
+                                supabaseAccessToken = tokenToRevoke
+                            )
+                        }
+                    },
+                    pendingNotificationIntent = pendingNotificationIntent,
+                    onConsumeNotificationIntent = onConsumeNotificationIntent,
+                    isInPipMode = isInPipMode,
+                    onReelsPipEligibilityChanged = onReelsPipEligibilityChanged
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(420))
+        ) {
+            XfloxSplashScreen(
+                onFinished = { showSplash = false },
+                durationMs = 1400L
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedXfloxShell(
+    sessionUserId: String,
+    firebaseUser: FirebaseUser?,
+    initialDisplayName: String,
+    initialUsername: String,
+    initialEmail: String,
+    isLivePreview: Boolean = false,
+    onSignOut: () -> Unit,
+    pendingNotificationIntent: Intent? = null,
+    onConsumeNotificationIntent: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onReelsPipEligibilityChanged: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    var reelsImmersiveChromeHidden by remember { mutableStateOf(false) }
+    val viewModel: XfloxViewModel = viewModel(
+        key = sessionUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                XfloxViewModel(
+                    repository = XfloxRepository(app),
+                    storageService = SupabaseStorageService(app),
+                    preferencesStore = UserPreferencesStore(app),
+                    chatVaultStore = ChatVaultStore(app),
+                    xaiSupportService = XaiSupportService(),
+                    agoraCallManager = AgoraCallManager(app),
+                    currentUserId = sessionUserId,
+                    firebaseUser = firebaseUser,
+                    initialDisplayName = initialDisplayName,
+                    initialUsername = initialUsername,
+                    initialEmail = initialEmail,
+                    appContext = app,
+                    networkMonitor = NetworkConnectivityMonitor(app),
+                    offlineSyncQueue = OfflineSyncQueue(app)
+                )
+            }
+        }
+    )
+
+    val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
+    val appUpdateConfig by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
+    val shellLifecycleOwner = LocalLifecycleOwner.current
+    val shellUpdateScope = rememberCoroutineScope()
+
+    var showAdminFromUpdateGate by remember { mutableStateOf(false) }
+    var shellRecheckTick by remember { mutableIntStateOf(0) }
+    var shellResolvedUpdate by remember { mutableStateOf<AppUpdateConfig?>(null) }
+    var shellCheckingUpdate by remember { mutableStateOf(false) }
+
+    val shellUpdateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { }
+
+    LaunchedEffect(appUpdateConfig, shellRecheckTick) {
+        shellCheckingUpdate = true
+        val detected = AutoUpdateManager.checkForMandatoryUpdate(
+            rtdbFallback = appUpdateConfig,
+            forceRemoteFetch = shellRecheckTick > 0
+        )
+        shellResolvedUpdate = detected
+        shellCheckingUpdate = false
+    }
+
+    DisposableEffect(shellLifecycleOwner, appUpdateConfig) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                shellUpdateScope.launch {
+                    shellResolvedUpdate = AutoUpdateManager.checkForMandatoryUpdate(
+                        rtdbFallback = appUpdateConfig,
+                        forceRemoteFetch = false
+                    )
+                }
+            }
+        }
+        shellLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { shellLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val activeShellUpdateConfig = shellResolvedUpdate
+        ?: appUpdateConfig.takeIf {
+            it.requiresForceUpdate(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        }
+
+    if (activeShellUpdateConfig != null) {
+        if (showAdminFromUpdateGate) {
+            AdminControlCenterDialog(
+                viewModel = viewModel,
+                onDismiss = { showAdminFromUpdateGate = false }
+            )
+        } else {
+            ForceUpdateGateScreen(
+                config = activeShellUpdateConfig,
+                isCheckingPlayUpdate = shellCheckingUpdate,
+                isAdminUser = isAdminUser || AppConfig.isAdminEmail(initialEmail),
+                onCheckPlayAndInstall = {
+                    InAppUpdateManagerHelper.checkAndTriggerImmediatePlayUpdate(
+                        context = context,
+                        launcher = shellUpdateLauncher
+                    )
+                },
+                onRecheckRemoteConfig = { shellRecheckTick++ },
+                onOpenAdminPanel = { showAdminFromUpdateGate = true }
+            )
+        }
+        return
+    }
+
+    // Lock out suspended accounts with direct Help & Support escalation
+    if (currentUserProfile.isSuspended && !isAdminUser) {
+        SuspendedAccountScreen(
+            viewModel = viewModel,
+            onSignOut = onSignOut
+        )
+        return
+    }
+
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: "main"
+    val scope = rememberCoroutineScope()
+    val mainTabs = DockTab.entries
+    val mainPagerState = rememberPagerState(initialPage = 0, pageCount = { mainTabs.size })
+
+    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val appPrefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val chatPeers by viewModel.chatPeers.collectAsStateWithLifecycle()
+
+    // Keep display awake while ringing or in an active call
+    val hostActivity = context as? android.app.Activity
+    DisposableEffect(incomingCall != null, activeCall != null) {
+        val window = hostActivity?.window
+        if (incomingCall != null || activeCall != null) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Request POST_NOTIFICATIONS runtime permission on Android 13+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    var pendingAcceptCall by remember { mutableStateOf<CallSession?>(null) }
+    val acceptCallPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val call = pendingAcceptCall
+        pendingAcceptCall = null
+        val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true
+        val camOk = call == null || !call.videoCall || grants[Manifest.permission.CAMERA] == true
+        if (call != null && audioOk && camOk) {
+            viewModel.acceptIncomingCall(call)
+        } else if (call != null) {
+            viewModel.declineIncomingCall(call)
+            viewModel.postStatusMessage("Microphone/Camera permission required to join call")
+        }
+    }
+
+    // Handle taps on incoming call or message notifications
+    LaunchedEffect(pendingNotificationIntent, incomingCall) {
+        val intent = pendingNotificationIntent ?: return@LaunchedEffect
+        val action = intent.getStringExtra(NotificationHelper.EXTRA_CALL_ACTION)
+        val openPeerUid = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_PEER_UID)
+        when {
+            action == NotificationHelper.ACTION_ANSWER_CALL -> {
+                val ringing = incomingCall
+                if (ringing != null) {
+                    val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                    if (ringing.videoCall) needed.add(Manifest.permission.CAMERA)
+                    val granted = needed.all {
+                        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                    }
+                    if (granted) {
+                        viewModel.acceptIncomingCall(ringing)
+                    } else {
+                        pendingAcceptCall = ringing
+                        acceptCallPermissionLauncher.launch(needed.toTypedArray())
+                    }
+                    onConsumeNotificationIntent()
+                }
+            }
+            !openPeerUid.isNullOrBlank() -> {
+                viewModel.requestOwnerFaceReverification()
+                navController.navigate("chat/$openPeerUid") { launchSingleTop = true }
+                onConsumeNotificationIntent()
+            }
+            intent.getBooleanExtra(NotificationHelper.EXTRA_FROM_NOTIFICATION, false) -> {
+                viewModel.requestOwnerFaceReverification()
+                onConsumeNotificationIntent()
+            }
+            action == NotificationHelper.ACTION_SHOW_INCOMING_CALL -> {
+                onConsumeNotificationIntent()
+            }
+        }
+    }
+
+    fun navigateToDockTab(tab: DockTab) {
+        viewModel.closeActiveChat()
+        if (currentRoute != "main") {
+            navController.popBackStack("main", inclusive = false)
+        }
+        scope.launch {
+            mainPagerState.animateScrollToPage(tab.ordinal)
+        }
+    }
+
+    fun openChatRoute(peerUid: String) {
+        navController.navigate("chat/$peerUid") {
+            launchSingleTop = true
+        }
+    }
+
+    val selectedTab = if (currentRoute.startsWith("chat/")) {
+        DockTab.CHAT
+    } else {
+        mainTabs.getOrElse(mainPagerState.currentPage) { DockTab.HOME }
+    }
+
+    val isReelsTabVisible = activeCall == null &&
+        incomingCall == null &&
+        currentRoute == "main" &&
+        mainTabs.getOrElse(mainPagerState.currentPage) { DockTab.HOME } == DockTab.REELS
+
+    LaunchedEffect(isReelsTabVisible) {
+        onReelsPipEligibilityChanged(isReelsTabVisible)
+        if (!isReelsTabVisible) {
+            reelsImmersiveChromeHidden = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onReelsPipEligibilityChanged(false) }
+    }
+
+    // Always show the curved neon bottom dock across ALL main tabs unless hidden by PiP, Zen, or Pocket mode
+    val showCurvedDock = activeCall == null &&
+        incomingCall == null &&
+        currentRoute == "main" &&
+        !isInPipMode &&
+        !(isReelsTabVisible && reelsImmersiveChromeHidden)
+
+    CosmicBackdrop {
+        com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = "main",
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable("main") {
+                    HorizontalPager(
+                        state = mainPagerState,
+                        beyondViewportPageCount = 0,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        when (mainTabs[page]) {
+                            DockTab.HOME -> {
+                                HomeScreen(
+                                    viewModel = viewModel,
+                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                    onOpenChatTab = { navigateToDockTab(DockTab.CHAT) },
+                                    onOpenReels = { navigateToDockTab(DockTab.REELS) },
+                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                    onOpenCreate = { navigateToDockTab(DockTab.CREATE) }
+                                )
+                            }
+                            DockTab.REELS -> {
+                                ReelsScreen(
+                                    viewModel = viewModel,
+                                    onBackHome = { navigateToDockTab(DockTab.HOME) },
+                                    onOpenCreate = { navigateToDockTab(DockTab.CREATE) },
+                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                    isInPipMode = isInPipMode,
+                                    onImmersiveChromeHiddenChanged = { hidden ->
+                                        reelsImmersiveChromeHidden = hidden
+                                    }
+                                )
+                            }
+                            DockTab.CREATE -> {
+                                CreateScreen(
+                                    viewModel = viewModel,
+                                    onPublished = { dest ->
+                                        when (dest) {
+                                            CaptureDestination.REELS -> navigateToDockTab(DockTab.REELS)
+                                            CaptureDestination.FEED, CaptureDestination.STORY -> navigateToDockTab(DockTab.HOME)
+                                        }
+                                    },
+                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                    isCameraActive = currentRoute == "main" &&
+                                        mainTabs.getOrElse(mainPagerState.settledPage) { DockTab.HOME } == DockTab.CREATE
+                                )
+                            }
+                            DockTab.CHAT -> {
+                                ChatListScreen(
+                                    viewModel = viewModel,
+                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                    onBackHome = { navigateToDockTab(DockTab.HOME) },
+                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) }
+                                )
+                            }
+                            DockTab.PROFILE -> {
+                                ProfileSettingsScreen(
+                                    viewModel = viewModel,
+                                    onSignOut = onSignOut,
+                                    onOpenChat = { peerUid -> openChatRoute(peerUid) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                composable(
+                    route = "chat/{peerUid}",
+                    arguments = listOf(navArgument("peerUid") { type = NavType.StringType }),
+                    enterTransition = {
+                        slideInHorizontally(
+                            animationSpec = tween(260),
+                            initialOffsetX = { it }
+                        ) + fadeIn(animationSpec = tween(220))
+                    },
+                    exitTransition = {
+                        slideOutHorizontally(
+                            animationSpec = tween(220),
+                            targetOffsetX = { -it / 3 }
+                        ) + fadeOut(animationSpec = tween(180))
+                    },
+                    popEnterTransition = {
+                        slideInHorizontally(
+                            animationSpec = tween(220),
+                            initialOffsetX = { -it / 3 }
+                        ) + fadeIn(animationSpec = tween(180))
+                    },
+                    popExitTransition = {
+                        slideOutHorizontally(
+                            animationSpec = tween(260),
+                            targetOffsetX = { it }
+                        ) + fadeOut(animationSpec = tween(200))
+                    }
+                ) { entry ->
+                    val peerUid = entry.arguments?.getString("peerUid").orEmpty()
+                    ChatScreen(
+                        peerUid = peerUid,
+                        viewModel = viewModel,
+                        onBack = {
+                            viewModel.closeActiveChat()
+                            navController.popBackStack()
+                        },
+                        onSwitchNextChat = {
+                            val peers = chatPeers.map { it.uid }.filter { it.isNotBlank() && it != sessionUserId }
+                            if (peers.size > 1) {
+                                val currentIdx = peers.indexOf(peerUid)
+                                val nextUid = peers[(currentIdx + 1) % peers.size]
+                                navController.navigate("chat/$nextUid") {
+                                    popUpTo("chat/$peerUid") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Curved Neon Bottom Navigation Dock (always visible across all 5 main tabs)
+            CurvedRotatingDock(
+                visible = showCurvedDock,
+                selectedTab = selectedTab,
+                onSelectTab = { tab -> navigateToDockTab(tab) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            // Full-Screen Incoming Call Overlay with Animated Neon Edge Lighting
+            val ringing = incomingCall
+            if (ringing != null && activeCall == null) {
+                IncomingCallFullScreenOverlay(
+                    call = ringing,
+                    onAccept = {
+                        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                        if (ringing.videoCall) needed.add(Manifest.permission.CAMERA)
+                        val granted = needed.all {
+                            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                        }
+                        if (granted) {
+                            viewModel.acceptIncomingCall(ringing)
+                        } else {
+                            pendingAcceptCall = ringing
+                            acceptCallPermissionLauncher.launch(needed.toTypedArray())
+                        }
+                    },
+                    onDecline = { viewModel.declineIncomingCall(ringing) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Active Agora Call Full-Screen Overlay
+            val call = activeCall
+            if (call != null) {
+                AgoraCallOverlay(
+                    call = call,
+                    myUid = sessionUserId,
+                    callManager = viewModel.agoraCallManager,
+                    voiceChangerEnabled = appPrefs.callVoiceChangerEnabled,
+                    watchTogetherEnabled = appPrefs.callWatchTogetherEnabled,
+                    onEndCall = { viewModel.endActiveCall() }
+                )
+            }
+
+            if (isLivePreview && !isInPipMode && !(isReelsTabVisible && reelsImmersiveChromeHidden)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = if (showCurvedDock) 102.dp else 14.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xC9050F20))
+                        .border(1.dp, Color(0x9939ECFF), RoundedCornerShape(999.dp))
+                        .clickable { onSignOut() }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF39ECFF))
+                    )
+                    Text(
+                        text = "Preview • Sign In",
+                        color = Color(0xFFE6F6FF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (showCurvedDock) 104.dp else 16.dp, start = 16.dp, end = 16.dp)
+            )
+        }
+        }
+    }
+}
