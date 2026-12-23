@@ -193,42 +193,16 @@ class SupabaseStorageService(private val context: Context) {
         }
     }
 
-    private fun uploadToSupabase(
+    private suspend fun uploadToSupabase(
         uri: Uri,
         folder: String,
         fallbackMimeType: String,
         extension: String
-    ): Result<String> {
-        val resolver = context.contentResolver
-        val mimeType = resolver.getType(uri) ?: fallbackMimeType
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: return Result.failure(IllegalStateException("Unable to read selected file"))
-
-        val safeFolder = folder.trim('/')
-        val fileName = "${UUID.randomUUID()}.$extension"
-        val objectPath = "$safeFolder/$fileName"
-        val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-        val bucket = AppConfig.SUPABASE_MEDIA_BUCKET
-        val uploadUrl = "$baseUrl/storage/v1/object/$bucket/$objectPath"
-
-        val request = Request.Builder()
-            .url(uploadUrl)
-            .put(bytes.toRequestBody(mimeType.toMediaType()))
-            .addHeader("Authorization", "Bearer ${AppConfig.SUPABASE_ANON_KEY}")
-            .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
-            .addHeader("x-upsert", "true")
-            .addHeader("Content-Type", mimeType)
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                return Result.failure(
-                    IllegalStateException("Media upload failed (${response.code})")
-                )
-            }
-        }
-
-        val publicUrl = "$baseUrl/storage/v1/object/public/$bucket/$objectPath"
-        return Result.success(publicUrl)
-    }
+    ): Result<String> = SupabaseClient.uploadMedia(
+        context = context,
+        uri = uri,
+        folder = folder,
+        fallbackMimeType = fallbackMimeType,
+        extension = extension
+    )
 }

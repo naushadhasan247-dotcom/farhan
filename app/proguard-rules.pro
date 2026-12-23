@@ -90,3 +90,6 @@
 -dontwarn com.startapp.**
 -dontwarn com.unity3d.**
 -dontwarn com.google.android.gms.ads.**
+-dontwarn io.github.jan.supabase.**
+-dontwarn io.ktor.**
+-dontwarn org.slf4j.**

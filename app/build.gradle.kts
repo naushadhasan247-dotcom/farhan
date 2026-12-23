@@ -140,6 +140,11 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Supabase SDK (storage-kt & postgrest-kt) alongside Firebase
+  implementation(platform(libs.supabase.bom))
+  implementation(libs.supabase.storage.kt)
+  implementation(libs.supabase.postgrest.kt)
+  implementation(libs.ktor.client.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
 

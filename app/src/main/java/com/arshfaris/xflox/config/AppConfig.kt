@@ -25,7 +25,7 @@ object AppConfig {
         get() = BuildConfig.SUPABASE_URL.trim()
     val SUPABASE_ANON_KEY: String
         get() = BuildConfig.SUPABASE_ANON_KEY.trim()
-    const val SUPABASE_MEDIA_BUCKET: String = "xflox-media"
+    const val SUPABASE_MEDIA_BUCKET: String = "media"
 
     // GitHub Releases Auto-Update repository slug (format: owner/repo, injected via Secrets / CI)
     val GITHUB_RELEASES_REPO: String
