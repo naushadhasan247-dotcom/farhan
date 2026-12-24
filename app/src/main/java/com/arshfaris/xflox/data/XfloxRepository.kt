@@ -124,6 +124,27 @@ class XfloxRepository(
         Result.failure(e)
     }
 
+    suspend fun markUserFaceVerified(
+        userId: String,
+        verified: Boolean = true
+    ): Result<Unit> = try {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return Result.success(Unit)
+        val now = System.currentTimeMillis()
+        database.getReference("users").child(cleanUid).updateChildren(
+            mapOf(
+                "faceVerified" to verified,
+                "face_verified" to verified,
+                "updatedAt" to now
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun checkUsernameAvailable(rawUsername: String, myUid: String): Result<Boolean> = try {
         val normalized = normalizeUsername(rawUsername)
         if (normalized.length < 3) {

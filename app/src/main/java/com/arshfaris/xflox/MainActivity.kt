@@ -112,6 +112,7 @@ import com.arshfaris.xflox.ui.screens.AuthScreen
 import com.arshfaris.xflox.ui.screens.ChatListScreen
 import com.arshfaris.xflox.ui.screens.ChatScreen
 import com.arshfaris.xflox.ui.screens.CreateScreen
+import com.arshfaris.xflox.ui.screens.FaceVerificationScreen
 import com.arshfaris.xflox.ui.screens.ForceUpdateGateScreen
 import com.arshfaris.xflox.ui.screens.HomeScreen
 import com.arshfaris.xflox.ui.screens.InAppUpdateManagerHelper
@@ -297,9 +298,6 @@ fun XfloxAppRoot(
     }
 
     LaunchedEffect(remoteUpdateConfig, recheckTick) {
-        if (recheckTick == 0) {
-            kotlinx.coroutines.delay(450L)
-        }
         isCheckingPlayUpdate = true
         val detected = try {
             AutoUpdateManager.checkForMandatoryUpdate(
@@ -372,11 +370,14 @@ fun XfloxAppRoot(
     )
 
     val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
+    val rootPrefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
     var pendingRecoverySession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var pendingFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var isSavingFaceVerification by remember { mutableStateOf(false) }
     var verificationTick by remember { mutableIntStateOf(0) }
 
-    // Intercept Supabase deep link callbacks (`xflox://auth-callback#...`) from OAuth, Email Verification & Reset links
+    // Intercept Supabase deep link callbacks (`xflox://auth-callback#...` and `com.arshfaris.xflox://login-callback#...`)
     LaunchedEffect(pendingNotificationIntent) {
         val data = pendingNotificationIntent?.data ?: return@LaunchedEffect
         if (SupabaseAuthService.isAuthCallbackUri(data.scheme, data.host)) {
@@ -450,12 +451,61 @@ fun XfloxAppRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (mustForceUpdate && sbSession == null) {
-            ForceUpdateGateScreen(
-                config = activeRootUpdateConfig ?: remoteUpdateConfig,
-                isCheckingPlayUpdate = isCheckingPlayUpdate,
-                isAdminUser = false,
-                onCheckPlayAndInstall = { triggerPlayUpdateCheck() },
-                onRecheckRemoteConfig = { recheckTick++ }
+            // Render Login screen underneath the non-dismissible Force Update popup
+            AuthScreen(
+                onGoogleAuthSuccess = { },
+                onSupabaseAuthSuccess = { },
+                externalRecoverySession = null
+            )
+            if (!showSplash) {
+                ForceUpdateGateScreen(
+                    config = activeRootUpdateConfig ?: remoteUpdateConfig,
+                    isCheckingPlayUpdate = isCheckingPlayUpdate,
+                    isAdminUser = false,
+                    onCheckPlayAndInstall = { triggerPlayUpdateCheck() },
+                    onRecheckRemoteConfig = { recheckTick++ },
+                    renderBackdrop = false
+                )
+            }
+        } else if (pendingFaceVerifySession != null) {
+            val faceSession = pendingFaceVerifySession!!
+            FaceVerificationScreen(
+                userEmail = faceSession.email,
+                isSavingStatus = isSavingFaceVerification,
+                onVerified = { snapshotPath ->
+                    isSavingFaceVerification = true
+                    scope.launch {
+                        runCatching {
+                            rootPrefsStore.setFaceVerified(
+                                verified = true,
+                                snapshotPath = snapshotPath
+                            )
+                        }
+                        val service = SupabaseAuthService()
+                        val markedSession = service.markFaceVerified(faceSession)
+                            .getOrElse { faceSession.copy(faceVerified = true) }
+                        runCatching { supabaseSessionStore.saveSession(markedSession) }
+                        runCatching {
+                            service.syncUserProfileToSupabase(
+                                session = markedSession,
+                                faceVerified = true
+                            )
+                        }
+                        runCatching {
+                            rootRepo?.markUserFaceVerified(
+                                userId = markedSession.userId,
+                                verified = true
+                            )
+                        }
+                        isSavingFaceVerification = false
+                        pendingFaceVerifySession = null
+                        supabaseSession = markedSession
+                        verificationTick++
+                    }
+                },
+                onCancel = {
+                    pendingFaceVerifySession = null
+                }
             )
         } else if (sbSession == null || pendingRecoverySession != null) {
             AuthScreen(
@@ -469,6 +519,10 @@ fun XfloxAppRoot(
                     scope.launch {
                         runCatching { supabaseSessionStore.saveSession(session) }
                     }
+                },
+                onRequireFaceVerification = { verifiedOtpSession ->
+                    pendingRecoverySession = null
+                    pendingFaceVerifySession = verifiedOtpSession
                 },
                 externalRecoverySession = pendingRecoverySession,
                 onRecoveryCompleted = {

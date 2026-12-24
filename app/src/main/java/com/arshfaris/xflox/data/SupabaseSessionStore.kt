@@ -33,6 +33,7 @@ class SupabaseSessionStore(private val context: Context) {
             put("emailConfirmed", session.emailConfirmed)
             put("expiresAtEpochSec", session.expiresAtEpochSec)
             put("provider", session.provider)
+            put("faceVerified", session.faceVerified)
         }.toString()
 
         val encrypted = runCatching {
@@ -66,7 +67,8 @@ class SupabaseSessionStore(private val context: Context) {
                 avatarUrl = json.optString("avatarUrl"),
                 emailConfirmed = json.optBoolean("emailConfirmed", true),
                 expiresAtEpochSec = json.optLong("expiresAtEpochSec", 0L),
-                provider = json.optString("provider", "email")
+                provider = json.optString("provider", "email"),
+                faceVerified = json.optBoolean("faceVerified", false)
             )
         }.getOrNull()
     }

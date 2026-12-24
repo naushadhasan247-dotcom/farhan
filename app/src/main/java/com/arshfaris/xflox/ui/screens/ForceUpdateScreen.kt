@@ -180,7 +180,8 @@ fun ForceUpdateGateScreen(
     isAdminUser: Boolean = false,
     onCheckPlayAndInstall: () -> Unit,
     onRecheckRemoteConfig: () -> Unit,
-    onOpenAdminPanel: (() -> Unit)? = null
+    onOpenAdminPanel: (() -> Unit)? = null,
+    renderBackdrop: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -288,7 +289,7 @@ fun ForceUpdateGateScreen(
         }
     }
 
-    CosmicBackdrop {
+    val dialogContent: @Composable () -> Unit = {
         Dialog(
             onDismissRequest = {
                 // Strictly non-dismissible
@@ -636,5 +637,13 @@ fun ForceUpdateGateScreen(
                 }
             }
         }
+    }
+
+    if (renderBackdrop) {
+        CosmicBackdrop {
+            dialogContent()
+        }
+    } else {
+        dialogContent()
     }
 }

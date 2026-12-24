@@ -1,14 +1,21 @@
 package com.arshfaris.xflox.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,11 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,14 +44,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arshfaris.xflox.R
@@ -55,6 +68,7 @@ import com.arshfaris.xflox.data.SupabaseAuthService
 import com.arshfaris.xflox.data.SupabaseAuthStateEvent
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
@@ -63,12 +77,14 @@ import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
     onGoogleAuthSuccess: () -> Unit,
     onSupabaseAuthSuccess: (SupabaseSession) -> Unit,
+    onRequireFaceVerification: ((SupabaseSession) -> Unit)? = null,
     externalRecoverySession: SupabaseSession? = null,
     onRecoveryCompleted: () -> Unit = {}
 ) {
@@ -76,13 +92,14 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val supabaseAuth = remember { SupabaseAuthService() }
     val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
+    val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isBiometricScanning by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    // Create Account dialog state (Direct Email Verification Link — NO OTP)
+    // Create Account dialog state (sends 6-digit Email OTP)
     var showCreateAccountDialog by remember { mutableStateOf(false) }
     var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
@@ -93,13 +110,27 @@ fun AuthScreen(
     var isSignUpSubmitting by remember { mutableStateOf(false) }
     var signUpError by remember { mutableStateOf<String?>(null) }
 
-    // Email Verification Link Gate dialog state
+    // 6-Digit Email OTP Verification dialog state
     var pendingVerifyEmail by remember { mutableStateOf<String?>(null) }
-    var verifyLinkMessage by remember { mutableStateOf<String?>(null) }
-    var verifyLinkError by remember { mutableStateOf<String?>(null) }
-    var isResendingLink by remember { mutableStateOf(false) }
+    var otpCodeInput by remember { mutableStateOf("") }
+    var verifyOtpMessage by remember { mutableStateOf<String?>(null) }
+    var verifyOtpError by remember { mutableStateOf<String?>(null) }
+    var isVerifyingOtp by remember { mutableStateOf(false) }
+    var isResendingOtp by remember { mutableStateOf(false) }
+    var resendCooldownSec by remember { mutableIntStateOf(0) }
 
-    // Forgot Password dialog state (Direct Password Reset Link — NO OTP)
+    // Inline Face Verification fallback (when host does not pass onRequireFaceVerification)
+    var inlineFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var isSavingFaceStatus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingVerifyEmail, resendCooldownSec) {
+        if (pendingVerifyEmail != null && resendCooldownSec > 0) {
+            delay(1_000L)
+            resendCooldownSec -= 1
+        }
+    }
+
+    // Forgot Password dialog state (Direct Password Reset Link -> xflox://auth-callback)
     var showForgotDialog by remember { mutableStateOf(false) }
     var resetEmail by remember { mutableStateOf("") }
     var resetLinkSent by remember { mutableStateOf(false) }
@@ -209,8 +240,10 @@ fun AuthScreen(
                         isLoading = false
                         if (err is EmailVerificationPendingException) {
                             pendingVerifyEmail = err.email
-                            verifyLinkMessage = err.message
-                            verifyLinkError = null
+                            otpCodeInput = ""
+                            verifyOtpMessage = err.message
+                            verifyOtpError = null
+                            resendCooldownSec = 0
                         } else {
                             errorMessage = err.localizedMessage ?: "Login failed. Please try again."
                         }
@@ -283,7 +316,7 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Use a real email (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com). We'll send a direct activation link.",
+                        text = "Use a real email (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com). We'll send a 6-digit verification code right here in X Flox.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -401,22 +434,27 @@ fun AuthScreen(
                                     isSignUpSubmitting = false
                                     showCreateAccountDialog = false
                                     when (challenge) {
-                                        is SignUpChallenge.EmailVerificationLinkSent -> {
+                                        is SignUpChallenge.SupabaseOtp -> {
                                             pendingVerifyEmail = challenge.email
-                                            verifyLinkMessage = challenge.message
-                                            verifyLinkError = null
+                                            otpCodeInput = ""
+                                            verifyOtpMessage = challenge.message
+                                            verifyOtpError = null
+                                            resendCooldownSec = 60
                                         }
-                                        is SignUpChallenge.SupabaseSignedIn -> {
-                                            // Enforce link verification gate before allowing login
-                                            pendingVerifyEmail = challenge.email
-                                            verifyLinkMessage = SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE
-                                            verifyLinkError = null
-                                        }
-                                        is SignUpChallenge.SupabaseOtp,
+                                        is SignUpChallenge.EmailVerificationLinkSent,
                                         is SignUpChallenge.FirebaseEmailLink -> {
                                             pendingVerifyEmail = challenge.email
-                                            verifyLinkMessage = SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE
-                                            verifyLinkError = null
+                                            otpCodeInput = ""
+                                            verifyOtpMessage = SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE
+                                            verifyOtpError = null
+                                            resendCooldownSec = 60
+                                        }
+                                        is SignUpChallenge.SupabaseSignedIn -> {
+                                            if (onRequireFaceVerification != null) {
+                                                onRequireFaceVerification(challenge.session)
+                                            } else {
+                                                inlineFaceVerifySession = challenge.session
+                                            }
                                         }
                                     }
                                 },
@@ -455,85 +493,266 @@ fun AuthScreen(
         )
     }
 
-    // Direct Email Verification Link Gate Dialog (NO OTP)
+    // In-App 6-Digit Email OTP Verification Dialog with Resend Cooldown
     val verifyEmailTarget = pendingVerifyEmail
     if (verifyEmailTarget != null) {
+        fun submitOtp() {
+            val clean = otpCodeInput.filter { it.isDigit() }
+            if (clean.length != 6) {
+                verifyOtpError = "Enter all 6 digits from your email."
+                return
+            }
+            isVerifyingOtp = true
+            verifyOtpError = null
+            scope.launch {
+                supabaseAuth.verifyEmailOtp(email = verifyEmailTarget, token = clean).fold(
+                    onSuccess = { verifiedSession ->
+                        isVerifyingOtp = false
+                        pendingVerifyEmail = null
+                        otpCodeInput = ""
+                        if (onRequireFaceVerification != null) {
+                            onRequireFaceVerification(verifiedSession)
+                        } else {
+                            inlineFaceVerifySession = verifiedSession
+                        }
+                    },
+                    onFailure = { err ->
+                        isVerifyingOtp = false
+                        verifyOtpError = err.localizedMessage
+                            ?: "Invalid or expired 6-digit code. Please check your inbox or resend."
+                    }
+                )
+            }
+        }
+
         AlertDialog(
             onDismissRequest = {
-                if (!isResendingLink) {
+                if (!isVerifyingOtp && !isResendingOtp) {
                     pendingVerifyEmail = null
-                    verifyLinkError = null
+                    verifyOtpError = null
                 }
             },
             containerColor = GlassSurfaceElevated,
-            title = { Text("Verify Your Email", color = TextPrimary) },
+            title = {
+                Text(
+                    text = "Enter 6-Digit Code",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
-                        text = verifyLinkMessage ?: SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NeonCyan
+                        text = verifyOtpMessage ?: SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NeonCyan,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = "Sent to: $verifyEmailTarget",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
                     )
-                    if (!verifyLinkError.isNullOrBlank()) {
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Sleek 6-digit glass OTP input boxes
+                    BasicTextField(
+                        value = otpCodeInput,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(6)
+                            otpCodeInput = digits
+                            verifyOtpError = null
+                        },
+                        enabled = !isVerifyingOtp,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        cursorBrush = SolidColor(NeonCyan),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("otp_code_input"),
+                        decorationBox = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(6) { index ->
+                                    val ch = otpCodeInput.getOrNull(index)?.toString().orEmpty()
+                                    val isFocusedSlot = index == otpCodeInput.length.coerceAtMost(5)
+                                    val borderColor = when {
+                                        !verifyOtpError.isNullOrBlank() -> Color(0xFFFF6B8A)
+                                        ch.isNotEmpty() -> NeonCyan
+                                        isFocusedSlot -> NeonMint
+                                        else -> GlassBorderLight
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(52.dp)
+                                            .background(
+                                                color = if (ch.isNotEmpty()) {
+                                                    NeonCyan.copy(alpha = 0.14f)
+                                                } else {
+                                                    GlassSurface.copy(alpha = 0.65f)
+                                                },
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            .border(
+                                                width = if (isFocusedSlot || ch.isNotEmpty()) 1.5.dp else 1.dp,
+                                                color = borderColor,
+                                                shape = RoundedCornerShape(12.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = ch,
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 20.sp
+                                            ),
+                                            color = TextPrimary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+
+                    if (!verifyOtpError.isNullOrBlank()) {
                         Text(
-                            text = verifyLinkError.orEmpty(),
+                            text = verifyOtpError.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFF6B8A)
+                            color = Color(0xFFFF6B8A),
+                            textAlign = TextAlign.Center
                         )
+                    }
+
+                    // Working Resend OTP row with live cooldown timer
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.04f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (resendCooldownSec == 0) NeonCyan.copy(alpha = 0.45f) else GlassBorderLight
+                        )
+                    ) {
+                        TextButton(
+                            enabled = resendCooldownSec == 0 && !isResendingOtp && !isVerifyingOtp,
+                            modifier = Modifier.testTag("resend_otp_button"),
+                            onClick = {
+                                isResendingOtp = true
+                                verifyOtpError = null
+                                scope.launch {
+                                    supabaseAuth.resendEmailOtp(verifyEmailTarget).fold(
+                                        onSuccess = { msg ->
+                                            isResendingOtp = false
+                                            verifyOtpMessage = msg
+                                            resendCooldownSec = 60
+                                        },
+                                        onFailure = { err ->
+                                            isResendingOtp = false
+                                            verifyOtpError = err.localizedMessage ?: "Failed to resend OTP."
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
+                            if (isResendingOtp) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = NeonCyan
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Sending OTP...", color = NeonCyan, fontSize = 12.sp)
+                                }
+                            } else if (resendCooldownSec > 0) {
+                                Text(
+                                    text = "Resend OTP in ${resendCooldownSec}s",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                Text(
+                                    text = "Resend OTP",
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isResendingLink,
-                    modifier = Modifier.testTag("resend_verification_link_button"),
-                    onClick = {
-                        isResendingLink = true
-                        verifyLinkError = null
-                        scope.launch {
-                            supabaseAuth.resendSupabaseVerificationEmail(verifyEmailTarget).fold(
-                                onSuccess = { msg ->
-                                    isResendingLink = false
-                                    verifyLinkMessage = msg
-                                },
-                                onFailure = { err ->
-                                    isResendingLink = false
-                                    verifyLinkError = err.localizedMessage ?: "Failed to resend verification link."
-                                }
-                            )
-                        }
-                    }
+                    enabled = !isVerifyingOtp && !isResendingOtp && otpCodeInput.length == 6,
+                    modifier = Modifier.testTag("verify_otp_submit_button"),
+                    onClick = { submitOtp() }
                 ) {
-                    if (isResendingLink) {
+                    if (isVerifyingOtp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = NeonCyan
+                                color = NeonMint
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sending...", color = NeonCyan)
+                            Text("Verifying...", color = NeonMint)
                         }
                     } else {
-                        Text("Resend Link", color = NeonCyan)
+                        Text("Verify & Continue", color = NeonMint, fontWeight = FontWeight.Bold)
                     }
                 }
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isResendingLink,
+                    enabled = !isVerifyingOtp && !isResendingOtp,
                     onClick = {
                         pendingVerifyEmail = null
-                        verifyLinkError = null
+                        verifyOtpError = null
                     }
                 ) {
-                    Text("Back to Login", color = NeonMint)
+                    Text("Back", color = TextSecondary)
                 }
+            }
+        )
+    }
+
+    // Fallback inline Face Verification when AuthScreen is rendered standalone
+    val activeInlineFaceSession = inlineFaceVerifySession
+    if (activeInlineFaceSession != null && onRequireFaceVerification == null) {
+        FaceVerificationScreen(
+            userEmail = activeInlineFaceSession.email,
+            isSavingStatus = isSavingFaceStatus,
+            onVerified = { snapshotPath ->
+                isSavingFaceStatus = true
+                scope.launch {
+                    runCatching {
+                        prefsStore.setFaceVerified(
+                            verified = true,
+                            snapshotPath = snapshotPath
+                        )
+                    }
+                    val marked = supabaseAuth.markFaceVerified(activeInlineFaceSession)
+                        .getOrElse { activeInlineFaceSession.copy(faceVerified = true) }
+                    runCatching { sessionStore.saveSession(marked) }
+                    runCatching { supabaseAuth.syncUserProfileToSupabase(marked, faceVerified = true) }
+                    isSavingFaceStatus = false
+                    inlineFaceVerifySession = null
+                    onSupabaseAuthSuccess(marked)
+                }
+            },
+            onCancel = {
+                inlineFaceVerifySession = null
+                infoMessage = "Complete face verification to finish activating your account."
             }
         )
     }

@@ -53,12 +53,16 @@ class XfloxApplication : Application(), ImageLoaderFactory {
     }
 
     private fun initializeSdksSafely() {
-        // Firebase Core
+        // Firebase Core with safe FirebaseOptions fallback (prevents IllegalStateException after login)
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this)
+                FirebaseApp.initializeApp(this) ?: AppConfig.ensureFirebaseInitialized(this)
             }
         } catch (_: Throwable) {
+            try {
+                AppConfig.ensureFirebaseInitialized(this)
+            } catch (_: Throwable) {
+            }
         }
 
         // Firebase Realtime Database persistence

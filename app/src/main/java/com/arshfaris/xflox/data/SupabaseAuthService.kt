@@ -30,7 +30,8 @@ data class SupabaseSession(
     val avatarUrl: String = "",
     val emailConfirmed: Boolean = true,
     val expiresAtEpochSec: Long = 0L,
-    val provider: String = "email"
+    val provider: String = "email",
+    val faceVerified: Boolean = false
 ) {
     fun isExpiredOrNearExpiry(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Boolean =
         expiresAtEpochSec > 0L && nowEpochSec >= (expiresAtEpochSec - 90L)
@@ -119,6 +120,12 @@ class SupabaseAuthService {
         const val AUTH_REDIRECT_HOST = "auth-callback"
         const val AUTH_REDIRECT_URL = "$AUTH_REDIRECT_SCHEME://$AUTH_REDIRECT_HOST"
 
+        const val PASSWORD_RESET_REDIRECT_SCHEME = "com.arshfaris.xflox"
+        const val PASSWORD_RESET_REDIRECT_HOST = "login-callback"
+        const val PASSWORD_RESET_REDIRECT_URL = "$PASSWORD_RESET_REDIRECT_SCHEME://$PASSWORD_RESET_REDIRECT_HOST"
+
+        const val SIGN_UP_OTP_SENT_MESSAGE =
+            "A 6-digit verification code has been sent to your email. Enter it below to verify your account."
         const val SIGN_UP_LINK_SENT_MESSAGE =
             "Verification link sent! Please check your email inbox and click the link to activate your account."
         const val PASSWORD_RESET_LINK_SENT_MESSAGE =
@@ -216,9 +223,13 @@ class SupabaseAuthService {
             return "$baseUrl/auth/v1/authorize?provider=google&redirect_to=$encodedRedirect&prompt=select_account"
         }
 
-        fun isAuthCallbackUri(scheme: String?, host: String?): Boolean =
-            scheme.equals(AUTH_REDIRECT_SCHEME, ignoreCase = true) &&
+        fun isAuthCallbackUri(scheme: String?, host: String?): Boolean {
+            val isLegacyCallback = scheme.equals(AUTH_REDIRECT_SCHEME, ignoreCase = true) &&
                 host.equals(AUTH_REDIRECT_HOST, ignoreCase = true)
+            val isLoginCallback = scheme.equals(PASSWORD_RESET_REDIRECT_SCHEME, ignoreCase = true) &&
+                host.equals(PASSWORD_RESET_REDIRECT_HOST, ignoreCase = true)
+            return isLegacyCallback || isLoginCallback
+        }
 
         /**
          * Parses both URL fragment (`#access_token=...`) and query (`?type=recovery&...`)
@@ -362,6 +373,7 @@ class SupabaseAuthService {
                 val avatarUrl = meta?.optString("avatar_url")?.takeIf { it.isNotBlank() }
                     ?: meta?.optString("picture")?.takeIf { it.isNotBlank() }.orEmpty()
                 val provider = appMeta?.optString("provider")?.takeIf { it.isNotBlank() } ?: "email"
+                val faceVerified = meta?.optBoolean("face_verified", false) == true
                 val confirmedAt = userObj.optString("email_confirmed_at")
                     .ifBlank { userObj.optString("confirmed_at") }
                 Result.success(
@@ -375,7 +387,8 @@ class SupabaseAuthService {
                         avatarUrl = avatarUrl,
                         emailConfirmed = confirmedAt.isNotBlank() || provider == "google",
                         expiresAtEpochSec = expiresAtEpochSec,
-                        provider = provider
+                        provider = provider,
+                        faceVerified = faceVerified
                     )
                 )
             }
@@ -387,8 +400,8 @@ class SupabaseAuthService {
     }
 
     /**
-     * Equivalent to `supabase.auth.signUp({ email, password, options: { emailRedirectTo, data } })`.
-     * Sends a direct confirmation link (no OTP) and blocks entry until verified.
+     * Equivalent to `supabase.auth.signUp({ email, password, options: { data } })`.
+     * Sends a 6-digit OTP code for in-app verification and blocks entry until verified.
      */
     suspend fun signUpWithEmail(
         fullName: String,
@@ -436,11 +449,11 @@ class SupabaseAuthService {
                     val msg = humanizeAuthError(parseSupabaseError(raw, "Sign up failed (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
-                // Strictly enforce email verification link before granting access
+                // Return an in-app 6-digit OTP verification challenge
                 return@withContext Result.success(
-                    SignUpChallenge.EmailVerificationLinkSent(
+                    SignUpChallenge.SupabaseOtp(
                         email = cleanEmail,
-                        message = SIGN_UP_LINK_SENT_MESSAGE
+                        message = "6-digit verification code sent to $cleanEmail. Enter it below to verify your account."
                     )
                 )
             }
@@ -494,7 +507,7 @@ class SupabaseAuthService {
                         return@withContext Result.failure(
                             EmailVerificationPendingException(
                                 email = cleanEmail,
-                                message = "Your email is not verified yet. Please check your inbox and click the verification link before logging in."
+                                message = "Your email is not verified yet. Enter the 6-digit OTP code sent to your inbox (or tap Resend OTP) to activate your account."
                             )
                         )
                     }
@@ -505,7 +518,7 @@ class SupabaseAuthService {
                     return@withContext Result.failure(
                         EmailVerificationPendingException(
                             email = cleanEmail,
-                            message = "Your email is not verified yet. Please check your inbox and click the verification link before logging in."
+                            message = "Your email is not verified yet. Enter the 6-digit OTP code sent to your inbox (or tap Resend OTP) to activate your account."
                         )
                     )
                 }
@@ -521,8 +534,8 @@ class SupabaseAuthService {
     }
 
     /**
-     * Equivalent to `supabase.auth.resetPasswordForEmail(email, { redirectTo })`.
-     * Sends a direct password reset link (no OTP).
+     * Equivalent to `supabase.auth.resetPasswordForEmail(email, { redirectTo: "xflox://auth-callback" })`.
+     * Sends a direct password reset link redirecting back into X Flox.
      */
     suspend fun sendPasswordReset(email: String): Result<PasswordResetChallenge> = withContext(Dispatchers.IO) {
         try {
@@ -617,7 +630,112 @@ class SupabaseAuthService {
         }
     }
 
-    suspend fun resendSupabaseVerificationEmail(email: String): Result<String> = withContext(Dispatchers.IO) {
+    /**
+     * Verifies a 6-digit Email OTP code via Supabase `POST /auth/v1/verify`.
+     * Attempts [type] ("signup" by default) and automatically falls back to "email"
+     * so both Confirm Signup OTP templates and `signInWithOtp` codes work smoothly.
+     */
+    suspend fun verifyEmailOtp(
+        email: String,
+        token: String,
+        type: String = "signup"
+    ): Result<SupabaseSession> = withContext(Dispatchers.IO) {
+        try {
+            if (!AppConfig.isSupabaseConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase Auth is not configured yet.")
+                )
+            }
+            val cleanEmail = validateRealEmail(email)
+            val cleanToken = token.filter { it.isDigit() }
+            require(cleanToken.length == 6) { "Please enter the complete 6-digit verification code." }
+
+            val candidateTypes = if (type.equals("signup", ignoreCase = true)) {
+                listOf("signup", "email")
+            } else {
+                listOf(type)
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            var lastErrorMsg = "Invalid or expired 6-digit code. Please check your email or tap Resend OTP."
+
+            for (attemptType in candidateTypes) {
+                val bodyJson = JSONObject().apply {
+                    put("email", cleanEmail)
+                    put("token", cleanToken)
+                    put("type", attemptType)
+                }
+                val request = Request.Builder()
+                    .url("$baseUrl/auth/v1/verify")
+                    .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val session = parseSession(raw, fallbackEmail = cleanEmail, fallbackProvider = "email")
+                        return@withContext Result.success(session.copy(emailConfirmed = true))
+                    } else {
+                        lastErrorMsg = humanizeAuthError(
+                            parseSupabaseError(raw, "Verification failed (${response.code})")
+                        )
+                    }
+                }
+            }
+            Result.failure(IllegalStateException(lastErrorMsg))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
+    /**
+     * Triggers Supabase `POST /auth/v1/otp` to send a 6-digit OTP code for an existing account.
+     */
+    suspend fun sendEmailOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!AppConfig.isSupabaseConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase Auth is not configured yet.")
+                )
+            }
+            val cleanEmail = validateRealEmail(email)
+            val bodyJson = JSONObject().apply {
+                put("email", cleanEmail)
+                put("create_user", false)
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val request = Request.Builder()
+                .url("$baseUrl/auth/v1/otp")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val msg = humanizeAuthError(
+                        parseSupabaseError(raw, "Could not send verification code (${response.code})")
+                    )
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                Result.success("A new 6-digit verification code has been sent to $cleanEmail.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
+    /**
+     * Resends the signup 6-digit OTP code via `/auth/v1/resend` and falls back to `/auth/v1/otp`
+     * if the resend endpoint rejects the request (e.g. account already confirmed).
+     */
+    suspend fun resendEmailOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
         try {
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
@@ -639,19 +757,66 @@ class SupabaseAuthService {
                 .build()
 
             client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val msg = humanizeAuthError(parseSupabaseError(raw, "Could not resend verification link (${response.code})"))
-                    return@withContext Result.failure(IllegalStateException(msg))
+                if (response.isSuccessful) {
+                    return@withContext Result.success(
+                        "A new 6-digit verification code has been sent to $cleanEmail."
+                    )
                 }
-                Result.success(SIGN_UP_LINK_SENT_MESSAGE)
             }
+            sendEmailOtp(cleanEmail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
+
+    suspend fun resendSupabaseVerificationEmail(email: String): Result<String> =
+        resendEmailOtp(email)
+
+    /**
+     * Saves `face_verified = true` to the authenticated user's Supabase Auth metadata.
+     */
+    suspend fun markFaceVerified(session: SupabaseSession): Result<SupabaseSession> =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!AppConfig.isSupabaseConfigured() || session.accessToken.isBlank()) {
+                    return@withContext Result.success(session.copy(faceVerified = true))
+                }
+                val bodyJson = JSONObject().apply {
+                    put("data", JSONObject().apply {
+                        put("face_verified", true)
+                        put("face_verified_at", System.currentTimeMillis())
+                    })
+                }
+                val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+                val request = Request.Builder()
+                    .url("$baseUrl/auth/v1/user")
+                    .put(bodyJson.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val raw = response.body?.string().orEmpty()
+                        return@withContext Result.failure(
+                            IllegalStateException(
+                                humanizeAuthError(
+                                    parseSupabaseError(raw, "Could not update face verification status (${response.code})")
+                                )
+                            )
+                        )
+                    }
+                    Result.success(session.copy(faceVerified = true))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<SupabaseSession> = withContext(Dispatchers.IO) {
         try {
@@ -768,7 +933,8 @@ class SupabaseAuthService {
     suspend fun syncUserProfileToSupabase(
         session: SupabaseSession,
         bio: String = "",
-        photoUrl: String = session.avatarUrl
+        photoUrl: String = session.avatarUrl,
+        faceVerified: Boolean = session.faceVerified
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             if (!AppConfig.isSupabaseConfigured() || session.accessToken.isBlank()) {
@@ -786,6 +952,7 @@ class SupabaseAuthService {
                 put("avatar_url", photoUrl)
                 put("bio", bio)
                 put("provider", session.provider)
+                put("face_verified", faceVerified)
                 put("updated_at", System.currentTimeMillis())
             }
             val request = Request.Builder()
@@ -845,6 +1012,7 @@ class SupabaseAuthService {
             userObj?.optString("confirmed_at")?.isNotBlank() == true ||
             fallbackProvider == "google"
         val provider = appMeta?.optString("provider")?.takeIf { it.isNotBlank() } ?: fallbackProvider
+        val faceVerified = meta?.optBoolean("face_verified", false) == true
         return SupabaseSession(
             userId = uid,
             email = email,
@@ -855,7 +1023,8 @@ class SupabaseAuthService {
             avatarUrl = avatarUrl,
             emailConfirmed = emailConfirmed,
             expiresAtEpochSec = expiresAt,
-            provider = provider
+            provider = provider,
+            faceVerified = faceVerified
         )
     }
 
@@ -886,8 +1055,11 @@ class SupabaseAuthService {
             msg.contains("Unable to resolve host", ignoreCase = true) ||
                 msg.contains("Failed to connect", ignoreCase = true) ->
                 "No internet connection. Please check your network and try again."
-            msg.contains("expired", ignoreCase = true) && msg.contains("otp", ignoreCase = true) ->
-                "This link has expired. Please request a fresh link."
+            msg.contains("token has expired", ignoreCase = true) ||
+                msg.contains("otp_expired", ignoreCase = true) ||
+                (msg.contains("expired", ignoreCase = true) && msg.contains("otp", ignoreCase = true)) ||
+                msg.contains("invalid token", ignoreCase = true) ->
+                "Invalid or expired 6-digit code. Please check your email or tap Resend OTP."
             msg.contains("New password should be different", ignoreCase = true) ->
                 "Please choose a new password different from your previous password."
             else -> msg

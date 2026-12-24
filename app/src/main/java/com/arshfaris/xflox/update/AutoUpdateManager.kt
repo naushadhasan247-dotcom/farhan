@@ -91,7 +91,9 @@ object AutoUpdateManager {
 
         // 1. Primary: GitHub Releases Latest API
         val repoSlug = rtdbFallback.githubRepo.trim()
-            .ifBlank { AppConfig.GITHUB_RELEASES_REPO }
+            .takeIf { AppConfig.isGitHubReleasesConfigured(it) }
+            ?: AppConfig.GITHUB_RELEASES_REPO.takeIf { AppConfig.isGitHubReleasesConfigured(it) }
+            ?: AppConfig.DEFAULT_GITHUB_RELEASES_REPO
         if (AppConfig.isGitHubReleasesConfigured(repoSlug)) {
             val ghConfig = fetchFromGitHubReleases(
                 repoSlug = repoSlug,
@@ -257,15 +259,20 @@ object AutoUpdateManager {
                 val assets = obj.optJSONArray("assets") ?: JSONArray()
 
                 var apkUrl = ""
+                var fallbackApkUrl = ""
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val assetName = asset.optString("name").lowercase()
                     val downloadUrl = asset.optString("browser_download_url").trim()
                     if (assetName.endsWith(".apk") && isSafeHttpsUrl(downloadUrl)) {
-                        apkUrl = downloadUrl
-                        break
+                        if (fallbackApkUrl.isBlank()) fallbackApkUrl = downloadUrl
+                        if (assetName.contains("arm64") || assetName.contains("release") || assetName.contains("universal")) {
+                            apkUrl = downloadUrl
+                            if (assetName.contains("arm64")) break
+                        }
                     }
                 }
+                if (apkUrl.isBlank()) apkUrl = fallbackApkUrl
 
                 val cleanVersion = tagName.removePrefix("v").removePrefix("V").trim()
                 val isNewerBySemVer = AppUpdateConfig.compareSemVer(cleanVersion, currentVersionName) > 0

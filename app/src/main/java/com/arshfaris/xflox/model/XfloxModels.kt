@@ -48,6 +48,7 @@ data class UserProfile(
     val usernameChangeCountInMonth: Int = 0,
     val extraUsernameCredits: Int = 0,
     val supabaseUserId: String = "",
+    val faceVerified: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
@@ -322,7 +323,10 @@ data class UserAppPreferences(
     val messageFlashAlertEnabled: Boolean = true,
     val contactAlertStyles: Map<String, ContactAlertStyle> = emptyMap(),
     val lastBackupTimestampMs: Long = 0L,
-    val lastBackupMessageCount: Int = 0
+    val lastBackupMessageCount: Int = 0,
+    val faceVerified: Boolean = false,
+    val faceVerifiedAtMs: Long = 0L,
+    val faceSnapshotPath: String = ""
 )
 
 enum class FollowStatus {

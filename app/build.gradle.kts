@@ -51,6 +51,35 @@ android {
     manifestPlaceholders["STARTIO_APP_ID"] = safeStartIoAppId
     buildConfigField("String", "ADMOB_APP_ID", "\"$safeAdMobAppId\"")
     buildConfigField("String", "STARTIO_APP_ID", "\"$safeStartIoAppId\"")
+
+    // Safe Firebase fallback config (env/.env first, then app/google-services.json)
+    val gsText = file("google-services.json").takeIf { it.exists() }?.readText().orEmpty()
+    fun gsExtract(pattern: String): String =
+      Regex(pattern).find(gsText)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
+    val fbProjectId = (System.getenv("FIREBASE_PROJECT_ID") ?: dotEnvProps.getProperty("FIREBASE_PROJECT_ID"))
+      ?.trim().takeUnless { it.isNullOrBlank() }
+      ?: gsExtract(""""project_id"\s*:\s*"([^"]+)"""")
+        .ifBlank { "gen-lang-client-0112873527" }
+    val fbDatabaseUrl = (System.getenv("FIREBASE_DATABASE_URL") ?: dotEnvProps.getProperty("FIREBASE_DATABASE_URL"))
+      ?.trim().takeUnless { it.isNullOrBlank() }
+      ?: gsExtract(""""firebase_url"\s*:\s*"([^"]+)"""")
+        .ifBlank { "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app" }
+    val fbAppId = (System.getenv("FIREBASE_APP_ID") ?: dotEnvProps.getProperty("FIREBASE_APP_ID"))
+      ?.trim().takeUnless { it.isNullOrBlank() }
+      ?: gsExtract(""""mobilesdk_app_id"\s*:\s*"([^"]+)"""")
+    val fbApiKey = (System.getenv("FIREBASE_API_KEY") ?: dotEnvProps.getProperty("FIREBASE_API_KEY"))
+      ?.trim().takeUnless { it.isNullOrBlank() }
+      ?: gsExtract(""""current_key"\s*:\s*"([^"]+)"""")
+    val fbStorageBucket = (System.getenv("FIREBASE_STORAGE_BUCKET") ?: dotEnvProps.getProperty("FIREBASE_STORAGE_BUCKET"))
+      ?.trim().takeUnless { it.isNullOrBlank() }
+      ?: gsExtract(""""storage_bucket"\s*:\s*"([^"]+)"""")
+
+    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$fbProjectId\"")
+    buildConfigField("String", "FIREBASE_DATABASE_URL", "\"$fbDatabaseUrl\"")
+    buildConfigField("String", "FIREBASE_APP_ID", "\"$fbAppId\"")
+    buildConfigField("String", "FIREBASE_API_KEY", "\"$fbApiKey\"")
+    buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"$fbStorageBucket\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -119,6 +148,11 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("ADMOB_APP_ID")
   ignoreList.add("STARTIO_APP_ID")
+  ignoreList.add("FIREBASE_PROJECT_ID")
+  ignoreList.add("FIREBASE_DATABASE_URL")
+  ignoreList.add("FIREBASE_APP_ID")
+  ignoreList.add("FIREBASE_API_KEY")
+  ignoreList.add("FIREBASE_STORAGE_BUCKET")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

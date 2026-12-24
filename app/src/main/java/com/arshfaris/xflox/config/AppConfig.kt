@@ -27,8 +27,10 @@ object AppConfig {
     const val SUPABASE_MEDIA_BUCKET: String = "media"
 
     // GitHub Releases Auto-Update repository slug (format: owner/repo, injected via Secrets / CI)
+    const val DEFAULT_GITHUB_RELEASES_REPO: String = "naushadhasan247-dotcom/farhan"
     val GITHUB_RELEASES_REPO: String
         get() = BuildConfig.GITHUB_RELEASES_REPO.trim()
+            .ifBlank { DEFAULT_GITHUB_RELEASES_REPO }
 
     // Google Web Client ID resolved safely from google-services.json resources when present
     val GOOGLE_WEB_CLIENT_ID: String = "default_web_client_id"
@@ -43,23 +45,89 @@ object AppConfig {
     fun googleWebClientId(context: Context): String =
         getStringResourceOrEmpty(context, "default_web_client_id")
 
+    private const val DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0112873527"
+    private const val DEFAULT_FIREBASE_DATABASE_URL =
+        "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
+
     fun realtimeDatabaseUrl(context: Context): String {
         val fromConfig = getStringResourceOrEmpty(context, "firebase_database_url")
         if (fromConfig.startsWith("https://")) return fromConfig
+        val fromBuildConfig = BuildConfig.FIREBASE_DATABASE_URL.trim()
+        if (fromBuildConfig.startsWith("https://")) return fromBuildConfig
         val projectId = getStringResourceOrEmpty(context, "project_id")
+            .ifBlank { BuildConfig.FIREBASE_PROJECT_ID.trim() }
         return if (projectId.isNotBlank()) {
-            "https://$projectId-default-rtdb.firebaseio.com"
+            "https://$projectId-default-rtdb.asia-southeast1.firebasedatabase.app"
         } else {
-            ""
+            DEFAULT_FIREBASE_DATABASE_URL
+        }
+    }
+
+    @Synchronized
+    fun ensureFirebaseInitialized(context: Context): com.google.firebase.FirebaseApp? {
+        val appContext = context.applicationContext ?: context
+        return try {
+            val existing = com.google.firebase.FirebaseApp.getApps(appContext)
+            if (existing.isNotEmpty()) {
+                return existing.first()
+            }
+            val defaultInit = runCatching {
+                com.google.firebase.FirebaseApp.initializeApp(appContext)
+            }.getOrNull()
+            if (defaultInit != null) {
+                return defaultInit
+            }
+            val appId = getStringResourceOrEmpty(appContext, "google_app_id")
+                .ifBlank { BuildConfig.FIREBASE_APP_ID.trim() }
+            val apiKey = getStringResourceOrEmpty(appContext, "google_api_key")
+                .ifBlank { BuildConfig.FIREBASE_API_KEY.trim() }
+            val projectId = getStringResourceOrEmpty(appContext, "project_id")
+                .ifBlank { BuildConfig.FIREBASE_PROJECT_ID.trim() }
+                .ifBlank { DEFAULT_FIREBASE_PROJECT_ID }
+            val databaseUrl = realtimeDatabaseUrl(appContext)
+            val storageBucket = getStringResourceOrEmpty(appContext, "google_storage_bucket")
+                .ifBlank { BuildConfig.FIREBASE_STORAGE_BUCKET.trim() }
+
+            if (appId.isBlank() || apiKey.isBlank()) {
+                return null
+            }
+            val optionsBuilder = com.google.firebase.FirebaseOptions.Builder()
+                .setApplicationId(appId)
+                .setApiKey(apiKey)
+                .setProjectId(projectId)
+                .setDatabaseUrl(databaseUrl)
+            if (storageBucket.isNotBlank()) {
+                optionsBuilder.setStorageBucket(storageBucket)
+            }
+            com.google.firebase.FirebaseApp.initializeApp(appContext, optionsBuilder.build())
+        } catch (_: Throwable) {
+            null
         }
     }
 
     fun firebaseDatabase(context: Context): com.google.firebase.database.FirebaseDatabase {
-        val url = realtimeDatabaseUrl(context.applicationContext)
-        return if (url.startsWith("https://")) {
-            com.google.firebase.database.FirebaseDatabase.getInstance(url)
-        } else {
-            com.google.firebase.database.FirebaseDatabase.getInstance()
+        val appContext = context.applicationContext ?: context
+        val firebaseApp = ensureFirebaseInitialized(appContext)
+            ?: com.google.firebase.FirebaseApp.getApps(appContext).firstOrNull()
+        val url = realtimeDatabaseUrl(appContext)
+        return try {
+            when {
+                firebaseApp != null && url.startsWith("https://") ->
+                    com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp, url)
+                firebaseApp != null ->
+                    com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp)
+                else ->
+                    throw IllegalStateException(
+                        "FirebaseApp could not be initialized: missing Firebase configuration."
+                    )
+            }
+        } catch (e: IllegalStateException) {
+            val retryApp = ensureFirebaseInitialized(appContext) ?: throw e
+            if (url.startsWith("https://")) {
+                com.google.firebase.database.FirebaseDatabase.getInstance(retryApp, url)
+            } else {
+                com.google.firebase.database.FirebaseDatabase.getInstance(retryApp)
+            }
         }
     }
 

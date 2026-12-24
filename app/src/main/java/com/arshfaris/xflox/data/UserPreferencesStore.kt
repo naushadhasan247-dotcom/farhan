@@ -63,6 +63,9 @@ class UserPreferencesStore(private val context: Context) {
         val CONTACT_ALERT_STYLES_JSON = stringPreferencesKey("contact_alert_styles_json")
         val LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
         val LAST_BACKUP_MESSAGE_COUNT = intPreferencesKey("last_backup_message_count")
+        val FACE_VERIFIED = booleanPreferencesKey("face_verified")
+        val FACE_VERIFIED_AT_MS = longPreferencesKey("face_verified_at_ms")
+        val FACE_SNAPSHOT_PATH = stringPreferencesKey("face_snapshot_path")
     }
 
     val preferences: Flow<UserAppPreferences> = context.xfloxDataStore.data
@@ -108,7 +111,10 @@ class UserPreferencesStore(private val context: Context) {
                 messageFlashAlertEnabled = prefs[Keys.MESSAGE_FLASH_ALERT_ENABLED] ?: true,
                 contactAlertStyles = parseContactStylesJson(prefs[Keys.CONTACT_ALERT_STYLES_JSON]),
                 lastBackupTimestampMs = prefs[Keys.LAST_BACKUP_TIMESTAMP_MS] ?: 0L,
-                lastBackupMessageCount = prefs[Keys.LAST_BACKUP_MESSAGE_COUNT] ?: 0
+                lastBackupMessageCount = prefs[Keys.LAST_BACKUP_MESSAGE_COUNT] ?: 0,
+                faceVerified = prefs[Keys.FACE_VERIFIED] ?: false,
+                faceVerifiedAtMs = prefs[Keys.FACE_VERIFIED_AT_MS] ?: 0L,
+                faceSnapshotPath = prefs[Keys.FACE_SNAPSHOT_PATH].orEmpty()
             )
         }
 
@@ -424,6 +430,18 @@ class UserPreferencesStore(private val context: Context) {
         context.xfloxDataStore.edit {
             it[Keys.LAST_BACKUP_TIMESTAMP_MS] = timestampMs
             it[Keys.LAST_BACKUP_MESSAGE_COUNT] = messageCount
+        }
+    }
+
+    suspend fun setFaceVerified(
+        verified: Boolean,
+        snapshotPath: String = "",
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        context.xfloxDataStore.edit {
+            it[Keys.FACE_VERIFIED] = verified
+            it[Keys.FACE_VERIFIED_AT_MS] = if (verified) timestampMs else 0L
+            it[Keys.FACE_SNAPSHOT_PATH] = if (verified) snapshotPath else ""
         }
     }
 }
