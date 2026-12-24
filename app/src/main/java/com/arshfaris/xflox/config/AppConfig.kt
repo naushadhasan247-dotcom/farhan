@@ -27,7 +27,7 @@ object AppConfig {
     const val SUPABASE_MEDIA_BUCKET: String = "media"
 
     // GitHub Releases Auto-Update repository slug (format: owner/repo, injected via Secrets / CI)
-    const val DEFAULT_GITHUB_RELEASES_REPO: String = "naushadhasan247-dotcom/farhan"
+    const val DEFAULT_GITHUB_RELEASES_REPO: String = "naushadhasan247-dotcom/xflox-updates"
     val GITHUB_RELEASES_REPO: String
         get() = BuildConfig.GITHUB_RELEASES_REPO.trim()
             .ifBlank { DEFAULT_GITHUB_RELEASES_REPO }

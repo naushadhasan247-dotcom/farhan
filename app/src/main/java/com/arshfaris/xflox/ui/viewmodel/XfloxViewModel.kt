@@ -441,17 +441,20 @@ class XfloxViewModel(
     val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
 
     init {
+        repository.setActiveSession(currentUserId, sessionEmail)
         networkMonitor?.start()
-        if (firebaseUser != null) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            if (firebaseUser != null) {
                 repository.ensureCurrentUserProfile(firebaseUser)
-                repository.ensureSupabaseProfileLink(
-                    supabaseUserId = currentUserId,
-                    displayName = initialDisplayName,
-                    email = initialEmail
-                )
-                syncFcmToken()
             }
+            repository.ensureSupabaseUserProfile(
+                supabaseUserId = currentUserId,
+                displayName = initialDisplayName,
+                username = initialUsername,
+                email = sessionEmail,
+                photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
+            )
+            syncFcmToken()
         }
         // Auto-flush offline queue & re-sync FCM token immediately when internet returns
         viewModelScope.launch {
@@ -460,7 +463,7 @@ class XfloxViewModel(
                     wasOffline = true
                 } else {
                     flushPendingOfflineMessages(showSyncBanner = wasOffline)
-                    if (wasOffline && firebaseUser != null) {
+                    if (wasOffline) {
                         syncFcmToken()
                     }
                     wasOffline = false
@@ -1539,9 +1542,19 @@ class XfloxViewModel(
                 replyToText = replyToText,
                 selfDestructSeconds = timer,
                 createdAt = now
-            ).onFailure {
+            ).onFailure { err ->
                 offlineSyncQueue?.enqueue(currentUserId, pendingItem)
-                _statusMessage.value = "Connection unstable • queued for instant retry"
+                val isNetworkError = !isOnline.value ||
+                    err is java.net.UnknownHostException ||
+                    err is java.net.ConnectException ||
+                    err is java.net.SocketTimeoutException ||
+                    err.localizedMessage?.contains("network", ignoreCase = true) == true
+                _statusMessage.value = if (isNetworkError) {
+                    "Connection unstable • queued for instant retry"
+                } else {
+                    err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Could not send message • queued for retry"
+                }
             }
         }
     }

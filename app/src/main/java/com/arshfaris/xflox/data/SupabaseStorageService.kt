@@ -72,14 +72,17 @@ class SupabaseStorageService(private val context: Context) {
                 )
             }
 
-            // 3. Last-resort fallback: Firebase Storage (only when bridged)
-            if (Firebase.auth.currentUser != null) {
-                return@withContext uploadToFirebaseStorage(
+            // 3. Last-resort fallback: Firebase Storage (attempted without requiring Google Sign-In)
+            val fbResult = runCatching {
+                uploadToFirebaseStorage(
                     uri = uri,
                     folder = folder,
                     fallbackMimeType = fallbackMimeType,
                     extension = extension
                 )
+            }.getOrNull()
+            if (fbResult != null && fbResult.isSuccess) {
+                return@withContext fbResult
             }
 
             Result.failure(

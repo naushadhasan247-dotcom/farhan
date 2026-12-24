@@ -42,9 +42,22 @@ class XfloxRepository(
         AppConfig.firebaseDatabase(context.applicationContext)
     )
 
-    private fun requireUid(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google first.")
+    @Volatile
+    private var activeUserId: String = ""
+
+    @Volatile
+    private var activeUserEmail: String = ""
+
+    fun setActiveSession(userId: String, email: String = "") {
+        activeUserId = userId.trim()
+        if (email.isNotBlank()) activeUserEmail = email.trim()
+    }
+
+    private fun requireUid(): String {
+        val resolved = activeUserId.ifBlank { auth.currentUser?.uid.orEmpty() }.trim()
+        if (resolved.isNotBlank()) return resolved
+        throw IllegalStateException("Please sign in to continue.")
+    }
 
     private fun shortCodeFor(uid: String): String {
         val hash = kotlin.math.abs(uid.hashCode()) % 9000 + 1000
@@ -96,6 +109,69 @@ class XfloxRepository(
     }
 
     /**
+     * Ensures a Firebase Realtime Database profile exists for any logged-in Supabase user
+     * without requiring Google Sign-In or Firebase Auth.
+     */
+    suspend fun ensureSupabaseUserProfile(
+        supabaseUserId: String,
+        displayName: String = "",
+        username: String = "",
+        email: String = "",
+        photoUrl: String = ""
+    ): Result<Unit> = try {
+        val cleanUid = supabaseUserId.trim()
+        if (cleanUid.isBlank()) return Result.success(Unit)
+        setActiveSession(cleanUid, email)
+        val ref = database.getReference("users").child(cleanUid)
+        val snapshot = ref.get().await()
+        val now = System.currentTimeMillis()
+        val rawName = displayName.trim().takeIf { it.isNotBlank() }
+            ?: email.substringBefore("@").takeIf { it.isNotBlank() }
+            ?: cleanUid.take(8)
+        val rawHandleBase = username.trim().removePrefix("@").lowercase()
+            .replace(Regex("[^a-z0-9._]"), "")
+            .ifBlank {
+                rawName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14)
+                    .ifBlank { "user${cleanUid.take(5)}" }
+            }
+        if (!snapshot.exists()) {
+            val profile = UserProfile(
+                uid = cleanUid,
+                displayName = rawName.take(80),
+                handle = "@$rawHandleBase",
+                email = email.trim(),
+                photoUrl = photoUrl.trim(),
+                bio = "",
+                shortCode = shortCodeFor(cleanUid),
+                supabaseUserId = cleanUid,
+                createdAt = now,
+                updatedAt = now
+            )
+            ref.setValue(profile).await()
+            val usernameRef = database.getReference("usernames").child(rawHandleBase)
+            runCatching {
+                if (!usernameRef.get().await().exists()) {
+                    usernameRef.setValue(cleanUid).await()
+                }
+            }
+        } else {
+            val updates = mutableMapOf<String, Any>(
+                "supabaseUserId" to cleanUid,
+                "updatedAt" to now
+            )
+            if (displayName.isNotBlank()) updates["displayName"] = displayName.trim().take(80)
+            if (email.isNotBlank()) updates["email"] = email.trim()
+            if (photoUrl.isNotBlank()) updates["photoUrl"] = photoUrl.trim()
+            ref.updateChildren(updates).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /**
      * Records the logged-in Supabase User ID on the Firebase metadata profile so
      * reels, comments, likes, and posts stay linked cleanly to Supabase Auth identity.
      */
@@ -105,9 +181,9 @@ class XfloxRepository(
         email: String = "",
         photoUrl: String = ""
     ): Result<Unit> = try {
-        val myUid = auth.currentUser?.uid ?: return Result.success(Unit)
         val cleanSbId = supabaseUserId.trim()
         if (cleanSbId.isBlank()) return Result.success(Unit)
+        val myUid = activeUserId.ifBlank { auth.currentUser?.uid.orEmpty() }.ifBlank { cleanSbId }
         val ref = database.getReference("users").child(myUid)
         val updates = mutableMapOf<String, Any>(
             "supabaseUserId" to cleanSbId,
@@ -1424,7 +1500,7 @@ class XfloxRepository(
     }
 
     suspend fun publishAppUpdateConfig(config: AppUpdateConfig): Result<Unit> = try {
-        val email = auth.currentUser?.email
+        val email = activeUserEmail.ifBlank { auth.currentUser?.email.orEmpty() }
         require(AppConfig.isAdminEmail(email)) { "Only admin can publish app updates" }
         val payload = config.copy(updatedAt = System.currentTimeMillis())
         database.getReference("app_config").child("update_policy").setValue(payload).await()
