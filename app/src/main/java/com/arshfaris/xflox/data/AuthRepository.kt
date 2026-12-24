@@ -207,7 +207,7 @@ object AuthHelper {
     }
 
     fun signOut(
-        credentialManager: CredentialManager,
+        credentialManager: CredentialManager?,
         scope: CoroutineScope,
         context: Context? = null,
         supabaseAccessToken: String = "",
@@ -222,11 +222,14 @@ object AuthHelper {
                     if (context != null) {
                         runCatching { SupabaseSessionStore(context.applicationContext).clearSession() }
                     }
-                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                } catch (e: Exception) {
+                    credentialManager?.clearCredentialState(ClearCredentialStateRequest())
+                } catch (e: Throwable) {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    Firebase.auth.signOut()
+                    try {
+                        Firebase.auth.signOut()
+                    } catch (_: Throwable) {
+                    }
                     onSignOutComplete()
                 }
             }

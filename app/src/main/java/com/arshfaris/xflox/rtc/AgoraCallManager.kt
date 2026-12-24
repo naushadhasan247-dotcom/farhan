@@ -40,6 +40,17 @@ data class AgoraCallUiState(
 
 class AgoraCallManager(private val context: Context) {
 
+    companion object {
+        fun warmUpSafely(context: Context) {
+            try {
+                if (AppConfig.isAgoraConfigured()) {
+                    Class.forName("io.agora.rtc2.RtcEngine")
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private var rtcEngine: RtcEngine? = null
 
     private val _state = MutableStateFlow(AgoraCallUiState())
@@ -138,7 +149,7 @@ class AgoraCallManager(private val context: Context) {
                     statusNote = "Joining channel..."
                 )
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             _state.update {
                 it.copy(statusNote = e.localizedMessage ?: "Unable to start call")
             }
@@ -286,7 +297,7 @@ class AgoraCallManager(private val context: Context) {
             rtcEngine?.stopPreview()
             rtcEngine?.leaveChannel()
             RtcEngine.destroy()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             rtcEngine = null
             _state.value = AgoraCallUiState()

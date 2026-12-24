@@ -109,6 +109,15 @@ object SupabaseClient {
     val postgrest: Postgrest
         get() = client.postgrest
 
+    fun warmUpSafely() {
+        try {
+            if (isConfigured()) {
+                client
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     /**
      * Uploads an image or video [Uri] into the public Supabase bucket named "media"
      * and returns its permanent public URL.

@@ -17,18 +17,24 @@ class XfloxApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        initializeSdksSafely()
+    }
+
+    private fun initializeSdksSafely() {
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
             }
         } catch (_: Throwable) {
         }
+
         try {
             FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(this))
                 .setPersistenceEnabled(true)
         } catch (_: Throwable) {
             // Already initialized or unsupported in unit test environment
         }
+
         try {
             NotificationHelper.ensureChannels(this)
         } catch (_: Throwable) {
@@ -36,31 +42,35 @@ class XfloxApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val deviceProfile = DevicePerformanceOptimizer.profile(this)
-        val memPercent = DevicePerformanceOptimizer.coilMemoryCachePercent(deviceProfile.tier)
-        val diskBytes = DevicePerformanceOptimizer.coilDiskCacheBytes(deviceProfile.tier)
-        return ImageLoader.Builder(this)
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(memPercent)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("xflox_image_cache"))
-                    .maxSizeBytes(diskBytes)
-                    .build()
-            }
-            .respectCacheHeaders(false)
-            .crossfade(true)
-            .allowRgb565(deviceProfile.isLowRamDevice)
-            .build()
+        return try {
+            val deviceProfile = DevicePerformanceOptimizer.profile(this)
+            val memPercent = DevicePerformanceOptimizer.coilMemoryCachePercent(deviceProfile.tier)
+            val diskBytes = DevicePerformanceOptimizer.coilDiskCacheBytes(deviceProfile.tier)
+            ImageLoader.Builder(this)
+                .memoryCache {
+                    MemoryCache.Builder(this)
+                        .maxSizePercent(memPercent)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("xflox_image_cache"))
+                        .maxSizeBytes(diskBytes)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .crossfade(true)
+                .allowRgb565(deviceProfile.isLowRamDevice)
+                .build()
+        } catch (_: Throwable) {
+            ImageLoader(this)
+        }
     }
 
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        com.arshfaris.xflox.media.ReelsPlayerPool.onTrimMemory(level)
+        runCatching { com.arshfaris.xflox.media.ReelsPlayerPool.onTrimMemory(level) }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
@@ -70,7 +80,7 @@ class XfloxApplication : Application(), ImageLoaderFactory {
 
     override fun onLowMemory() {
         super.onLowMemory()
-        com.arshfaris.xflox.media.ReelsPlayerPool.releaseAll()
+        runCatching { com.arshfaris.xflox.media.ReelsPlayerPool.releaseAll() }
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
     }
 }

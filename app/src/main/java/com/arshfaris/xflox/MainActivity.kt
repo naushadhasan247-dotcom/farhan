@@ -75,11 +75,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.arshfaris.xflox.ads.AdManager
 import com.arshfaris.xflox.ai.XaiSupportService
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.config.configureAppCheck
 import com.arshfaris.xflox.data.AuthHelper
 import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.SupabaseClient
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.SupabaseStorageService
@@ -136,14 +138,20 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Mandatory App Check initialization BEFORE setContent or any Firebase AI Logic calls
-        configureAppCheck(this, intent)
+        try {
+            configureAppCheck(this, intent)
+        } catch (_: Throwable) {
+        }
         enableLockScreenWakeSupport()
         latestNotificationIntent.value = intent
 
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-        )
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            )
+        } catch (_: Throwable) {
+        }
         setContent {
             val prefsStore = remember(applicationContext) { UserPreferencesStore(applicationContext) }
             val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(
@@ -235,12 +243,25 @@ fun XfloxAppRoot(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
-    val rootRepo = remember(context) { XfloxRepository(context.applicationContext) }
+    val rootRepo = remember(context) {
+        try {
+            XfloxRepository(context.applicationContext)
+        } catch (_: Throwable) {
+            null
+        }
+    }
     var recheckTick by remember { mutableIntStateOf(0) }
     val remoteUpdateConfig by remember(rootRepo, recheckTick) {
-        rootRepo.observeAppUpdateConfig().catch { emit(AppUpdateConfig()) }
+        rootRepo?.observeAppUpdateConfig()?.catch { emit(AppUpdateConfig()) }
+            ?: kotlinx.coroutines.flow.flowOf(AppUpdateConfig())
     }.collectAsStateWithLifecycle(initialValue = AppUpdateConfig())
 
     var playUpdatePending by remember { mutableStateOf(false) }
@@ -257,11 +278,15 @@ fun XfloxAppRoot(
 
     fun triggerPlayUpdateCheck() {
         isCheckingPlayUpdate = true
-        InAppUpdateManagerHelper.checkAndTriggerImmediatePlayUpdate(
-            context = context,
-            launcher = playUpdateLauncher
-        ) { hasUpdate, _ ->
-            playUpdatePending = hasUpdate
+        try {
+            InAppUpdateManagerHelper.checkAndTriggerImmediatePlayUpdate(
+                context = context,
+                launcher = playUpdateLauncher
+            ) { hasUpdate, _ ->
+                playUpdatePending = hasUpdate
+                isCheckingPlayUpdate = false
+            }
+        } catch (_: Throwable) {
             isCheckingPlayUpdate = false
         }
     }
@@ -271,10 +296,14 @@ fun XfloxAppRoot(
             kotlinx.coroutines.delay(450L)
         }
         isCheckingPlayUpdate = true
-        val detected = AutoUpdateManager.checkForMandatoryUpdate(
-            rtdbFallback = remoteUpdateConfig,
-            forceRemoteFetch = recheckTick > 0
-        )
+        val detected = try {
+            AutoUpdateManager.checkForMandatoryUpdate(
+                rtdbFallback = remoteUpdateConfig,
+                forceRemoteFetch = recheckTick > 0
+            )
+        } catch (_: Throwable) {
+            null
+        }
         resolvedUpdateConfig = detected
         isCheckingPlayUpdate = false
     }
@@ -284,6 +313,19 @@ fun XfloxAppRoot(
         kotlinx.coroutines.delay(600L)
         triggerPlayUpdateCheck()
         skipInitialResumeCheck = false
+        kotlinx.coroutines.delay(1_200L)
+        try {
+            AdManager.warmUpAllSafely(context)
+        } catch (_: Throwable) {
+        }
+        try {
+            AgoraCallManager.warmUpSafely(context)
+        } catch (_: Throwable) {
+        }
+        try {
+            SupabaseClient.warmUpSafely()
+        } catch (_: Throwable) {
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -291,10 +333,14 @@ fun XfloxAppRoot(
             if (event == Lifecycle.Event.ON_RESUME && !skipInitialResumeCheck) {
                 triggerPlayUpdateCheck()
                 scope.launch {
-                    resolvedUpdateConfig = AutoUpdateManager.checkForMandatoryUpdate(
-                        rtdbFallback = remoteUpdateConfig,
-                        forceRemoteFetch = false
-                    )
+                    resolvedUpdateConfig = try {
+                        AutoUpdateManager.checkForMandatoryUpdate(
+                            rtdbFallback = remoteUpdateConfig,
+                            forceRemoteFetch = false
+                        )
+                    } catch (_: Throwable) {
+                        resolvedUpdateConfig
+                    }
                 }
             }
         }
@@ -302,9 +348,23 @@ fun XfloxAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val currentUser by Firebase.auth
-        .authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val firebaseAuth = remember {
+        try {
+            Firebase.auth
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    val currentUser by remember(firebaseAuth) {
+        firebaseAuth?.authStateFlow()?.catch { emit(null) }
+            ?: kotlinx.coroutines.flow.flowOf<FirebaseUser?>(null)
+    }.collectAsStateWithLifecycle(
+        initialValue = try {
+            firebaseAuth?.currentUser
+        } catch (_: Throwable) {
+            null
+        }
+    )
 
     val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
@@ -312,16 +372,23 @@ fun XfloxAppRoot(
 
     // Restore persisted encrypted Supabase session on cold start and refresh if near expiry
     LaunchedEffect(Unit) {
-        val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
-        val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
-            SupabaseAuthService().refreshSession(restored.refreshToken).getOrElse { restored }
-        } else {
-            restored
+        try {
+            val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
+            val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
+                try {
+                    SupabaseAuthService().refreshSession(restored.refreshToken).getOrElse { restored }
+                } catch (_: Throwable) {
+                    restored
+                }
+            } else {
+                restored
+            }
+            if (resolved != restored) {
+                runCatching { supabaseSessionStore.saveSession(resolved) }
+            }
+            supabaseSession = resolved
+        } catch (_: Throwable) {
         }
-        if (resolved != restored) {
-            runCatching { supabaseSessionStore.saveSession(resolved) }
-        }
-        supabaseSession = resolved
     }
 
     val verifiedFirebaseUser = remember(currentUser, verificationTick) {

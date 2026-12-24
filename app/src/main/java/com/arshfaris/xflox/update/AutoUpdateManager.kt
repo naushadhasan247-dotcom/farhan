@@ -151,7 +151,9 @@ object AutoUpdateManager {
                     currentVersionName = currentVersionName
                 )
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             Log.d(TAG, "GitHub release check skipped: ${e.message}")
             null
         }
@@ -201,7 +203,9 @@ object AutoUpdateManager {
                 source = SOURCE_REMOTE_CONFIG
             )
         }
-    } catch (e: Exception) {
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
         Log.d(TAG, "Firebase Remote Config check skipped: ${e.message}")
         null
     }
@@ -225,7 +229,9 @@ object AutoUpdateManager {
                 if (body.isBlank()) return@withContext null
                 parseSupabaseAppUpdatesJson(body)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             Log.d(TAG, "Supabase update check skipped: ${e.message}")
             null
         }
@@ -464,7 +470,9 @@ object AutoUpdateManager {
             } else {
                 emit(ApkDownloadState.ReadyToInstall(finalFile))
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             runCatching { tempFile.delete() }
             emit(ApkDownloadState.Error(e.localizedMessage ?: "Failed to download update APK."))
         }

@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arshfaris.xflox.R
 import com.arshfaris.xflox.security.LocalSmartPowerSaveActive
+import com.arshfaris.xflox.ui.components.Cyber3DRotatingWatch
 import com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.NeonCyan
@@ -364,6 +365,23 @@ internal fun SapphireCrystalAuthView(
                                 radius = 14.dp.toPx()
                             )
                         }
+
+                        // 1b. Real-time 3D rotating luxury chronograph watch hovering cleanly above XFLOX
+                        val watchDiameter = (pwDp * 0.205f).coerceIn(64.dp, 86.dp)
+                        Cyber3DRotatingWatch(
+                            diameter = watchDiameter,
+                            showDigitalTime = true,
+                            modifier = Modifier
+                                .offset {
+                                    val wPx = watchDiameter.toPx()
+                                    val hPx = (watchDiameter + 20.dp).toPx()
+                                    IntOffset(
+                                        x = (pw * 0.195f - wPx / 2f).roundToInt(),
+                                        y = (ph * 0.085f - hPx / 2f).roundToInt().coerceAtLeast(0)
+                                    )
+                                }
+                                .testTag("login_3d_watch")
+                        )
 
                         // 2. Rotated Header Protocol Label aligned inside top crystal channel
                         val headerW = pwDp * 0.53f

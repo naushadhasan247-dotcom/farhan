@@ -1,15 +1,18 @@
 # X Flox Release R8/ProGuard Rules
-# Relies on official bundled consumer-rules.pro from Firebase, Media3 ExoPlayer,
-# CameraX, ML Kit, OkHttp, Okio, Coroutines, Credential Manager, Biometric, and
-# Play Core so R8 shrinks aggressively and finishes quickly with zero breakage.
+# Complete keep rules for Supabase, Ktor, Kotlinx Serialization, Firebase,
+# Agora RTC, AdMob, Unity Ads, Start.io, Credential Manager, Media3, and Play Core
+# so Release builds shrink safely with zero startup or runtime crashes.
 
-# Preserve generics, annotations, and readable stack traces
--keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault,SourceFile,LineNumberTable
+# Preserve generics, annotations, JavascriptInterface, and readable stack traces
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault,SourceFile,LineNumberTable,*Annotation*,JavascriptInterface
 -renamesourcefileattribute SourceFile
 
 # =====================================================================
-# X Flox App Models, DTOs & Enum State Types
+# X Flox Entry Points, Models, DTOs & Enum State Types
 # =====================================================================
+-keep class com.arshfaris.xflox.XfloxApplication { *; }
+-keep class com.arshfaris.xflox.MainActivity { *; }
+-keep class com.arshfaris.xflox.notifications.** { *; }
 -keep class com.arshfaris.xflox.model.** { *; }
 -keep class com.arshfaris.xflox.data.SupabaseSession { *; }
 -keep class com.arshfaris.xflox.data.SignUpChallenge { *; }
@@ -42,21 +45,100 @@
 }
 
 # =====================================================================
-# Firebase Realtime Database DTO Mapping (SDKs bundle their own rules)
+# Kotlinx Serialization & Reflection (Supabase + Ktor + DTOs)
 # =====================================================================
+-keep class kotlinx.serialization.** { *; }
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keep,includedescriptorclasses class com.arshfaris.xflox.**$$serializer { *; }
+-keepclassmembers class com.arshfaris.xflox.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.arshfaris.xflox.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class io.github.jan.supabase.**$$serializer { *; }
+-keepclasseswithmembers class io.github.jan.supabase.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-dontwarn kotlinx.serialization.**
+
+# =====================================================================
+# Supabase & Ktor (ServiceLoader, OkHttp Engine, Postgrest, Storage)
+# =====================================================================
+-keep class io.github.jan.supabase.** { *; }
+-keep class io.ktor.** { *; }
+-keep class * implements io.ktor.client.HttpClientEngineContainer
+-keepclassmembers class * implements io.ktor.client.HttpClientEngineContainer { *; }
+-keepnames class io.ktor.client.engine.okhttp.** { *; }
+-keepclassmembers class * implements io.ktor.client.plugins.HttpClientPlugin { *; }
+-dontwarn io.github.jan.supabase.**
+-dontwarn io.ktor.**
+-dontwarn org.slf4j.**
+
+# =====================================================================
+# Firebase (Core, Auth, RTDB, Storage, Messaging, Config, AI, AppCheck, Recaptcha)
+# =====================================================================
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class com.google.android.play.core.integrity.** { *; }
 -keep @com.google.firebase.database.IgnoreExtraProperties class * { *; }
 -keepclassmembers class * {
     @com.google.firebase.database.PropertyName <fields>;
     @com.google.firebase.database.PropertyName <methods>;
 }
 -dontwarn com.google.firebase.**
+-dontwarn com.google.android.recaptcha.**
 -dontwarn com.google.android.gms.tasks.**
 
 # =====================================================================
-# Native Google Sign-In ID Token Option (Credential Manager ships rules)
+# AdMob, Unity Ads & Start.io SDKs
 # =====================================================================
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.ads.** { *; }
+-keep class com.unity3d.ads.** { *; }
+-keep class com.unity3d.services.** { *; }
+-keep class com.unity3d.scar.** { *; }
+-keep class com.startapp.** { *; }
+-dontwarn com.google.android.gms.ads.**
+-dontwarn com.unity3d.**
+-dontwarn com.startapp.**
+
+# =====================================================================
+# Agora RTC JNI Callbacks (native C++ invokes Java callbacks by name)
+# =====================================================================
+-keep class io.agora.** { *; }
+-dontwarn io.agora.**
+
+# =====================================================================
+# Native Google Sign-In, Credential Manager, Biometric, Play Core, Startup
+# =====================================================================
+-keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class androidx.biometric.** { *; }
+-keep class androidx.startup.** { *; }
+-keep class * implements androidx.startup.Initializer {
+    public <init>();
+    *;
+}
+-keep class com.russhwolf.settings.** { *; }
+-keep class io.github.jan.supabase.storage.SupabaseInitializer { *; }
+-keep class io.github.jan.supabase.auth.SupabaseInitializer { *; }
+-keep class androidx.datastore.** { *; }
+-keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.play.core.** { *; }
+-keep class com.cloudinary.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class coil.** { *; }
+-keep class androidx.media3.** { *; }
+-keep class androidx.camera.** { *; }
+-dontwarn com.russhwolf.settings.**
 -dontwarn com.google.android.libraries.identity.googleid.**
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.play.core.**
+-dontwarn com.cloudinary.**
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.internal.mlkit_**
 
 # =====================================================================
 # WorkManager Background Reels Prefetch (100-Reels Offline Cache)
@@ -69,13 +151,7 @@
 }
 
 # =====================================================================
-# Agora RTC JNI Callbacks (native C++ invokes Java callbacks by name)
-# =====================================================================
--keep class io.agora.** { *; }
--dontwarn io.agora.**
-
-# =====================================================================
-# Optional Transitive Dependency Warnings (OkHttp / Ads / ML Kit / Play)
+# Optional Transitive Dependency Warnings (OkHttp / Okio / TLS)
 # =====================================================================
 -dontwarn okhttp3.**
 -dontwarn okio.**
@@ -83,13 +159,3 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
--dontwarn com.cloudinary.**
--dontwarn com.google.mlkit.**
--dontwarn com.google.android.gms.internal.mlkit_**
--dontwarn com.google.android.play.core.**
--dontwarn com.startapp.**
--dontwarn com.unity3d.**
--dontwarn com.google.android.gms.ads.**
--dontwarn io.github.jan.supabase.**
--dontwarn io.ktor.**
--dontwarn org.slf4j.**

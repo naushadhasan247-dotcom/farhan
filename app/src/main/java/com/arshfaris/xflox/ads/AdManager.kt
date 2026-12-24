@@ -55,14 +55,33 @@ object AdManager {
     @Volatile
     private var startioInitialized = false
 
+    private val ADMOB_META_ID_REGEX = Regex("^ca-app-pub-\\d{16}~\\d{10}$")
+    private val STARTIO_META_ID_REGEX = Regex("^\\d{8,12}$")
+
+    private fun readManifestMetaData(context: Context, key: String): String = try {
+        val appInfo = context.applicationContext.packageManager.getApplicationInfo(
+            context.applicationContext.packageName,
+            android.content.pm.PackageManager.GET_META_DATA
+        )
+        appInfo.metaData?.getString(key)?.trim().orEmpty()
+    } catch (_: Throwable) {
+        ""
+    }
+
     fun ensureAdMobInitialized(context: Context) {
         if (!AppConfig.isAdMobConfigured() || admobInitialized) return
+        val manifestAppId = readManifestMetaData(context, "com.google.android.gms.ads.APPLICATION_ID")
+        if (!ADMOB_META_ID_REGEX.matches(manifestAppId)) {
+            Log.w(TAG, "AdMob manifest APPLICATION_ID invalid or missing; skipping init safely.")
+            return
+        }
         admobInitialized = true
         try {
             MobileAds.initialize(context.applicationContext) {
                 Log.d(TAG, "AdMob initialized")
             }
         } catch (e: Throwable) {
+            admobInitialized = false
             Log.w(TAG, "AdMob init notice: ${e.message}")
         }
     }
@@ -89,20 +108,45 @@ object AdManager {
                 }
             )
         } catch (e: Throwable) {
+            unityInitialized = false
             Log.w(TAG, "Unity init notice: ${e.message}")
         }
     }
 
     fun ensureStartIoInitialized(context: Context) {
         if (!AppConfig.isStartIoConfigured() || startioInitialized) return
+        val effectiveId = AppConfig.STARTIO_APP_ID.trim()
+        if (!STARTIO_META_ID_REGEX.matches(effectiveId)) return
+        val manifestStartIoId = readManifestMetaData(context, "com.startapp.sdk.APPLICATION_ID")
+        if (manifestStartIoId.isNotBlank() && !STARTIO_META_ID_REGEX.matches(manifestStartIoId)) {
+            Log.w(TAG, "Start.io manifest APPLICATION_ID invalid; skipping init safely.")
+            return
+        }
         startioInitialized = true
         try {
             StartAppSDK.setTestAdsEnabled(AppConfig.STARTIO_TEST_ADS)
-            StartAppSDK.initParams(context.applicationContext, AppConfig.STARTIO_APP_ID)
+            StartAppSDK.initParams(context.applicationContext, effectiveId)
                 .init()
             Log.d(TAG, "Start.io initialized")
         } catch (e: Throwable) {
+            startioInitialized = false
             Log.w(TAG, "Start.io init notice: ${e.message}")
+        }
+    }
+
+    fun warmUpAllSafely(context: Context) {
+        val appContext = context.applicationContext
+        try {
+            ensureAdMobInitialized(appContext)
+        } catch (_: Throwable) {
+        }
+        try {
+            ensureUnityInitialized(appContext)
+        } catch (_: Throwable) {
+        }
+        try {
+            ensureStartIoInitialized(appContext)
+        } catch (_: Throwable) {
         }
     }
 
@@ -145,66 +189,86 @@ object AdManager {
             AdNetworkType.UNITY -> {
                 ensureUnityInitialized(activity)
                 onStatus("Loading...")
-                UnityAds.load(
-                    AppConfig.UNITY_INTERSTITIAL_PLACEMENT,
-                    object : IUnityAdsLoadListener {
-                        override fun onUnityAdsAdLoaded(placementId: String) {
-                            UnityAds.show(
-                                activity,
-                                placementId,
-                                UnityAdsShowOptions(),
-                                object : IUnityAdsShowListener {
-                                    override fun onUnityAdsShowFailure(
-                                        placementId: String,
-                                        error: UnityAds.UnityAdsShowError,
-                                        message: String
-                                    ) {
-                                        Log.w(TAG, "Show error: $message")
-                                        onStatus("Unavailable right now")
-                                    }
+                try {
+                    UnityAds.load(
+                        AppConfig.UNITY_INTERSTITIAL_PLACEMENT,
+                        object : IUnityAdsLoadListener {
+                            override fun onUnityAdsAdLoaded(placementId: String) {
+                                try {
+                                    UnityAds.show(
+                                        activity,
+                                        placementId,
+                                        UnityAdsShowOptions(),
+                                        object : IUnityAdsShowListener {
+                                            override fun onUnityAdsShowFailure(
+                                                placementId: String,
+                                                error: UnityAds.UnityAdsShowError,
+                                                message: String
+                                            ) {
+                                                Log.w(TAG, "Show error: $message")
+                                                onStatus("Unavailable right now")
+                                            }
 
-                                    override fun onUnityAdsShowStart(placementId: String) {
-                                        onStatus("Ad started")
-                                    }
+                                            override fun onUnityAdsShowStart(placementId: String) {
+                                                onStatus("Ad started")
+                                            }
 
-                                    override fun onUnityAdsShowClick(placementId: String) {}
-                                    override fun onUnityAdsShowComplete(
-                                        placementId: String,
-                                        state: UnityAds.UnityAdsShowCompletionState
-                                    ) {
-                                        onStatus("Completed")
-                                    }
+                                            override fun onUnityAdsShowClick(placementId: String) {}
+                                            override fun onUnityAdsShowComplete(
+                                                placementId: String,
+                                                state: UnityAds.UnityAdsShowCompletionState
+                                            ) {
+                                                onStatus("Completed")
+                                            }
+                                        }
+                                    )
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "Unity show error: ${e.message}")
+                                    onStatus("Unavailable right now")
                                 }
-                            )
-                        }
+                            }
 
-                        override fun onUnityAdsFailedToLoad(
-                            placementId: String,
-                            error: UnityAds.UnityAdsLoadError,
-                            message: String
-                        ) {
-                            Log.w(TAG, "Interstitial load failed: $message")
-                            onStatus("Unavailable right now")
+                            override fun onUnityAdsFailedToLoad(
+                                placementId: String,
+                                error: UnityAds.UnityAdsLoadError,
+                                message: String
+                            ) {
+                                Log.w(TAG, "Interstitial load failed: $message")
+                                onStatus("Unavailable right now")
+                            }
                         }
-                    }
-                )
+                    )
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Unity interstitial notice: ${e.message}")
+                    onStatus("Unavailable right now")
+                }
             }
 
             AdNetworkType.STARTIO -> {
                 ensureStartIoInitialized(activity)
                 onStatus("Loading...")
-                val startAppAd = StartAppAd(activity)
-                startAppAd.loadAd(object : AdEventListener {
-                    override fun onReceiveAd(ad: Ad) {
-                        startAppAd.showAd()
-                        onStatus("Ad displayed")
-                    }
+                try {
+                    val startAppAd = StartAppAd(activity)
+                    startAppAd.loadAd(object : AdEventListener {
+                        override fun onReceiveAd(ad: Ad) {
+                            try {
+                                startAppAd.showAd()
+                                onStatus("Ad displayed")
+                            } catch (e: Throwable) {
+                                Log.w(TAG, "Start.io show notice: ${e.message}")
+                                onStatus("Unavailable right now")
+                            }
+                        }
 
-                    override fun onFailedToReceiveAd(ad: Ad?) {
-                        Log.w(TAG, "Interstitial unavailable: ${ad?.errorMessage}")
-                        onStatus("Unavailable right now")
-                    }
-                })
+                        override fun onFailedToReceiveAd(ad: Ad?) {
+                            Log.w(TAG, "Interstitial unavailable: ${ad?.errorMessage}")
+                            onStatus("Unavailable right now")
+                        }
+                    })
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Start.io interstitial notice: ${e.message}")
+                    onStatus("Unavailable right now")
+                }
             }
         }
     }
@@ -250,69 +314,89 @@ object AdManager {
             AdNetworkType.UNITY -> {
                 ensureUnityInitialized(activity)
                 onStatus("Loading...")
-                UnityAds.load(
-                    AppConfig.UNITY_REWARDED_PLACEMENT,
-                    object : IUnityAdsLoadListener {
-                        override fun onUnityAdsAdLoaded(placementId: String) {
-                            UnityAds.show(
-                                activity,
-                                placementId,
-                                UnityAdsShowOptions(),
-                                object : IUnityAdsShowListener {
-                                    override fun onUnityAdsShowFailure(
-                                        placementId: String,
-                                        error: UnityAds.UnityAdsShowError,
-                                        message: String
-                                    ) {
-                                        Log.w(TAG, "Rewarded error: $message")
-                                        onStatus("Unavailable right now")
-                                    }
+                try {
+                    UnityAds.load(
+                        AppConfig.UNITY_REWARDED_PLACEMENT,
+                        object : IUnityAdsLoadListener {
+                            override fun onUnityAdsAdLoaded(placementId: String) {
+                                try {
+                                    UnityAds.show(
+                                        activity,
+                                        placementId,
+                                        UnityAdsShowOptions(),
+                                        object : IUnityAdsShowListener {
+                                            override fun onUnityAdsShowFailure(
+                                                placementId: String,
+                                                error: UnityAds.UnityAdsShowError,
+                                                message: String
+                                            ) {
+                                                Log.w(TAG, "Rewarded error: $message")
+                                                onStatus("Unavailable right now")
+                                            }
 
-                                    override fun onUnityAdsShowStart(placementId: String) {}
-                                    override fun onUnityAdsShowClick(placementId: String) {}
-                                    override fun onUnityAdsShowComplete(
-                                        placementId: String,
-                                        state: UnityAds.UnityAdsShowCompletionState
-                                    ) {
-                                        if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
-                                            onReward("Reward unlocked")
-                                        } else {
-                                            onStatus("Video skipped")
+                                            override fun onUnityAdsShowStart(placementId: String) {}
+                                            override fun onUnityAdsShowClick(placementId: String) {}
+                                            override fun onUnityAdsShowComplete(
+                                                placementId: String,
+                                                state: UnityAds.UnityAdsShowCompletionState
+                                            ) {
+                                                if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
+                                                    onReward("Reward unlocked")
+                                                } else {
+                                                    onStatus("Video skipped")
+                                                }
+                                            }
                                         }
-                                    }
+                                    )
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "Unity rewarded show notice: ${e.message}")
+                                    onStatus("Unavailable right now")
                                 }
-                            )
-                        }
+                            }
 
-                        override fun onUnityAdsFailedToLoad(
-                            placementId: String,
-                            error: UnityAds.UnityAdsLoadError,
-                            message: String
-                        ) {
-                            Log.w(TAG, "Rewarded load failed: $message")
-                            onStatus("Unavailable right now")
+                            override fun onUnityAdsFailedToLoad(
+                                placementId: String,
+                                error: UnityAds.UnityAdsLoadError,
+                                message: String
+                            ) {
+                                Log.w(TAG, "Rewarded load failed: $message")
+                                onStatus("Unavailable right now")
+                            }
                         }
-                    }
-                )
+                    )
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Unity rewarded notice: ${e.message}")
+                    onStatus("Unavailable right now")
+                }
             }
 
             AdNetworkType.STARTIO -> {
                 ensureStartIoInitialized(activity)
                 onStatus("Loading...")
-                val rewardedAd = StartAppAd(activity)
-                rewardedAd.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, object : AdEventListener {
-                    override fun onReceiveAd(ad: Ad) {
-                        rewardedAd.setVideoListener {
-                            onReward("Reward unlocked")
+                try {
+                    val rewardedAd = StartAppAd(activity)
+                    rewardedAd.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, object : AdEventListener {
+                        override fun onReceiveAd(ad: Ad) {
+                            try {
+                                rewardedAd.setVideoListener {
+                                    onReward("Reward unlocked")
+                                }
+                                rewardedAd.showAd()
+                            } catch (e: Throwable) {
+                                Log.w(TAG, "Start.io rewarded show notice: ${e.message}")
+                                onStatus("Unavailable right now")
+                            }
                         }
-                        rewardedAd.showAd()
-                    }
 
-                    override fun onFailedToReceiveAd(ad: Ad?) {
-                        Log.w(TAG, "Rewarded unavailable: ${ad?.errorMessage}")
-                        onStatus("Unavailable right now")
-                    }
-                })
+                        override fun onFailedToReceiveAd(ad: Ad?) {
+                            Log.w(TAG, "Rewarded unavailable: ${ad?.errorMessage}")
+                            onStatus("Unavailable right now")
+                        }
+                    })
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Start.io rewarded notice: ${e.message}")
+                    onStatus("Unavailable right now")
+                }
             }
         }
     }

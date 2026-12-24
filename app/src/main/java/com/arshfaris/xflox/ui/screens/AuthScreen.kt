@@ -60,7 +60,13 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
     val supabaseAuth = remember { SupabaseAuthService() }
     val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
 
@@ -93,28 +99,33 @@ fun AuthScreen(
         initialEmail = "",
         logoResId = R.drawable.ic_xflox_crystal_emblem,
         onGoogleSignIn = {
-            isLoading = true
-            errorMessage = null
-            AuthHelper.onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = {
-                    isLoading = false
-                    onGoogleAuthSuccess()
-                },
-                onSupabaseAuthSuccess = { session ->
-                    isLoading = false
-                    onSupabaseAuthSuccess(session)
-                },
-                onAuthError = { msg ->
-                    isLoading = false
-                    errorMessage = msg
-                },
-                onAuthCancelled = {
-                    isLoading = false
-                }
-            )
+            val cm = credentialManager
+            if (cm == null) {
+                errorMessage = "Google Sign-In is unavailable on this device. Please sign in with Email."
+            } else {
+                isLoading = true
+                errorMessage = null
+                AuthHelper.onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = cm,
+                    scope = scope,
+                    onAuthSuccess = {
+                        isLoading = false
+                        onGoogleAuthSuccess()
+                    },
+                    onSupabaseAuthSuccess = { session ->
+                        isLoading = false
+                        onSupabaseAuthSuccess(session)
+                    },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        errorMessage = msg
+                    },
+                    onAuthCancelled = {
+                        isLoading = false
+                    }
+                )
+            }
         },
         onLoginClick = { emailInput, passwordInput ->
             isLoading = true
@@ -367,7 +378,7 @@ fun AuthScreen(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        Firebase.auth.signOut()
+                        runCatching { Firebase.auth.signOut() }
                         pendingEmailLinkEmail = null
                         emailLinkStatus = null
                     }
