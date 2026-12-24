@@ -49,11 +49,13 @@
 
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="${ADMOB_APP_ID}" />
+            android:value="${ADMOB_APP_ID}"
+            tools:replace="android:value" />
 
         <meta-data
             android:name="com.startapp.sdk.APPLICATION_ID"
-            android:value="${STARTIO_APP_ID}" />
+            android:value="${STARTIO_APP_ID}"
+            tools:replace="android:value" />
 
         <provider
             android:name="com.google.android.gms.ads.MobileAdsInitProvider"
@@ -88,7 +90,22 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Xflox"
             android:turnScreenOn="true"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="xflox"
+                    android:host="auth-callback" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".CrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <activity-alias
             android:name=".MainActivityAliasDefault"

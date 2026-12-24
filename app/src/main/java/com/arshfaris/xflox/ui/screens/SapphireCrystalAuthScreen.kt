@@ -133,7 +133,8 @@ internal fun SapphireCrystalAuthView(
     onForgotPasswordClick: () -> Unit,
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    infoMessage: String? = null
 ) {
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
@@ -684,6 +685,18 @@ internal fun SapphireCrystalAuthView(
                         Text(
                             text = errorMessage,
                             color = Color(0xFFFF7A96),
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 2.dp)
+                        )
+                    } else if (!infoMessage.isNullOrBlank()) {
+                        Text(
+                            text = infoMessage,
+                            color = NeonCyan,
                             fontFamily = PlusJakartaSansFamily,
                             fontWeight = FontWeight.Light,
                             fontSize = 12.sp,

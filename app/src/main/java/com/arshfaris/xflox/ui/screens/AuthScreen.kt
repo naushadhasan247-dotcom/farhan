@@ -3,22 +3,34 @@ package com.arshfaris.xflox.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -29,9 +41,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arshfaris.xflox.R
 import com.arshfaris.xflox.data.AuthHelper
 import com.arshfaris.xflox.data.AuthLoginOutcome
@@ -39,6 +52,7 @@ import com.arshfaris.xflox.data.EmailVerificationPendingException
 import com.arshfaris.xflox.data.PasswordResetChallenge
 import com.arshfaris.xflox.data.SignUpChallenge
 import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.SupabaseAuthStateEvent
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.security.VaultBiometricHelper
@@ -49,87 +63,133 @@ import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
     onGoogleAuthSuccess: () -> Unit,
-    onSupabaseAuthSuccess: (SupabaseSession) -> Unit
+    onSupabaseAuthSuccess: (SupabaseSession) -> Unit,
+    externalRecoverySession: SupabaseSession? = null,
+    onRecoveryCompleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        try {
-            CredentialManager.create(context)
-        } catch (_: Throwable) {
-            null
-        }
-    }
     val supabaseAuth = remember { SupabaseAuthService() }
     val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isBiometricScanning by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
 
+    // Create Account dialog state (Direct Email Verification Link — NO OTP)
     var showCreateAccountDialog by remember { mutableStateOf(false) }
     var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
     var signUpEmailInput by remember { mutableStateOf("") }
     var signUpPasswordInput by remember { mutableStateOf("") }
+    var signUpConfirmPasswordInput by remember { mutableStateOf("") }
+    var signUpPasswordVisible by remember { mutableStateOf(false) }
+    var isSignUpSubmitting by remember { mutableStateOf(false) }
     var signUpError by remember { mutableStateOf<String?>(null) }
 
-    var pendingOtpEmail by remember { mutableStateOf<String?>(null) }
-    var otpCode by remember { mutableStateOf("") }
+    // Email Verification Link Gate dialog state
+    var pendingVerifyEmail by remember { mutableStateOf<String?>(null) }
+    var verifyLinkMessage by remember { mutableStateOf<String?>(null) }
+    var verifyLinkError by remember { mutableStateOf<String?>(null) }
+    var isResendingLink by remember { mutableStateOf(false) }
 
-    var pendingEmailLinkEmail by remember { mutableStateOf<String?>(null) }
-    var emailLinkStatus by remember { mutableStateOf<String?>(null) }
-
+    // Forgot Password dialog state (Direct Password Reset Link — NO OTP)
     var showForgotDialog by remember { mutableStateOf(false) }
     var resetEmail by remember { mutableStateOf("") }
-    var resetOtpSent by remember { mutableStateOf(false) }
-    var resetOtpCode by remember { mutableStateOf("") }
-    var newPasswordInput by remember { mutableStateOf("") }
+    var resetLinkSent by remember { mutableStateOf(false) }
     var resetStatus by remember { mutableStateOf<String?>(null) }
-    var resetLinkOnlySent by remember { mutableStateOf(false) }
+    var resetError by remember { mutableStateOf<String?>(null) }
+    var isSendingReset by remember { mutableStateOf(false) }
+
+    // Set New Password modal (triggered automatically by PASSWORD_RECOVERY auth state event)
+    var recoverySession by remember { mutableStateOf<SupabaseSession?>(externalRecoverySession) }
+    var recoveryNewPassword by remember { mutableStateOf("") }
+    var recoveryConfirmPassword by remember { mutableStateOf("") }
+    var recoveryPasswordVisible by remember { mutableStateOf(false) }
+    var recoveryError by remember { mutableStateOf<String?>(null) }
+    var isUpdatingPassword by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalRecoverySession) {
+        if (externalRecoverySession != null) {
+            recoverySession = externalRecoverySession
+            recoveryError = null
+        }
+    }
+
+    // Listen for Supabase `onAuthStateChange` events (OAuth callback, email verified, PASSWORD_RECOVERY)
+    val authStateEvent by SupabaseAuthService.authStateEvents.collectAsStateWithLifecycle()
+    LaunchedEffect(authStateEvent) {
+        when (val event = authStateEvent) {
+            is SupabaseAuthStateEvent.None -> Unit
+            is SupabaseAuthStateEvent.PasswordRecovery -> {
+                isLoading = false
+                showForgotDialog = false
+                showCreateAccountDialog = false
+                pendingVerifyEmail = null
+                recoverySession = event.recoverySession
+                recoveryNewPassword = ""
+                recoveryConfirmPassword = ""
+                recoveryError = null
+                errorMessage = null
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+            is SupabaseAuthStateEvent.EmailVerified -> {
+                isLoading = false
+                pendingVerifyEmail = null
+                showCreateAccountDialog = false
+                infoMessage = event.message
+                errorMessage = null
+                runCatching { sessionStore.saveSession(event.session) }
+                runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                SupabaseAuthService.consumeAuthStateEvent()
+                onSupabaseAuthSuccess(event.session)
+            }
+            is SupabaseAuthStateEvent.SignedIn -> {
+                isLoading = false
+                infoMessage = event.message
+                errorMessage = null
+                runCatching { sessionStore.saveSession(event.session) }
+                runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                SupabaseAuthService.consumeAuthStateEvent()
+                onSupabaseAuthSuccess(event.session)
+            }
+            is SupabaseAuthStateEvent.SignedOut -> {
+                isLoading = false
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+            is SupabaseAuthStateEvent.Error -> {
+                isLoading = false
+                infoMessage = null
+                errorMessage = event.message
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+        }
+    }
 
     XfloxAuthScreen(
         initialEmail = "",
         logoResId = R.drawable.ic_xflox_crystal_emblem,
         onGoogleSignIn = {
-            val cm = credentialManager
-            if (cm == null) {
-                errorMessage = "Google Sign-In is unavailable on this device. Please sign in with Email."
-            } else {
-                isLoading = true
-                errorMessage = null
-                AuthHelper.onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = cm,
-                    scope = scope,
-                    onAuthSuccess = {
-                        isLoading = false
-                        onGoogleAuthSuccess()
-                    },
-                    onSupabaseAuthSuccess = { session ->
-                        isLoading = false
-                        onSupabaseAuthSuccess(session)
-                    },
-                    onAuthError = { msg ->
-                        isLoading = false
-                        errorMessage = msg
-                    },
-                    onAuthCancelled = {
-                        isLoading = false
-                    }
-                )
-            }
+            errorMessage = null
+            infoMessage = "Opening Google Sign-In..."
+            AuthHelper.launchSupabaseGoogleOAuth(
+                context = context,
+                onError = { msg ->
+                    infoMessage = null
+                    errorMessage = msg
+                }
+            )
         },
         onLoginClick = { emailInput, passwordInput ->
             isLoading = true
             errorMessage = null
+            infoMessage = null
             scope.launch {
                 supabaseAuth.signInWithPassword(emailInput, passwordInput).fold(
                     onSuccess = { outcome ->
@@ -148,10 +208,11 @@ fun AuthScreen(
                     onFailure = { err ->
                         isLoading = false
                         if (err is EmailVerificationPendingException) {
-                            pendingEmailLinkEmail = err.email
-                            emailLinkStatus = err.message
+                            pendingVerifyEmail = err.email
+                            verifyLinkMessage = err.message
+                            verifyLinkError = null
                         } else {
-                            errorMessage = err.localizedMessage ?: "Login failed"
+                            errorMessage = err.localizedMessage ?: "Login failed. Please try again."
                         }
                     }
                 )
@@ -159,26 +220,29 @@ fun AuthScreen(
         },
         onCreateAccountClick = {
             errorMessage = null
+            infoMessage = null
             signUpError = null
+            signUpConfirmPasswordInput = ""
             showCreateAccountDialog = true
         },
         onForgotPasswordClick = {
-            resetOtpSent = false
-            resetLinkOnlySent = false
-            resetOtpCode = ""
-            newPasswordInput = ""
+            errorMessage = null
+            infoMessage = null
+            resetLinkSent = false
             resetStatus = null
+            resetError = null
             showForgotDialog = true
         },
         onBiometricClick = {
             val activity = context as? FragmentActivity
             if (activity == null) {
-                errorMessage = "Biometric prompt requires a supported Android screen"
+                errorMessage = "Biometric prompt requires a supported Android screen."
             } else if (!VaultBiometricHelper.canAuthenticateOwner(context)) {
-                errorMessage = "No Face, Fingerprint, or Screen Lock enrolled on this device"
+                errorMessage = "No Face, Fingerprint, or Screen Lock enrolled on this device."
             } else {
                 isBiometricScanning = true
                 errorMessage = null
+                infoMessage = null
                 VaultBiometricHelper.authenticateOwner(
                     activity = activity,
                     title = "X Flox Biometric Sign-In",
@@ -190,7 +254,7 @@ fun AuthScreen(
                             if (savedSession != null) {
                                 onSupabaseAuthSuccess(savedSession)
                             } else {
-                                errorMessage = "Biometric verified. Sign in once with Google or Email via Supabase to link your account."
+                                errorMessage = "Biometric verified. Sign in once with Google or Email first to link your account."
                             }
                         }
                     },
@@ -203,13 +267,14 @@ fun AuthScreen(
         },
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
-        errorMessage = errorMessage
+        errorMessage = errorMessage,
+        infoMessage = infoMessage
     )
 
-    // Create Account Modal Dialog (wired to existing Firebase / Supabase signUpWithEmail)
+    // Create Account Modal Dialog (Direct Email Verification Link — NO OTP)
     if (showCreateAccountDialog) {
         AlertDialog(
-            onDismissRequest = { if (!isLoading) showCreateAccountDialog = false },
+            onDismissRequest = { if (!isSignUpSubmitting) showCreateAccountDialog = false },
             containerColor = GlassSurfaceElevated,
             title = { Text("Create X Flox Account", color = TextPrimary) },
             text = {
@@ -217,11 +282,17 @@ fun AuthScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "Use a real email (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com). We'll send a direct activation link.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                     OutlinedTextField(
                         value = fullNameInput,
                         onValueChange = { fullNameInput = it },
                         label = { Text("Full Name") },
                         singleLine = true,
+                        enabled = !isSignUpSubmitting,
                         colors = authDialogFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -232,6 +303,7 @@ fun AuthScreen(
                         onValueChange = { usernameInput = it.replace(" ", "").lowercase() },
                         label = { Text("@username") },
                         singleLine = true,
+                        enabled = !isSignUpSubmitting,
                         colors = authDialogFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -240,24 +312,63 @@ fun AuthScreen(
                     OutlinedTextField(
                         value = signUpEmailInput,
                         onValueChange = { signUpEmailInput = it },
-                        label = { Text("Real Gmail / Email") },
+                        label = { Text("Email Address") },
                         placeholder = {
-                            Text("Enter your Gmail address", color = TextSecondary.copy(alpha = 0.6f))
+                            Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
                         },
                         singleLine = true,
+                        enabled = !isSignUpSubmitting,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         colors = authDialogFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_email_input")
                     )
                     OutlinedTextField(
                         value = signUpPasswordInput,
                         onValueChange = { signUpPasswordInput = it },
-                        label = { Text("Create Password") },
+                        label = { Text("Password (min 6 chars)") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !isSignUpSubmitting,
+                        visualTransformation = if (signUpPasswordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { signUpPasswordVisible = !signUpPasswordVisible },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (signUpPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle password visibility",
+                                    tint = TextSecondary
+                                )
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         colors = authDialogFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_password_input")
+                    )
+                    OutlinedTextField(
+                        value = signUpConfirmPasswordInput,
+                        onValueChange = { signUpConfirmPasswordInput = it },
+                        label = { Text("Confirm Password") },
+                        singleLine = true,
+                        enabled = !isSignUpSubmitting,
+                        visualTransformation = if (signUpPasswordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_confirm_password_input")
                     )
                     if (!signUpError.isNullOrBlank()) {
                         Text(
@@ -270,9 +381,14 @@ fun AuthScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isLoading,
+                    enabled = !isSignUpSubmitting,
+                    modifier = Modifier.testTag("signup_submit_button"),
                     onClick = {
-                        isLoading = true
+                        if (signUpPasswordInput != signUpConfirmPasswordInput) {
+                            signUpError = "Passwords do not match. Please re-enter carefully."
+                            return@TextButton
+                        }
+                        isSignUpSubmitting = true
                         signUpError = null
                         scope.launch {
                             supabaseAuth.signUpWithEmail(
@@ -282,38 +398,54 @@ fun AuthScreen(
                                 password = signUpPasswordInput
                             ).fold(
                                 onSuccess = { challenge ->
-                                    isLoading = false
+                                    isSignUpSubmitting = false
                                     showCreateAccountDialog = false
                                     when (challenge) {
+                                        is SignUpChallenge.EmailVerificationLinkSent -> {
+                                            pendingVerifyEmail = challenge.email
+                                            verifyLinkMessage = challenge.message
+                                            verifyLinkError = null
+                                        }
                                         is SignUpChallenge.SupabaseSignedIn -> {
-                                            runCatching { sessionStore.saveSession(challenge.session) }
-                                            runCatching { supabaseAuth.syncUserProfileToSupabase(challenge.session) }
-                                            onSupabaseAuthSuccess(challenge.session)
+                                            // Enforce link verification gate before allowing login
+                                            pendingVerifyEmail = challenge.email
+                                            verifyLinkMessage = SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE
+                                            verifyLinkError = null
                                         }
-                                        is SignUpChallenge.SupabaseOtp -> {
-                                            pendingOtpEmail = challenge.email
-                                            otpCode = ""
-                                        }
+                                        is SignUpChallenge.SupabaseOtp,
                                         is SignUpChallenge.FirebaseEmailLink -> {
-                                            pendingEmailLinkEmail = challenge.email
-                                            emailLinkStatus = challenge.message
+                                            pendingVerifyEmail = challenge.email
+                                            verifyLinkMessage = SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE
+                                            verifyLinkError = null
                                         }
                                     }
                                 },
                                 onFailure = { err ->
-                                    isLoading = false
-                                    signUpError = err.localizedMessage ?: "Sign up failed"
+                                    isSignUpSubmitting = false
+                                    signUpError = err.localizedMessage ?: "Sign up failed. Please try again."
                                 }
                             )
                         }
                     }
                 ) {
-                    Text("Create Account", color = NeonMint)
+                    if (isSignUpSubmitting) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonMint
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sending...", color = NeonMint)
+                        }
+                    } else {
+                        Text("Create Account", color = NeonMint)
+                    }
                 }
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isLoading,
+                    enabled = !isSignUpSubmitting,
                     onClick = { showCreateAccountDialog = false },
                     modifier = Modifier.testTag("tab_login")
                 ) {
@@ -323,179 +455,117 @@ fun AuthScreen(
         )
     }
 
-    // Firebase Gmail Link Verification Gate Dialog
-    val verifyEmailTarget = pendingEmailLinkEmail
+    // Direct Email Verification Link Gate Dialog (NO OTP)
+    val verifyEmailTarget = pendingVerifyEmail
     if (verifyEmailTarget != null) {
         AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = {
+                if (!isResendingLink) {
+                    pendingVerifyEmail = null
+                    verifyLinkError = null
+                }
+            },
             containerColor = GlassSurfaceElevated,
-            title = { Text("Verify Your Gmail", color = TextPrimary) },
+            title = { Text("Verify Your Email", color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = emailLinkStatus
-                            ?: "We sent a verification link to $verifyEmailTarget. Open Gmail, tap the verification link, then tap 'I Verified My Email' below.",
+                        text = verifyLinkMessage ?: SupabaseAuthService.SIGN_UP_LINK_SENT_MESSAGE,
                         style = MaterialTheme.typography.bodyMedium,
+                        color = NeonCyan
+                    )
+                    Text(
+                        text = "Sent to: $verifyEmailTarget",
+                        style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                supabaseAuth.resendFirebaseVerificationEmail().fold(
-                                    onSuccess = { msg -> emailLinkStatus = msg },
-                                    onFailure = { err -> emailLinkStatus = err.localizedMessage ?: "Failed to resend" }
-                                )
-                            }
-                        }
-                    ) {
-                        Text("Resend Verification Link", color = NeonCyan)
+                    if (!verifyLinkError.isNullOrBlank()) {
+                        Text(
+                            text = verifyLinkError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFF6B8A)
+                        )
                     }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isResendingLink,
+                    modifier = Modifier.testTag("resend_verification_link_button"),
                     onClick = {
+                        isResendingLink = true
+                        verifyLinkError = null
                         scope.launch {
-                            isLoading = true
-                            supabaseAuth.checkFirebaseEmailVerified().fold(
-                                onSuccess = {
-                                    isLoading = false
-                                    pendingEmailLinkEmail = null
-                                    onGoogleAuthSuccess()
+                            supabaseAuth.resendSupabaseVerificationEmail(verifyEmailTarget).fold(
+                                onSuccess = { msg ->
+                                    isResendingLink = false
+                                    verifyLinkMessage = msg
                                 },
                                 onFailure = { err ->
-                                    isLoading = false
-                                    emailLinkStatus = err.localizedMessage
-                                        ?: "Email is not verified yet. Please click the link in Gmail first."
+                                    isResendingLink = false
+                                    verifyLinkError = err.localizedMessage ?: "Failed to resend verification link."
                                 }
                             )
                         }
                     }
                 ) {
-                    Text("I Verified My Email", color = NeonMint)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        runCatching { Firebase.auth.signOut() }
-                        pendingEmailLinkEmail = null
-                        emailLinkStatus = null
-                    }
-                ) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
-
-    // Signup Email OTP Verification Dialog (when Supabase Auth is configured)
-    val otpEmailTarget = pendingOtpEmail
-    if (otpEmailTarget != null) {
-        AlertDialog(
-            onDismissRequest = { pendingOtpEmail = null },
-            containerColor = GlassSurfaceElevated,
-            title = { Text("Verify Email OTP", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter the 6-digit OTP code sent to $otpEmailTarget (or tap the verification link in Gmail).",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = otpCode,
-                        onValueChange = { otpCode = it },
-                        label = { Text("Email OTP Code") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = authDialogFieldColors()
-                    )
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                supabaseAuth.resendSupabaseVerificationEmail(otpEmailTarget).fold(
-                                    onSuccess = { msg -> errorMessage = msg },
-                                    onFailure = { err -> errorMessage = err.localizedMessage ?: "Failed to resend" }
-                                )
-                            }
-                        }
-                    ) {
-                        Text("Resend OTP / Verification Link", color = NeonCyan)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            isLoading = true
-                            supabaseAuth.verifyEmailOtp(otpEmailTarget, otpCode, type = "signup").fold(
-                                onSuccess = { session ->
-                                    isLoading = false
-                                    pendingOtpEmail = null
-                                    runCatching { sessionStore.saveSession(session) }
-                                    runCatching { supabaseAuth.syncUserProfileToSupabase(session) }
-                                    onSupabaseAuthSuccess(session)
-                                },
-                                onFailure = { err ->
-                                    isLoading = false
-                                    errorMessage = err.localizedMessage ?: "Invalid OTP"
-                                    pendingOtpEmail = null
-                                }
+                    if (isResendingLink) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonCyan
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sending...", color = NeonCyan)
                         }
+                    } else {
+                        Text("Resend Link", color = NeonCyan)
                     }
-                ) {
-                    Text("Verify & Activate", color = NeonMint)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingOtpEmail = null }) {
-                    Text("Cancel", color = TextSecondary)
+                TextButton(
+                    enabled = !isResendingLink,
+                    onClick = {
+                        pendingVerifyEmail = null
+                        verifyLinkError = null
+                    }
+                ) {
+                    Text("Back to Login", color = NeonMint)
                 }
             }
         )
     }
 
-    // Forgot Password Email Link / OTP Dialog
+    // Forgot Password Dialog (Direct Password Reset Link — NO OTP)
     if (showForgotDialog) {
         AlertDialog(
-            onDismissRequest = { showForgotDialog = false },
+            onDismissRequest = { if (!isSendingReset) showForgotDialog = false },
             containerColor = GlassSurfaceElevated,
             title = { Text("Reset Password", color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your registered email address. We'll send a direct link to set a new password.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                     OutlinedTextField(
                         value = resetEmail,
                         onValueChange = { resetEmail = it },
-                        label = { Text("Registered Gmail / Email") },
+                        label = { Text("Registered Email") },
                         placeholder = {
-                            Text("Enter your Gmail address", color = TextSecondary.copy(alpha = 0.6f))
+                            Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
                         },
                         singleLine = true,
+                        enabled = !isSendingReset && !resetLinkSent,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        colors = authDialogFieldColors()
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_email_input")
                     )
-
-                    if (resetOtpSent) {
-                        OutlinedTextField(
-                            value = resetOtpCode,
-                            onValueChange = { resetOtpCode = it },
-                            label = { Text("Recovery OTP Code") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            colors = authDialogFieldColors()
-                        )
-                        OutlinedTextField(
-                            value = newPasswordInput,
-                            onValueChange = { newPasswordInput = it },
-                            label = { Text("New Password") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            colors = authDialogFieldColors()
-                        )
-                    }
 
                     if (!resetStatus.isNullOrBlank()) {
                         Text(
@@ -504,67 +574,212 @@ fun AuthScreen(
                             color = NeonCyan
                         )
                     }
+                    if (!resetError.isNullOrBlank()) {
+                        Text(
+                            text = resetError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFF6B8A)
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isSendingReset,
+                    modifier = Modifier.testTag("send_reset_link_button"),
                     onClick = {
-                        if (resetLinkOnlySent) {
+                        if (resetLinkSent) {
                             showForgotDialog = false
                             return@TextButton
                         }
+                        isSendingReset = true
+                        resetError = null
+                        resetStatus = null
                         scope.launch {
-                            if (!resetOtpSent) {
-                                supabaseAuth.sendPasswordReset(resetEmail).fold(
-                                    onSuccess = { challenge ->
-                                        when (challenge) {
-                                            is PasswordResetChallenge.SupabaseOtp -> {
-                                                resetOtpSent = true
-                                                resetStatus = challenge.message
-                                            }
-                                            is PasswordResetChallenge.FirebaseLinkSent -> {
-                                                resetLinkOnlySent = true
-                                                resetStatus = challenge.message
-                                            }
-                                        }
-                                    },
-                                    onFailure = { err ->
-                                        resetStatus = err.localizedMessage ?: "Enter a valid registered email."
+                            supabaseAuth.sendPasswordReset(resetEmail).fold(
+                                onSuccess = { challenge ->
+                                    isSendingReset = false
+                                    resetLinkSent = true
+                                    resetStatus = when (challenge) {
+                                        is PasswordResetChallenge.ResetLinkSent -> challenge.message
+                                        else -> SupabaseAuthService.PASSWORD_RESET_LINK_SENT_MESSAGE
                                     }
-                                )
-                            } else {
-                                supabaseAuth.resetPasswordWithOtp(
-                                    email = resetEmail,
-                                    otpToken = resetOtpCode,
-                                    newPassword = newPasswordInput
-                                ).fold(
-                                    onSuccess = { session ->
-                                        showForgotDialog = false
-                                        runCatching { sessionStore.saveSession(session) }
-                                        runCatching { supabaseAuth.syncUserProfileToSupabase(session) }
-                                        onSupabaseAuthSuccess(session)
-                                    },
-                                    onFailure = { err ->
-                                        resetStatus = err.localizedMessage ?: "Reset failed"
-                                    }
-                                )
-                            }
+                                },
+                                onFailure = { err ->
+                                    isSendingReset = false
+                                    resetError = err.localizedMessage ?: "Enter a valid registered email."
+                                }
+                            )
                         }
                     }
                 ) {
-                    Text(
-                        text = when {
-                            resetLinkOnlySent -> "Done"
-                            resetOtpSent -> "Update Password"
-                            else -> "Send Reset Link"
-                        },
-                        color = NeonMint
-                    )
+                    if (isSendingReset) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonMint
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sending...", color = NeonMint)
+                        }
+                    } else {
+                        Text(if (resetLinkSent) "Done" else "Send Reset Link", color = NeonMint)
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showForgotDialog = false }) {
+                TextButton(
+                    enabled = !isSendingReset,
+                    onClick = { showForgotDialog = false }
+                ) {
                     Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Set New Password Screen (Auto-opened on Supabase PASSWORD_RECOVERY event)
+    val activeRecovery = recoverySession
+    if (activeRecovery != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isUpdatingPassword) {
+                    recoverySession = null
+                    onRecoveryCompleted()
+                }
+            },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Set New Password", color = TextPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (activeRecovery.email.isNotBlank()) {
+                            "Choose a new password for ${activeRecovery.email}."
+                        } else {
+                            "Enter and confirm your new password below."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = recoveryNewPassword,
+                        onValueChange = { recoveryNewPassword = it },
+                        label = { Text("New Password") },
+                        singleLine = true,
+                        enabled = !isUpdatingPassword,
+                        visualTransformation = if (recoveryPasswordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { recoveryPasswordVisible = !recoveryPasswordVisible },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (recoveryPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle password visibility",
+                                    tint = TextSecondary
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recovery_new_password_input")
+                    )
+                    OutlinedTextField(
+                        value = recoveryConfirmPassword,
+                        onValueChange = { recoveryConfirmPassword = it },
+                        label = { Text("Confirm New Password") },
+                        singleLine = true,
+                        enabled = !isUpdatingPassword,
+                        visualTransformation = if (recoveryPasswordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recovery_confirm_password_input")
+                    )
+                    if (!recoveryError.isNullOrBlank()) {
+                        Text(
+                            text = recoveryError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFF6B8A)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isUpdatingPassword,
+                    modifier = Modifier.testTag("recovery_update_password_button"),
+                    onClick = {
+                        when {
+                            recoveryNewPassword.length < 6 -> {
+                                recoveryError = "New password must be at least 6 characters."
+                                return@TextButton
+                            }
+                            recoveryNewPassword != recoveryConfirmPassword -> {
+                                recoveryError = "Passwords do not match."
+                                return@TextButton
+                            }
+                        }
+                        isUpdatingPassword = true
+                        recoveryError = null
+                        scope.launch {
+                            supabaseAuth.updatePassword(activeRecovery, recoveryNewPassword).fold(
+                                onSuccess = { updatedSession ->
+                                    isUpdatingPassword = false
+                                    recoverySession = null
+                                    infoMessage = "Password updated successfully!"
+                                    runCatching { sessionStore.saveSession(updatedSession) }
+                                    runCatching { supabaseAuth.syncUserProfileToSupabase(updatedSession) }
+                                    onRecoveryCompleted()
+                                    onSupabaseAuthSuccess(updatedSession)
+                                },
+                                onFailure = { err ->
+                                    isUpdatingPassword = false
+                                    recoveryError = err.localizedMessage ?: "Failed to update password."
+                                }
+                            )
+                        }
+                    }
+                ) {
+                    if (isUpdatingPassword) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonMint
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Updating...", color = NeonMint)
+                        }
+                    } else {
+                        Text("Update Password", color = NeonMint)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isUpdatingPassword,
+                    onClick = {
+                        recoverySession = null
+                        onRecoveryCompleted()
+                    }
+                ) {
+                    Text("Cancel", color = TextSecondary)
                 }
             }
         )
@@ -583,7 +798,8 @@ fun XfloxAuthScreen(
     onBiometricClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    infoMessage: String? = null
 ) {
     SapphireCrystalAuthView(
         initialEmail = initialEmail,
@@ -594,7 +810,8 @@ fun XfloxAuthScreen(
         onForgotPasswordClick = onForgotPasswordClick,
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
-        errorMessage = errorMessage
+        errorMessage = errorMessage,
+        infoMessage = infoMessage
     )
 }
 

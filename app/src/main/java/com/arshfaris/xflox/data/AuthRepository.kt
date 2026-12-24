@@ -105,6 +105,33 @@ object AuthHelper {
         }
     }
 
+    /**
+     * Connects the 'G' icon button directly to Supabase OAuth
+     * (`supabase.auth.signInWithOAuth({ provider: 'google' })`).
+     * Reopens X Flox via `xflox://auth-callback`.
+     */
+    fun launchSupabaseGoogleOAuth(
+        context: Context,
+        onError: (String) -> Unit
+    ) {
+        val oauthUrl = SupabaseAuthService.buildGoogleOAuthUrl()
+        if (oauthUrl.isNullOrBlank()) {
+            onError("Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets.")
+            return
+        }
+        try {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(oauthUrl)
+            ).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Throwable) {
+            onError(e.localizedMessage ?: "No browser app found to open Google Sign-In.")
+        }
+    }
+
     fun onGoogleSignInClicked(
         context: Context,
         credentialManager: CredentialManager,

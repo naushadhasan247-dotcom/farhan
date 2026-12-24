@@ -2,6 +2,7 @@ package com.arshfaris.xflox
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -11,16 +12,48 @@ import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
 import com.arshfaris.xflox.notifications.NotificationHelper
 import com.google.firebase.FirebaseApp
-import com.google.firebase.database.FirebaseDatabase
 
 class XfloxApplication : Application(), ImageLoaderFactory {
 
+    override fun attachBaseContext(base: Context) {
+        try {
+            super.attachBaseContext(base)
+        } catch (_: Throwable) {
+        }
+        try {
+            CrashActivity.installGlobalHandler(base)
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onCreate() {
+        val isCrashProcess = try {
+            resolveProcessName().endsWith(":crash")
+        } catch (_: Throwable) {
+            false
+        }
+        if (!isCrashProcess) {
+            try {
+                CrashActivity.installGlobalHandler(this)
+            } catch (_: Throwable) {
+            }
+        }
         super.onCreate()
+        if (isCrashProcess) return
         initializeSdksSafely()
     }
 
+    private fun resolveProcessName(): String {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            return getProcessName().orEmpty()
+        }
+        val pid = android.os.Process.myPid()
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        return am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName.orEmpty()
+    }
+
     private fun initializeSdksSafely() {
+        // Firebase Core
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
@@ -28,6 +61,7 @@ class XfloxApplication : Application(), ImageLoaderFactory {
         } catch (_: Throwable) {
         }
 
+        // Firebase Realtime Database persistence
         try {
             AppConfig.firebaseDatabase(this)
                 .setPersistenceEnabled(true)
@@ -35,8 +69,23 @@ class XfloxApplication : Application(), ImageLoaderFactory {
             // Already initialized or unsupported in unit test environment
         }
 
+        // Notification channels
         try {
             NotificationHelper.ensureChannels(this)
+        } catch (_: Throwable) {
+        }
+
+        // Defensive guards for optional startup warmup (never throws before UI opens)
+        try {
+            Class.forName("com.arshfaris.xflox.data.SupabaseClient")
+        } catch (_: Throwable) {
+        }
+        try {
+            Class.forName("com.arshfaris.xflox.rtc.AgoraCallManager")
+        } catch (_: Throwable) {
+        }
+        try {
+            Class.forName("com.arshfaris.xflox.ads.AdManager")
         } catch (_: Throwable) {
         }
     }

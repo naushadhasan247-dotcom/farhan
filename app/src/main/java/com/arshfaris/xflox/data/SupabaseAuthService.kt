@@ -2,12 +2,13 @@ package com.arshfaris.xflox.data
 
 import com.arshfaris.xflox.config.AppConfig
 import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,6 +16,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class SupabaseSession(
@@ -33,9 +36,26 @@ data class SupabaseSession(
         expiresAtEpochSec > 0L && nowEpochSec >= (expiresAtEpochSec - 90L)
 }
 
+/**
+ * Mirrors Supabase JS `onAuthStateChange` events for Android deep links and session updates.
+ */
+sealed interface SupabaseAuthStateEvent {
+    data object None : SupabaseAuthStateEvent
+    data class SignedIn(val session: SupabaseSession, val message: String? = null) : SupabaseAuthStateEvent
+    data class EmailVerified(val session: SupabaseSession, val message: String) : SupabaseAuthStateEvent
+    data class PasswordRecovery(val recoverySession: SupabaseSession) : SupabaseAuthStateEvent
+    data class SignedOut(val reason: String? = null) : SupabaseAuthStateEvent
+    data class Error(val message: String) : SupabaseAuthStateEvent
+}
+
 sealed interface SignUpChallenge {
     val email: String
     val message: String
+
+    data class EmailVerificationLinkSent(
+        override val email: String,
+        override val message: String
+    ) : SignUpChallenge
 
     data class SupabaseSignedIn(
         val session: SupabaseSession,
@@ -63,6 +83,11 @@ sealed interface PasswordResetChallenge {
     val email: String
     val message: String
 
+    data class ResetLinkSent(
+        override val email: String,
+        override val message: String
+    ) : PasswordResetChallenge
+
     data class SupabaseOtp(
         override val email: String,
         override val message: String
@@ -76,7 +101,7 @@ sealed interface PasswordResetChallenge {
 
 class EmailVerificationPendingException(
     val email: String,
-    message: String = "Please verify your email link in Gmail before entering X Flox."
+    message: String = "Please verify your email first. Check your inbox and click the verification link to activate your account."
 ) : IllegalStateException(message)
 
 class SupabaseAuthService {
@@ -90,9 +115,30 @@ class SupabaseAuthService {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     companion object {
+        const val AUTH_REDIRECT_SCHEME = "xflox"
+        const val AUTH_REDIRECT_HOST = "auth-callback"
+        const val AUTH_REDIRECT_URL = "$AUTH_REDIRECT_SCHEME://$AUTH_REDIRECT_HOST"
+
+        const val SIGN_UP_LINK_SENT_MESSAGE =
+            "Verification link sent! Please check your email inbox and click the link to activate your account."
+        const val PASSWORD_RESET_LINK_SENT_MESSAGE =
+            "Password reset link sent to your email. Click the link to set a new password."
+
+        private val _authStateEvents = MutableStateFlow<SupabaseAuthStateEvent>(SupabaseAuthStateEvent.None)
+        val authStateEvents: StateFlow<SupabaseAuthStateEvent> = _authStateEvents.asStateFlow()
+
+        fun consumeAuthStateEvent() {
+            _authStateEvents.value = SupabaseAuthStateEvent.None
+        }
+
+        fun emitAuthEvent(event: SupabaseAuthStateEvent) {
+            _authStateEvents.value = event
+        }
+
         private val EMAIL_REGEX = Regex(
             "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
         )
+
         private val BLOCKED_FAKE_DOMAINS = setOf(
             "example.com",
             "test.com",
@@ -101,27 +147,249 @@ class SupabaseAuthService {
             "xyz.com",
             "temp.com",
             "tempmail.com",
+            "temp-mail.org",
+            "temp-mail.com",
+            "tempail.com",
             "mailinator.com",
             "yopmail.com",
             "10minutemail.com",
+            "10minutemail.net",
             "guerrillamail.com",
+            "guerrillamail.net",
+            "guerrillamail.org",
+            "sharklasers.com",
+            "trashmail.com",
+            "getnada.com",
+            "maildrop.cc",
+            "fakeinbox.com",
+            "dispostable.com",
+            "mohmal.com",
+            "throwawaymail.com",
+            "burnermail.io",
+            "mintemail.com",
+            "emailondeck.com",
             "invalid.com"
+        )
+
+        private val TRUSTED_EMAIL_DOMAINS = setOf(
+            "gmail.com",
+            "googlemail.com",
+            "yahoo.com",
+            "yahoo.co.in",
+            "yahoo.co.uk",
+            "ymail.com",
+            "outlook.com",
+            "hotmail.com",
+            "live.com",
+            "msn.com",
+            "icloud.com",
+            "me.com",
+            "mac.com",
+            "proton.me",
+            "protonmail.com"
         )
 
         fun validateRealEmail(rawEmail: String): String {
             val clean = rawEmail.trim().lowercase()
             require(clean.isNotBlank()) { "Please enter your email address." }
-            require(EMAIL_REGEX.matches(clean)) { "Enter a valid Gmail or real email address." }
+            require(EMAIL_REGEX.matches(clean)) { "Please enter a valid email address." }
             val domain = clean.substringAfter("@")
-            require(domain !in BLOCKED_FAKE_DOMAINS && !domain.endsWith(".local")) {
-                "Temporary or fake email domains are not allowed. Use your real Gmail address."
+            val isDisposable = domain.endsWith(".local") ||
+                BLOCKED_FAKE_DOMAINS.any { blocked ->
+                    domain == blocked || domain.endsWith(".$blocked")
+                }
+            require(!isDisposable) {
+                "Temporary or disposable email addresses are not allowed. Use Gmail, Yahoo, Outlook, Hotmail, or iCloud."
+            }
+            require(domain in TRUSTED_EMAIL_DOMAINS) {
+                "Only trusted email providers are allowed (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com)."
             }
             val localPart = clean.substringBefore("@")
-            require(localPart.length >= 2) { "Enter your full real email address." }
+            require(localPart.length >= 2) { "Please enter your full email address." }
             return clean
+        }
+
+        fun buildGoogleOAuthUrl(redirectTo: String = AUTH_REDIRECT_URL): String? {
+            if (!AppConfig.isSupabaseConfigured()) return null
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val encodedRedirect = URLEncoder.encode(redirectTo, "UTF-8")
+            return "$baseUrl/auth/v1/authorize?provider=google&redirect_to=$encodedRedirect&prompt=select_account"
+        }
+
+        fun isAuthCallbackUri(scheme: String?, host: String?): Boolean =
+            scheme.equals(AUTH_REDIRECT_SCHEME, ignoreCase = true) &&
+                host.equals(AUTH_REDIRECT_HOST, ignoreCase = true)
+
+        /**
+         * Parses both URL fragment (`#access_token=...`) and query (`?type=recovery&...`)
+         * parameters returned by Supabase email verification, password reset, and OAuth links.
+         */
+        fun parseCallbackParams(rawUri: String): Map<String, String> {
+            val result = linkedMapOf<String, String>()
+            val queryPart = rawUri.substringAfter('?', "").substringBefore('#')
+            val fragmentPart = rawUri.substringAfter('#', "")
+
+            for (segment in listOf(queryPart, fragmentPart)) {
+                if (segment.isBlank()) continue
+                for (pair in segment.split('&')) {
+                    if (pair.isBlank()) continue
+                    val eqIdx = pair.indexOf('=')
+                    val rawKey = if (eqIdx >= 0) pair.substring(0, eqIdx) else pair
+                    val rawValue = if (eqIdx >= 0) pair.substring(eqIdx + 1) else ""
+                    val key = runCatching { URLDecoder.decode(rawKey, "UTF-8") }.getOrDefault(rawKey)
+                    val value = runCatching { URLDecoder.decode(rawValue, "UTF-8") }.getOrDefault(rawValue)
+                    if (key.isNotBlank()) {
+                        result[key.lowercase()] = value
+                    }
+                }
+            }
+            return result
         }
     }
 
+    /**
+     * Processes deep link callbacks from Supabase (`xflox://auth-callback#...`) and emits
+     * the corresponding [SupabaseAuthStateEvent] (`SignedIn`, `EmailVerified`, `PasswordRecovery`, or `Error`).
+     */
+    suspend fun handleAuthCallbackUri(rawUri: String): Result<SupabaseAuthStateEvent> =
+        withContext(Dispatchers.IO) {
+            try {
+                val params = parseCallbackParams(rawUri)
+                if (params.isEmpty()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Invalid authentication link. Please request a fresh link.")
+                    )
+                }
+
+                val errorDesc = params["error_description"] ?: params["error"]
+                if (!errorDesc.isNullOrBlank()) {
+                    val friendly = humanizeAuthError(errorDesc.replace('+', ' '))
+                    val event = SupabaseAuthStateEvent.Error(friendly)
+                    emitAuthEvent(event)
+                    return@withContext Result.failure(IllegalStateException(friendly))
+                }
+
+                val type = params["type"].orEmpty().lowercase()
+                val accessToken = params["access_token"].orEmpty()
+                val refreshToken = params["refresh_token"].orEmpty()
+                val expiresIn = params["expires_in"]?.toLongOrNull() ?: 3600L
+
+                if (accessToken.isBlank()) {
+                    val msg = if (type == "recovery") {
+                        "This password reset link is expired or incomplete. Please request a new reset link."
+                    } else {
+                        "Verification link could not be completed. Please try signing in or request a new link."
+                    }
+                    val event = SupabaseAuthStateEvent.Error(msg)
+                    emitAuthEvent(event)
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+
+                val baseSession = fetchUserForAccessToken(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken,
+                    expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + expiresIn
+                ).getOrElse {
+                    SupabaseSession(
+                        userId = "sb_pending",
+                        email = "",
+                        fullName = "",
+                        username = "",
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        emailConfirmed = type != "recovery",
+                        expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + expiresIn,
+                        provider = if (type == "signup" || type == "recovery") "email" else "google"
+                    )
+                }
+
+                val event = when (type) {
+                    "recovery" -> SupabaseAuthStateEvent.PasswordRecovery(baseSession)
+                    "signup", "email" -> SupabaseAuthStateEvent.EmailVerified(
+                        session = baseSession.copy(emailConfirmed = true),
+                        message = "Email verified! Welcome to X Flox."
+                    )
+                    else -> SupabaseAuthStateEvent.SignedIn(
+                        session = baseSession,
+                        message = "Signed in with Google successfully."
+                    )
+                }
+                emitAuthEvent(event)
+                Result.success(event)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val friendly = humanizeAuthError(e.localizedMessage.orEmpty())
+                emitAuthEvent(SupabaseAuthStateEvent.Error(friendly))
+                Result.failure(IllegalStateException(friendly))
+            }
+        }
+
+    private suspend fun fetchUserForAccessToken(
+        accessToken: String,
+        refreshToken: String,
+        expiresAtEpochSec: Long
+    ): Result<SupabaseSession> = withContext(Dispatchers.IO) {
+        try {
+            if (!AppConfig.isSupabaseConfigured() || accessToken.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Supabase is not configured."))
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val request = Request.Builder()
+                .url("$baseUrl/auth/v1/user")
+                .get()
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Authorization", "Bearer $accessToken")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException(parseSupabaseError(raw, "Could not load user session (${response.code})"))
+                    )
+                }
+                val userObj = JSONObject(raw)
+                val email = userObj.optString("email")
+                val meta = userObj.optJSONObject("user_metadata")
+                val appMeta = userObj.optJSONObject("app_metadata")
+                val fullName = meta?.optString("full_name")?.takeIf { it.isNotBlank() }
+                    ?: meta?.optString("name")?.takeIf { it.isNotBlank() }
+                    ?: email.substringBefore("@")
+                val username = meta?.optString("username")?.takeIf { it.isNotBlank() }
+                    ?: fullName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14)
+                        .ifBlank { email.substringBefore("@") }
+                val avatarUrl = meta?.optString("avatar_url")?.takeIf { it.isNotBlank() }
+                    ?: meta?.optString("picture")?.takeIf { it.isNotBlank() }.orEmpty()
+                val provider = appMeta?.optString("provider")?.takeIf { it.isNotBlank() } ?: "email"
+                val confirmedAt = userObj.optString("email_confirmed_at")
+                    .ifBlank { userObj.optString("confirmed_at") }
+                Result.success(
+                    SupabaseSession(
+                        userId = userObj.optString("id").ifBlank { "sb_${email.hashCode()}" },
+                        email = email,
+                        fullName = fullName,
+                        username = username,
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        avatarUrl = avatarUrl,
+                        emailConfirmed = confirmedAt.isNotBlank() || provider == "google",
+                        expiresAtEpochSec = expiresAtEpochSec,
+                        provider = provider
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Equivalent to `supabase.auth.signUp({ email, password, options: { emailRedirectTo, data } })`.
+     * Sends a direct confirmation link (no OTP) and blocks entry until verified.
+     */
     suspend fun signUpWithEmail(
         fullName: String,
         username: String,
@@ -131,16 +399,16 @@ class SupabaseAuthService {
         try {
             val cleanEmail = validateRealEmail(email)
             val cleanName = fullName.trim()
-            val cleanUsername = username.trim().removePrefix("@")
+            val cleanUsername = username.trim().removePrefix("@").lowercase()
 
-            require(cleanName.isNotBlank()) { "Full name is required" }
-            require(cleanUsername.length >= 3) { "Username must be at least 3 characters" }
-            require(password.length >= 6) { "Password must be at least 6 characters" }
+            require(cleanName.isNotBlank()) { "Please enter your full name." }
+            require(cleanUsername.length >= 3) { "Username must be at least 3 characters." }
+            require(password.length >= 6) { "Password must be at least 6 characters." }
 
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
                     IllegalStateException(
-                        "Supabase Auth is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+                        "Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets."
                     )
                 )
             }
@@ -154,8 +422,9 @@ class SupabaseAuthService {
                 })
             }
             val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val encodedRedirect = URLEncoder.encode(AUTH_REDIRECT_URL, "UTF-8")
             val request = Request.Builder()
-                .url("$baseUrl/auth/v1/signup")
+                .url("$baseUrl/auth/v1/signup?redirect_to=$encodedRedirect")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
                 .addHeader("Content-Type", "application/json")
@@ -164,124 +433,40 @@ class SupabaseAuthService {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Sign up failed (${response.code})")
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Sign up failed (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
-                val parsedJson = runCatching { JSONObject(raw) }.getOrNull()
-                val directAccessToken = parsedJson?.optString("access_token").orEmpty()
-                if (directAccessToken.isNotBlank()) {
-                    val session = parseSession(raw, cleanEmail, fallbackProvider = "email")
-                    return@withContext Result.success(
-                        SignUpChallenge.SupabaseSignedIn(session = session)
-                    )
-                }
+                // Strictly enforce email verification link before granting access
                 return@withContext Result.success(
-                    SignUpChallenge.SupabaseOtp(
+                    SignUpChallenge.EmailVerificationLinkSent(
                         email = cleanEmail,
-                        message = "Verification link & OTP sent to $cleanEmail"
+                        message = SIGN_UP_LINK_SENT_MESSAGE
                     )
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
 
-    suspend fun verifyEmailOtp(
-        email: String,
-        token: String,
-        type: String = "signup"
-    ): Result<SupabaseSession> = withContext(Dispatchers.IO) {
-        try {
-            if (!AppConfig.isSupabaseConfigured()) {
-                return@withContext Result.failure(
-                    IllegalStateException("Please tap the verification link sent to your email inbox.")
-                )
-            }
-            val cleanEmail = validateRealEmail(email)
-            val cleanToken = token.trim()
-            require(cleanToken.isNotBlank()) { "Enter the OTP code sent to your email" }
-
-            val bodyJson = JSONObject().apply {
-                put("type", type)
-                put("email", cleanEmail)
-                put("token", cleanToken)
-            }
-
-            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-            val request = Request.Builder()
-                .url("$baseUrl/auth/v1/verify")
-                .post(bodyJson.toString().toRequestBody(jsonMediaType))
-                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
-                .addHeader("Content-Type", "application/json")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "OTP verification failed (${response.code})")
-                    return@withContext Result.failure(IllegalStateException(msg))
-                }
-                Result.success(parseSession(raw, cleanEmail))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun checkFirebaseEmailVerified(): Result<FirebaseUser> = withContext(Dispatchers.IO) {
-        try {
-            val user = Firebase.auth.currentUser
-                ?: return@withContext Result.failure(
-                    IllegalStateException("No pending signup session found. Please create account or log in again.")
-                )
-            user.reload().await()
-            val refreshed = Firebase.auth.currentUser
-            if (refreshed != null && refreshed.isEmailVerified) {
-                Result.success(refreshed)
-            } else {
-                Result.failure(
-                    IllegalStateException(
-                        "Email is not verified yet. Open Gmail, click the verification link sent to ${user.email}, then tap Check Again."
-                    )
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun resendFirebaseVerificationEmail(): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val user = Firebase.auth.currentUser
-                ?: return@withContext Result.failure(IllegalStateException("No active account to verify."))
-            user.sendEmailVerification().await()
-            Result.success("Fresh verification link sent to ${user.email}.")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
+    /**
+     * Equivalent to `supabase.auth.signInWithPassword({ email, password })`.
+     * Rejects unverified accounts with [EmailVerificationPendingException].
+     */
     suspend fun signInWithPassword(
         email: String,
         password: String
     ): Result<AuthLoginOutcome> = withContext(Dispatchers.IO) {
         try {
             val cleanEmail = validateRealEmail(email)
-            require(password.isNotBlank()) { "Password is required" }
+            require(password.isNotBlank()) { "Please enter your password." }
 
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
                     IllegalStateException(
-                        "Supabase Auth is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+                        "Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets."
                     )
                 )
             }
@@ -302,18 +487,43 @@ class SupabaseAuthService {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Login failed (${response.code})")
-                    return@withContext Result.failure(IllegalStateException(msg))
+                    val rawMsg = parseSupabaseError(raw, "Login failed (${response.code})")
+                    if (rawMsg.contains("email not confirmed", ignoreCase = true) ||
+                        rawMsg.contains("confirm your email", ignoreCase = true)
+                    ) {
+                        return@withContext Result.failure(
+                            EmailVerificationPendingException(
+                                email = cleanEmail,
+                                message = "Your email is not verified yet. Please check your inbox and click the verification link before logging in."
+                            )
+                        )
+                    }
+                    return@withContext Result.failure(IllegalStateException(humanizeAuthError(rawMsg)))
                 }
-                return@withContext Result.success(AuthLoginOutcome.Supabase(parseSession(raw, cleanEmail)))
+                val session = parseSession(raw, cleanEmail, fallbackProvider = "email")
+                if (!session.emailConfirmed) {
+                    return@withContext Result.failure(
+                        EmailVerificationPendingException(
+                            email = cleanEmail,
+                            message = "Your email is not verified yet. Please check your inbox and click the verification link before logging in."
+                        )
+                    )
+                }
+                return@withContext Result.success(AuthLoginOutcome.Supabase(session))
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: EmailVerificationPendingException) {
             Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
 
+    /**
+     * Equivalent to `supabase.auth.resetPasswordForEmail(email, { redirectTo })`.
+     * Sends a direct password reset link (no OTP).
+     */
     suspend fun sendPasswordReset(email: String): Result<PasswordResetChallenge> = withContext(Dispatchers.IO) {
         try {
             val cleanEmail = validateRealEmail(email)
@@ -321,7 +531,7 @@ class SupabaseAuthService {
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
                     IllegalStateException(
-                        "Supabase Auth is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+                        "Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets."
                     )
                 )
             }
@@ -331,8 +541,9 @@ class SupabaseAuthService {
             }
 
             val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val encodedRedirect = URLEncoder.encode(AUTH_REDIRECT_URL, "UTF-8")
             val request = Request.Builder()
-                .url("$baseUrl/auth/v1/recover")
+                .url("$baseUrl/auth/v1/recover?redirect_to=$encodedRedirect")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
                 .addHeader("Content-Type", "application/json")
@@ -341,38 +552,41 @@ class SupabaseAuthService {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Reset request failed (${response.code})")
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Reset request failed (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 return@withContext Result.success(
-                    PasswordResetChallenge.SupabaseOtp(
+                    PasswordResetChallenge.ResetLinkSent(
                         email = cleanEmail,
-                        message = "Password reset link & OTP sent to $cleanEmail"
+                        message = PASSWORD_RESET_LINK_SENT_MESSAGE
                     )
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
 
-    suspend fun resetPasswordWithOtp(
-        email: String,
-        otpToken: String,
+    /**
+     * Equivalent to `supabase.auth.updateUser({ password })` triggered after the user opens
+     * X Flox from a `PASSWORD_RECOVERY` reset link.
+     */
+    suspend fun updatePassword(
+        recoverySession: SupabaseSession,
         newPassword: String
     ): Result<SupabaseSession> = withContext(Dispatchers.IO) {
         try {
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
-                    IllegalStateException("Use the reset link sent to your Gmail inbox to set a new password.")
+                    IllegalStateException("Supabase Auth is not configured yet.")
                 )
             }
-            require(newPassword.length >= 6) { "New password must be at least 6 characters" }
-
-            val verified = verifyEmailOtp(email = email, token = otpToken, type = "recovery")
-            val session = verified.getOrElse { return@withContext Result.failure(it) }
+            require(recoverySession.accessToken.isNotBlank()) {
+                "Your reset link session expired. Please request a fresh password reset link."
+            }
+            require(newPassword.length >= 6) { "New password must be at least 6 characters." }
 
             val bodyJson = JSONObject().apply {
                 put("password", newPassword)
@@ -383,22 +597,59 @@ class SupabaseAuthService {
                 .url("$baseUrl/auth/v1/user")
                 .put(bodyJson.toString().toRequestBody(jsonMediaType))
                 .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
-                .addHeader("Authorization", "Bearer ${session.accessToken}")
+                .addHeader("Authorization", "Bearer ${recoverySession.accessToken}")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Password update failed (${response.code})")
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Could not update password (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
-                Result.success(session)
+                val updatedSession = recoverySession.copy(emailConfirmed = true)
+                Result.success(updatedSession)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
+    suspend fun resendSupabaseVerificationEmail(email: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!AppConfig.isSupabaseConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase Auth is not configured yet.")
+                )
+            }
+            val cleanEmail = validateRealEmail(email)
+            val bodyJson = JSONObject().apply {
+                put("type", "signup")
+                put("email", cleanEmail)
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val encodedRedirect = URLEncoder.encode(AUTH_REDIRECT_URL, "UTF-8")
+            val request = Request.Builder()
+                .url("$baseUrl/auth/v1/resend?redirect_to=$encodedRedirect")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Could not resend verification link (${response.code})"))
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                Result.success(SIGN_UP_LINK_SENT_MESSAGE)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
 
@@ -427,7 +678,7 @@ class SupabaseAuthService {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Google sign-in failed (${response.code})")
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Google sign-in failed (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 Result.success(parseSession(raw, fallbackEmail = "", fallbackProvider = "google"))
@@ -435,7 +686,7 @@ class SupabaseAuthService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
         }
     }
 
@@ -458,7 +709,7 @@ class SupabaseAuthService {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Session expired. Please sign in again.")
+                    val msg = humanizeAuthError(parseSupabaseError(raw, "Session expired. Please sign in again."))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 Result.success(parseSession(raw, fallbackEmail = ""))
@@ -470,80 +721,20 @@ class SupabaseAuthService {
         }
     }
 
-    suspend fun checkSupabaseEmailVerified(session: SupabaseSession): Result<SupabaseSession> = withContext(Dispatchers.IO) {
+    suspend fun checkFirebaseEmailVerified(): Result<FirebaseUser> = withContext(Dispatchers.IO) {
         try {
-            if (!AppConfig.isSupabaseConfigured() || session.accessToken.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("No active verification session."))
-            }
-            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-            val request = Request.Builder()
-                .url("$baseUrl/auth/v1/user")
-                .get()
-                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
-                .addHeader("Authorization", "Bearer ${session.accessToken}")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Could not verify email status (${response.code})")
-                    return@withContext Result.failure(IllegalStateException(msg))
-                }
-                val userObj = JSONObject(raw)
-                val confirmedAt = userObj.optString("email_confirmed_at")
-                    .ifBlank { userObj.optString("confirmed_at") }
-                if (confirmedAt.isBlank()) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Email is not verified yet. Open Gmail, tap the verification link or enter your OTP code.")
-                    )
-                }
-                val meta = userObj.optJSONObject("user_metadata")
-                val email = userObj.optString("email").ifBlank { session.email }
-                Result.success(
-                    session.copy(
-                        userId = userObj.optString("id").ifBlank { session.userId },
-                        email = email,
-                        fullName = meta?.optString("full_name")?.takeIf { it.isNotBlank() } ?: session.fullName,
-                        username = meta?.optString("username")?.takeIf { it.isNotBlank() } ?: session.username,
-                        avatarUrl = meta?.optString("avatar_url")?.takeIf { it.isNotBlank() }
-                            ?: meta?.optString("picture")?.takeIf { it.isNotBlank() }
-                            ?: session.avatarUrl,
-                        emailConfirmed = true
-                    )
+            val user = Firebase.auth.currentUser
+                ?: return@withContext Result.failure(
+                    IllegalStateException("No pending verification session found. Please sign in after clicking the link.")
                 )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun resendSupabaseVerificationEmail(email: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            if (!AppConfig.isSupabaseConfigured()) {
-                return@withContext resendFirebaseVerificationEmail()
-            }
-            val cleanEmail = validateRealEmail(email)
-            val bodyJson = JSONObject().apply {
-                put("type", "signup")
-                put("email", cleanEmail)
-            }
-            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-            val request = Request.Builder()
-                .url("$baseUrl/auth/v1/resend")
-                .post(bodyJson.toString().toRequestBody(jsonMediaType))
-                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
-                .addHeader("Content-Type", "application/json")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val msg = parseSupabaseError(raw, "Failed to resend verification email (${response.code})")
-                    return@withContext Result.failure(IllegalStateException(msg))
-                }
-                Result.success("Fresh verification link & OTP sent to $cleanEmail.")
+            user.reload().await()
+            val refreshed = Firebase.auth.currentUser
+            if (refreshed != null && refreshed.isEmailVerified) {
+                Result.success(refreshed)
+            } else {
+                Result.failure(
+                    IllegalStateException("Email is not verified yet. Please click the verification link in your inbox first.")
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -677,6 +868,29 @@ class SupabaseAuthService {
                 ?: fallback
         } catch (_: Exception) {
             fallback
+        }
+    }
+
+    private fun humanizeAuthError(raw: String): String {
+        val msg = raw.trim()
+        return when {
+            msg.isBlank() -> "Something went wrong. Please check your connection and try again."
+            msg.contains("Invalid login credentials", ignoreCase = true) ->
+                "Incorrect email or password. Please double-check and try again."
+            msg.contains("User already registered", ignoreCase = true) ||
+                msg.contains("already exists", ignoreCase = true) ->
+                "An account with this email already exists. Please log in or reset your password."
+            msg.contains("Email rate limit", ignoreCase = true) ||
+                msg.contains("over_email_send_rate_limit", ignoreCase = true) ->
+                "Too many email requests. Please wait a minute and try again."
+            msg.contains("Unable to resolve host", ignoreCase = true) ||
+                msg.contains("Failed to connect", ignoreCase = true) ->
+                "No internet connection. Please check your network and try again."
+            msg.contains("expired", ignoreCase = true) && msg.contains("otp", ignoreCase = true) ->
+                "This link has expired. Please request a fresh link."
+            msg.contains("New password should be different", ignoreCase = true) ->
+                "Please choose a new password different from your previous password."
+            else -> msg
         }
     }
 }

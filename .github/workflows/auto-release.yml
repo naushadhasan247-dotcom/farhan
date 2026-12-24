@@ -84,6 +84,12 @@ jobs:
           AM_REW="$(trim "$ADMOB_REWARDED_ID")"
           U_ID="$(trim "$UNITY_GAME_ID")"
           ST_ID="$(trim "$STARTIO_APP_ID")"
+          if ! printf '%s' "$AM_APP" | grep -qE '^ca-app-pub-[0-9]{16}~[0-9]{10}$'; then
+            AM_APP="ca-app-pub-3940256099942544~3347511713"
+          fi
+          if ! printf '%s' "$ST_ID" | grep -qE '^[0-9]{8,12}$'; then
+            ST_ID="200000000"
+          fi
           {
             echo "CLOUDINARY_CLOUD_NAME=${C_NAME:-CLOUDINARY_CLOUD_NAME_DEFAULT_VALUE}"
             echo "CLOUDINARY_UPLOAD_PRESET=${C_PRESET:-CLOUDINARY_UPLOAD_PRESET_DEFAULT_VALUE}"
@@ -91,12 +97,12 @@ jobs:
             echo "AGORA_APP_ID=${A_ID:-AGORA_APP_ID_DEFAULT_VALUE}"
             echo "SUPABASE_URL=${S_URL:-SUPABASE_URL_DEFAULT_VALUE}"
             echo "SUPABASE_ANON_KEY=${S_KEY:-SUPABASE_ANON_KEY_DEFAULT_VALUE}"
-            echo "ADMOB_APP_ID=${AM_APP:-ADMOB_APP_ID_DEFAULT_VALUE}"
+            echo "ADMOB_APP_ID=${AM_APP}"
             echo "ADMOB_BANNER_ID=${AM_BAN:-ADMOB_BANNER_ID_DEFAULT_VALUE}"
             echo "ADMOB_INTERSTITIAL_ID=${AM_INT:-ADMOB_INTERSTITIAL_ID_DEFAULT_VALUE}"
             echo "ADMOB_REWARDED_ID=${AM_REW:-ADMOB_REWARDED_ID_DEFAULT_VALUE}"
             echo "UNITY_GAME_ID=${U_ID:-UNITY_GAME_ID_DEFAULT_VALUE}"
-            echo "STARTIO_APP_ID=${ST_ID:-STARTIO_APP_ID_DEFAULT_VALUE}"
+            echo "STARTIO_APP_ID=${ST_ID}"
             echo "GITHUB_RELEASES_REPO=${{ github.repository }}"
           } > .env
 

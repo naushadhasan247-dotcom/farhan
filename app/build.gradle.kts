@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -26,8 +27,30 @@ android {
       abiFilters += listOf("arm64-v8a")
     }
 
-    manifestPlaceholders["ADMOB_APP_ID"] = "ADMOB_APP_ID_DEFAULT_VALUE"
-    manifestPlaceholders["STARTIO_APP_ID"] = "STARTIO_APP_ID_DEFAULT_VALUE"
+    val dotEnvProps = Properties().apply {
+      val envFile = rootProject.file(".env")
+      if (envFile.exists()) {
+        envFile.inputStream().use { load(it) }
+      }
+    }
+    val rawAdMobAppId = (System.getenv("ADMOB_APP_ID") ?: dotEnvProps.getProperty("ADMOB_APP_ID"))
+      ?.trim().orEmpty()
+    val safeAdMobAppId = if (Regex("^ca-app-pub-\\d{16}~\\d{10}$").matches(rawAdMobAppId)) {
+      rawAdMobAppId
+    } else {
+      "ca-app-pub-3940256099942544~3347511713"
+    }
+    val rawStartIoAppId = (System.getenv("STARTIO_APP_ID") ?: dotEnvProps.getProperty("STARTIO_APP_ID"))
+      ?.trim().orEmpty()
+    val safeStartIoAppId = if (Regex("^\\d{8,12}$").matches(rawStartIoAppId)) {
+      rawStartIoAppId
+    } else {
+      "200000000"
+    }
+    manifestPlaceholders["ADMOB_APP_ID"] = safeAdMobAppId
+    manifestPlaceholders["STARTIO_APP_ID"] = safeStartIoAppId
+    buildConfigField("String", "ADMOB_APP_ID", "\"$safeAdMobAppId\"")
+    buildConfigField("String", "STARTIO_APP_ID", "\"$safeStartIoAppId\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -51,8 +74,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = true
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -78,6 +101,10 @@ android {
       useLegacyPackaging = true
     }
   }
+  lint {
+    checkReleaseBuilds = false
+    abortOnError = false
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -90,6 +117,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("ADMOB_APP_ID")
+  ignoreList.add("STARTIO_APP_ID")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

@@ -81,6 +81,7 @@ import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.config.configureAppCheck
 import com.arshfaris.xflox.data.AuthHelper
 import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.SupabaseAuthStateEvent
 import com.arshfaris.xflox.data.SupabaseClient
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
@@ -136,6 +137,10 @@ class MainActivity : FragmentActivity() {
     private var canAutoEnterPipForReels: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        try {
+            CrashActivity.installGlobalHandler(this)
+        } catch (_: Throwable) {
+        }
         super.onCreate(savedInstanceState)
         // Mandatory App Check initialization BEFORE setContent or any Firebase AI Logic calls
         try {
@@ -368,7 +373,47 @@ fun XfloxAppRoot(
 
     val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var pendingRecoverySession by remember { mutableStateOf<SupabaseSession?>(null) }
     var verificationTick by remember { mutableIntStateOf(0) }
+
+    // Intercept Supabase deep link callbacks (`xflox://auth-callback#...`) from OAuth, Email Verification & Reset links
+    LaunchedEffect(pendingNotificationIntent) {
+        val data = pendingNotificationIntent?.data ?: return@LaunchedEffect
+        if (SupabaseAuthService.isAuthCallbackUri(data.scheme, data.host)) {
+            val rawUri = data.toString()
+            onConsumeNotificationIntent()
+            try {
+                SupabaseAuthService().handleAuthCallbackUri(rawUri)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // Listen to global Supabase auth state events (especially PASSWORD_RECOVERY even when signed in)
+    val rootAuthEvent by SupabaseAuthService.authStateEvents.collectAsStateWithLifecycle()
+    LaunchedEffect(rootAuthEvent) {
+        when (val event = rootAuthEvent) {
+            is SupabaseAuthStateEvent.PasswordRecovery -> {
+                pendingRecoverySession = event.recoverySession
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+            is SupabaseAuthStateEvent.EmailVerified -> {
+                supabaseSession = event.session
+                verificationTick++
+                runCatching { supabaseSessionStore.saveSession(event.session) }
+                runCatching { SupabaseAuthService().syncUserProfileToSupabase(event.session) }
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+            is SupabaseAuthStateEvent.SignedIn -> {
+                supabaseSession = event.session
+                verificationTick++
+                runCatching { supabaseSessionStore.saveSession(event.session) }
+                runCatching { SupabaseAuthService().syncUserProfileToSupabase(event.session) }
+                SupabaseAuthService.consumeAuthStateEvent()
+            }
+            else -> Unit
+        }
+    }
 
     // Restore persisted encrypted Supabase session on cold start and refresh if near expiry
     LaunchedEffect(Unit) {
@@ -412,17 +457,22 @@ fun XfloxAppRoot(
                 onCheckPlayAndInstall = { triggerPlayUpdateCheck() },
                 onRecheckRemoteConfig = { recheckTick++ }
             )
-        } else if (sbSession == null) {
+        } else if (sbSession == null || pendingRecoverySession != null) {
             AuthScreen(
                 onGoogleAuthSuccess = {
                     verificationTick++
                 },
                 onSupabaseAuthSuccess = { session ->
                     supabaseSession = session
+                    pendingRecoverySession = null
                     verificationTick++
                     scope.launch {
                         runCatching { supabaseSessionStore.saveSession(session) }
                     }
+                },
+                externalRecoverySession = pendingRecoverySession,
+                onRecoveryCompleted = {
+                    pendingRecoverySession = null
                 }
             )
         } else {
