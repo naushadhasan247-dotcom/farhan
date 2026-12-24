@@ -38,6 +38,15 @@ object AppConfig {
         context.getString(R.string.default_web_client_id)
 
     fun realtimeDatabaseUrl(context: Context): String {
+        val resId = context.resources.getIdentifier(
+            "firebase_database_url",
+            "string",
+            context.packageName
+        )
+        if (resId != 0) {
+            val fromConfig = runCatching { context.getString(resId).trim() }.getOrDefault("")
+            if (fromConfig.startsWith("https://")) return fromConfig
+        }
         val projectId = context.getString(R.string.project_id)
         return "https://$projectId-default-rtdb.firebaseio.com"
     }
