@@ -29,7 +29,7 @@ class XfloxApplication : Application(), ImageLoaderFactory {
         }
 
         try {
-            FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(this))
+            AppConfig.firebaseDatabase(this)
                 .setPersistenceEnabled(true)
         } catch (_: Throwable) {
             // Already initialized or unsupported in unit test environment

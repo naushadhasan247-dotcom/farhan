@@ -68,7 +68,10 @@ object AuthHelper {
         }
         val clientId = try {
             AppConfig.googleWebClientId(context)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+            ""
+        }
+        if (clientId.isBlank()) {
             onUnauthenticated()
             return
         }
@@ -117,7 +120,10 @@ object AuthHelper {
         }
         val clientId = try {
             AppConfig.googleWebClientId(context)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+            ""
+        }
+        if (clientId.isBlank()) {
             onAuthError("Google Sign-In configuration missing")
             return
         }

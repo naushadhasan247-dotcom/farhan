@@ -25,7 +25,7 @@ class CallActionReceiver : BroadcastReceiver() {
         if (callId.isNotBlank() && callerUid.isNotBlank() && calleeUid.isNotBlank()) {
             try {
                 if (Firebase.auth.currentUser != null) {
-                    val db = FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(context.applicationContext))
+                    val db = AppConfig.firebaseDatabase(context.applicationContext)
                     db.reference.updateChildren(
                         mapOf(
                             "calls/$callId/status" to "declined",

@@ -39,7 +39,7 @@ class XfloxRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(context.applicationContext))
+        AppConfig.firebaseDatabase(context.applicationContext)
     )
 
     private fun requireUid(): String =

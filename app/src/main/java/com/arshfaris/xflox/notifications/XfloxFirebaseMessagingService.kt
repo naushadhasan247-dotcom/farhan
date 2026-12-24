@@ -20,7 +20,7 @@ class XfloxFirebaseMessagingService : FirebaseMessagingService() {
         if (token.isBlank()) return
         try {
             val uid = Firebase.auth.currentUser?.uid ?: return
-            val db = FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(applicationContext))
+            val db = AppConfig.firebaseDatabase(applicationContext)
             db.getReference("users").child(uid).updateChildren(
                 mapOf(
                     "fcmToken" to token,

@@ -2,7 +2,6 @@ package com.arshfaris.xflox.config
 
 import android.content.Context
 import com.arshfaris.xflox.BuildConfig
-import com.arshfaris.xflox.R
 import com.arshfaris.xflox.model.AdNetworkType
 
 object AppConfig {
@@ -31,24 +30,37 @@ object AppConfig {
     val GITHUB_RELEASES_REPO: String
         get() = BuildConfig.GITHUB_RELEASES_REPO.trim()
 
-    // Google Web Client ID resolved directly from google-services.json
+    // Google Web Client ID resolved safely from google-services.json resources when present
     val GOOGLE_WEB_CLIENT_ID: String = "default_web_client_id"
 
+    private fun getStringResourceOrEmpty(context: Context, name: String): String = try {
+        val resId = context.resources.getIdentifier(name, "string", context.packageName)
+        if (resId != 0) context.getString(resId).trim() else ""
+    } catch (_: Throwable) {
+        ""
+    }
+
     fun googleWebClientId(context: Context): String =
-        context.getString(R.string.default_web_client_id)
+        getStringResourceOrEmpty(context, "default_web_client_id")
 
     fun realtimeDatabaseUrl(context: Context): String {
-        val resId = context.resources.getIdentifier(
-            "firebase_database_url",
-            "string",
-            context.packageName
-        )
-        if (resId != 0) {
-            val fromConfig = runCatching { context.getString(resId).trim() }.getOrDefault("")
-            if (fromConfig.startsWith("https://")) return fromConfig
+        val fromConfig = getStringResourceOrEmpty(context, "firebase_database_url")
+        if (fromConfig.startsWith("https://")) return fromConfig
+        val projectId = getStringResourceOrEmpty(context, "project_id")
+        return if (projectId.isNotBlank()) {
+            "https://$projectId-default-rtdb.firebaseio.com"
+        } else {
+            ""
         }
-        val projectId = context.getString(R.string.project_id)
-        return "https://$projectId-default-rtdb.firebaseio.com"
+    }
+
+    fun firebaseDatabase(context: Context): com.google.firebase.database.FirebaseDatabase {
+        val url = realtimeDatabaseUrl(context.applicationContext)
+        return if (url.startsWith("https://")) {
+            com.google.firebase.database.FirebaseDatabase.getInstance(url)
+        } else {
+            com.google.firebase.database.FirebaseDatabase.getInstance()
+        }
     }
 
     // Real-time Calling App ID (injected via Secrets / .env -> BuildConfig)

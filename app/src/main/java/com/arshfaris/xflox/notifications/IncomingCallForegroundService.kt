@@ -157,7 +157,7 @@ class IncomingCallForegroundService : Service() {
     private fun markCallMissedIfStillRinging(callId: String, callerUid: String, calleeUid: String) {
         try {
             if (Firebase.auth.currentUser == null || callerUid.isBlank() || calleeUid.isBlank()) return
-            val db = FirebaseDatabase.getInstance(AppConfig.realtimeDatabaseUrl(applicationContext))
+            val db = AppConfig.firebaseDatabase(applicationContext)
             val updates = mapOf(
                 "calls/$callId/status" to "missed",
                 "userCalls/$callerUid/$callId/status" to "missed",
