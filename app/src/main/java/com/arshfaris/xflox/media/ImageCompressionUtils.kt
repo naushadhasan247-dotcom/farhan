@@ -81,9 +81,10 @@ object ImageCompressionUtils {
 
             // 1. Read bounds only
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
-            } ?: return@withContext Result.failure(IllegalStateException("Unable to open selected image"))
+            // decodeStream always returns null in bounds-only mode, so check the stream itself.
+            val boundsStream = resolver.openInputStream(uri)
+                ?: return@withContext Result.failure(IllegalStateException("Unable to open selected image"))
+            boundsStream.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
 
             val rawW = boundsOpts.outWidth
             val rawH = boundsOpts.outHeight
