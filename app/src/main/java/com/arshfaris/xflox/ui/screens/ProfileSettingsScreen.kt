@@ -113,6 +113,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.Alignment
+import com.arshfaris.xflox.model.formatCompactCount
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -457,20 +458,26 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val totalFollowersText = formatCompactCount(
+                                viewModel.totalFollowersFor(
+                                    user = profile,
+                                    realFollowersOverride = followers.size
+                                )
+                            )
                             ProfileStatColumn(
-                                count = myPosts.size + myReels.size,
+                                countText = formatCompactCount(myPosts.size + myReels.size),
                                 label = "posts",
                                 testTag = "profile_posts_stat",
                                 onClick = null
                             )
                             ProfileStatColumn(
-                                count = followers.size,
+                                countText = totalFollowersText,
                                 label = "followers",
                                 testTag = "profile_followers_button",
                                 onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWERS }
                             )
                             ProfileStatColumn(
-                                count = following.size,
+                                countText = formatCompactCount(following.size),
                                 label = "following",
                                 testTag = "profile_following_button",
                                 onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWING }
@@ -1702,10 +1709,13 @@ fun ProfileSettingsScreen(
             if (insightsVisible) {
                 SettingsSectionCard(title = "INSIGHTS, SUPPORT & XAI", accent = NeonGold) {
                     if (matchesQuery("Your Dashboard")) {
+                        val dashFollowersText = formatCompactCount(
+                            viewModel.totalFollowersFor(profile, realFollowersOverride = followers.size)
+                        )
                         SettingsActionRow(
                             icon = Icons.Rounded.Analytics,
                             title = "Your Dashboard",
-                            subtitle = "${followers.size} followers • ${following.size} following",
+                            subtitle = "$dashFollowersText followers • ${formatCompactCount(following.size)} following",
                             accent = NeonOrange,
                             onClick = { activeSheet = ActiveSettingsSheet.YOUR_DASHBOARD }
                         )
@@ -2209,7 +2219,7 @@ private fun SettingsRowDivider() {
 
 @Composable
 private fun ProfileStatColumn(
-    count: Int,
+    countText: String,
     label: String,
     testTag: String? = null,
     onClick: (() -> Unit)? = null
@@ -2232,7 +2242,7 @@ private fun ProfileStatColumn(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = count.toString(),
+            text = countText,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
             color = TextPrimary
         )

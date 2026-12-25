@@ -1,8 +1,13 @@
 package com.arshfaris.xflox.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -26,41 +31,61 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SignalCellular4Bar
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.material.icons.rounded.SwipeUp
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -102,7 +127,9 @@ import com.arshfaris.xflox.media.ReelsPlayerPool
 import com.arshfaris.xflox.media.WhatsAppStatusExporter
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.FollowStatus
+import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
+import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.sync.NetworkGenerationTier
 import com.arshfaris.xflox.sync.StreamingProfile
@@ -126,8 +153,12 @@ import com.arshfaris.xflox.ui.components.ZenModeExitPill
 import com.arshfaris.xflox.ui.components.applyWindowBrightness
 import com.arshfaris.xflox.ui.components.resetWindowBrightness
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
+import com.arshfaris.xflox.ui.theme.GlassBorderLight
+import com.arshfaris.xflox.ui.theme.GlassSurface
+import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
+import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.NeonViolet
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
@@ -154,6 +185,7 @@ fun ReelsScreen(
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val streamingProfile by viewModel.streamingProfile.collectAsStateWithLifecycle()
     val cachedReelCount by ReelsOfflineCacheManager.cachedReelCount.collectAsStateWithLifecycle()
+    val isUploadingReel by viewModel.isBusy.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -166,6 +198,20 @@ fun ReelsScreen(
     var lastTrackedPage by remember { mutableIntStateOf(-1) }
     var inspectedUserUid by remember { mutableStateOf<String?>(null) }
     var pendingUnfollowReel by remember { mutableStateOf<ReelItem?>(null) }
+    var commentsTargetReel by remember { mutableStateOf<ReelItem?>(null) }
+    var shareTargetReel by remember { mutableStateOf<ReelItem?>(null) }
+    var showUploadChoiceDialog by remember { mutableStateOf(false) }
+    var pendingGalleryVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingGalleryCaption by remember { mutableStateOf("") }
+
+    val galleryReelPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            pendingGalleryCaption = ""
+            pendingGalleryVideoUri = pickedUri
+        }
+    }
 
     // Pro Controls & Multitasking Modes
     var autoScrollEnabled by remember { mutableStateOf(false) }
@@ -337,8 +383,13 @@ fun ReelsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Button(
-                            onClick = onOpenCreate,
+                            onClick = {
+                                galleryReelPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("reels_upload_cta"),
                             shape = RoundedCornerShape(16.dp),
@@ -347,14 +398,29 @@ fun ReelsScreen(
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp))
                                     .padding(horizontal = 20.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
-                                Text("Upload Reel", color = Color.White, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Upload Video from Gallery", color = Color.White, fontWeight = FontWeight.Bold)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenCreate,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("reels_camera_studio_cta"),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f))
+                        ) {
+                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Record in Camera Studio", color = NeonCyan, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -421,6 +487,9 @@ fun ReelsScreen(
                     else -> FollowStatus.NONE
                 }
                 val isSaved = reel.id in savedIds
+                val reelComments by remember(reel.id) {
+                    viewModel.observeReelComments(reel.id)
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
                 ReelVideoPage(
                     reel = reel,
                     isActive = isCurrentPage,
@@ -433,6 +502,7 @@ fun ReelsScreen(
                     isOwnReel = reel.authorUid == viewModel.currentUserId,
                     isLiked = viewModel.currentUserId in reel.likes,
                     isSaved = isSaved,
+                    commentCount = reelComments.size,
                     showLikeCount = prefs.showLikeShareCounts,
                     dataSaverEnabled = prefs.dataSaverEnabled,
                     streamingProfile = streamingProfile,
@@ -451,27 +521,8 @@ fun ReelsScreen(
                         activeReelForPocket = reel
                         pocketModeEnabled = !pocketModeEnabled
                     },
-                    onShareWhatsAppStatus = {
-                        if (whatsappExportStatus == null) {
-                            coroutineScope.launch {
-                                val res = WhatsAppStatusExporter.exportAndShareToWhatsApp(
-                                    context = context,
-                                    reelId = reel.id,
-                                    videoUrl = reel.videoUrl,
-                                    caption = reel.caption,
-                                    onProgress = { msg -> whatsappExportStatus = msg }
-                                )
-                                whatsappExportStatus = null
-                                res.onSuccess { parts ->
-                                    if (parts > 1) {
-                                        viewModel.postStatusMessage("Split into $parts clips (30s each) with X Flox watermark")
-                                    }
-                                }.onFailure { err ->
-                                    viewModel.postStatusMessage(err.localizedMessage ?: "WhatsApp export failed")
-                                }
-                            }
-                        }
-                    },
+                    onOpenComments = { commentsTargetReel = reel },
+                    onOpenShareOptions = { shareTargetReel = reel },
                     onToggleLike = { viewModel.toggleLikeReel(reel) },
                     onLongPressLike = {
                         reactionBurstNonce += 1L
@@ -600,7 +651,7 @@ fun ReelsScreen(
                     )
 
                     CyberFloating3DOrbButton(
-                        onClick = onOpenCreate,
+                        onClick = { showUploadChoiceDialog = true },
                         orbSize = 42.dp,
                         ringStart = NeonCyan,
                         ringEnd = NeonMagenta,
@@ -608,7 +659,7 @@ fun ReelsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Create Reel",
+                            contentDescription = "Upload Reel",
                             tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
@@ -725,6 +776,246 @@ fun ReelsScreen(
             onDismiss = { inspectedUserUid = null }
         )
     }
+
+    val activeCommentsReel = commentsTargetReel
+    if (activeCommentsReel != null && !isInPipMode) {
+        ReelCommentsBottomSheet(
+            reel = activeCommentsReel,
+            viewModel = viewModel,
+            onOpenAuthorProfile = { uid ->
+                commentsTargetReel = null
+                if (uid == viewModel.currentUserId) onOpenProfile()
+                else inspectedUserUid = uid
+            },
+            onDismiss = { commentsTargetReel = null }
+        )
+    }
+
+    val activeShareReel = shareTargetReel
+    if (activeShareReel != null && !isInPipMode) {
+        AlertDialog(
+            onDismissRequest = { shareTargetReel = null },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Share Reel", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            shareTargetReel = null
+                            val shareText = buildString {
+                                append("Watch ${activeShareReel.authorName}'s Reel on X Flox")
+                                if (activeShareReel.caption.isNotBlank()) append(": \"${activeShareReel.caption}\"")
+                                append("\n${activeShareReel.videoUrl}")
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Reel via"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reel_share_external"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan.copy(alpha = 0.2f))
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonCyan)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share via Apps / Link", color = NeonCyan, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val target = activeShareReel
+                            shareTargetReel = null
+                            if (whatsappExportStatus == null) {
+                                coroutineScope.launch {
+                                    val res = WhatsAppStatusExporter.exportAndShareToWhatsApp(
+                                        context = context,
+                                        reelId = target.id,
+                                        videoUrl = target.videoUrl,
+                                        caption = target.caption,
+                                        onProgress = { msg -> whatsappExportStatus = msg }
+                                    )
+                                    whatsappExportStatus = null
+                                    res.onSuccess { parts ->
+                                        if (parts > 1) {
+                                            viewModel.postStatusMessage("Split into $parts clips (30s each) with X Flox watermark")
+                                        }
+                                    }.onFailure { err ->
+                                        viewModel.postStatusMessage(err.localizedMessage ?: "WhatsApp export failed")
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reel_share_whatsapp_option"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0xFF25D366))
+                    ) {
+                        Text("Share to WhatsApp Status (Watermark)", color = Color(0xFF4ADE80), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { shareTargetReel = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showUploadChoiceDialog && !isInPipMode) {
+        AlertDialog(
+            onDismissRequest = { showUploadChoiceDialog = false },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Upload New Reel", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Videos are saved directly to Firebase Storage and stream instantly in the Reels feed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Button(
+                        onClick = {
+                            showUploadChoiceDialog = false
+                            galleryReelPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reels_pick_gallery_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta.copy(alpha = 0.24f))
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = NeonMagenta)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Pick Video from Gallery", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showUploadChoiceDialog = false
+                            onOpenCreate()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reels_open_studio_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f))
+                    ) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Record in Camera Studio", color = NeonCyan, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showUploadChoiceDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    val pickedGalleryUri = pendingGalleryVideoUri
+    if (pickedGalleryUri != null && !isInPipMode) {
+        AlertDialog(
+            onDismissRequest = { if (!isUploadingReel) pendingGalleryVideoUri = null },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Publish Reel to Feed", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Your video will be uploaded to Firebase Storage and immediately appear in Reels.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NeonCyan
+                    )
+                    OutlinedTextField(
+                        value = pendingGalleryCaption,
+                        onValueChange = { pendingGalleryCaption = it.take(220) },
+                        label = { Text("Caption & #hashtags") },
+                        enabled = !isUploadingReel,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gallery_reel_caption_input"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NeonCyan,
+                            unfocusedBorderColor = GlassBorderLight,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedLabelColor = NeonCyan,
+                            unfocusedLabelColor = TextSecondary
+                        )
+                    )
+                    if (isUploadingReel) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonCyan
+                            )
+                            Text(
+                                text = "Uploading video to Firebase Storage...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NeonMint
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isUploadingReel,
+                    onClick = {
+                        viewModel.uploadAndPublishReel(
+                            videoUri = pickedGalleryUri,
+                            caption = pendingGalleryCaption
+                        ) {
+                            pendingGalleryVideoUri = null
+                            pendingGalleryCaption = ""
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("gallery_reel_publish_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                ) {
+                    Text(
+                        text = if (isUploadingReel) "Uploading..." else "Publish Reel",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isUploadingReel,
+                    onClick = { pendingGalleryVideoUri = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -796,6 +1087,7 @@ private fun ReelVideoPage(
     isOwnReel: Boolean,
     isLiked: Boolean,
     isSaved: Boolean,
+    commentCount: Int,
     showLikeCount: Boolean,
     dataSaverEnabled: Boolean,
     streamingProfile: StreamingProfile,
@@ -805,7 +1097,8 @@ private fun ReelVideoPage(
     onToggleAutoScroll: () -> Unit,
     onToggleZenMode: () -> Unit,
     onTogglePocketMode: () -> Unit,
-    onShareWhatsAppStatus: () -> Unit,
+    onOpenComments: () -> Unit,
+    onOpenShareOptions: () -> Unit,
     onToggleLike: () -> Unit,
     onLongPressLike: () -> Unit,
     onToggleSave: () -> Unit,
@@ -1132,11 +1425,65 @@ private fun ReelVideoPage(
                         }
                     }
 
-                    // Right Action Rail: Floating 3D Neon Frosted-Glass Orbs (Likes + Emoji Rain, Save, WhatsApp 'X Flox', Auto-Scroll, Pocket, Zen)
+                    // Right Action Rail: Instagram-style Creator Follow, Like, Comment, Share + Pro Modes
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Creator Avatar + Right-Rail Follow Button
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 6.dp)
+                                .size(52.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 1.8.dp,
+                                        brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonCyan)),
+                                        shape = CircleShape
+                                    )
+                                    .clickable(onClick = onOpenAuthorProfile)
+                                    .padding(2.dp)
+                                    .testTag("reel_rail_avatar_${reel.authorUid}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                UserAvatar(
+                                    photoUrl = reel.authorPhotoUrl,
+                                    displayName = reel.authorName,
+                                    size = 40.dp
+                                )
+                            }
+                            if (!isOwnReel) {
+                                val isFollowingAuthor = followStatus == FollowStatus.FOLLOWING ||
+                                    followStatus == FollowStatus.MUTUAL
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .offset(y = 6.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isFollowingAuthor) NeonMint else NeonMagenta)
+                                        .border(1.5.dp, Color.Black, CircleShape)
+                                        .clickable(onClick = onToggleFollow)
+                                        .testTag("reel_rail_follow_${reel.authorUid}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFollowingAuthor) Icons.Rounded.Check else Icons.Rounded.Add,
+                                        contentDescription = if (isFollowingAuthor) "Following creator" else "Follow creator",
+                                        tint = if (isFollowingAuthor) Color.Black else Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Like Button + Count
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -1194,15 +1541,59 @@ private fun ReelVideoPage(
                         }
                         if (showLikeCount) {
                             Text(
-                                text = reel.likes.size.toString(),
+                                text = formatCompactCount(reel.likes.size),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
                         }
 
+                        // Comment Button + Count
+                        CyberFloating3DOrbButton(
+                            onClick = onOpenComments,
+                            orbSize = 46.dp,
+                            ringStart = NeonCyan,
+                            ringEnd = NeonMagenta,
+                            isActive = commentCount > 0,
+                            testTag = "reel_comment_${reel.id}"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = "Comments",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Text(
+                            text = formatCompactCount(commentCount),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+
+                        // Share Button (Apps / Link + WhatsApp Status)
+                        CyberFloating3DOrbButton(
+                            onClick = onOpenShareOptions,
+                            orbSize = 46.dp,
+                            ringStart = Color(0xFF25D366),
+                            ringEnd = NeonCyan,
+                            isActive = true,
+                            testTag = "reel_share_${reel.id}"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share Reel",
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Text(
+                            text = "Share",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+
                         CyberFloating3DOrbButton(
                             onClick = onToggleSave,
-                            orbSize = 44.dp,
+                            orbSize = 42.dp,
                             ringStart = NeonCyan,
                             ringEnd = NeonViolet,
                             isActive = isSaved,
@@ -1212,31 +1603,14 @@ private fun ReelVideoPage(
                                 imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                 contentDescription = if (isSaved) "Remove saved reel" else "Save reel",
                                 tint = if (isSaved) NeonCyan else Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        // 1-Tap WhatsApp Status share with 'X Flox' watermark & auto 30s split
-                        CyberFloating3DOrbButton(
-                            onClick = onShareWhatsAppStatus,
-                            orbSize = 44.dp,
-                            ringStart = Color(0xFF25D366),
-                            ringEnd = NeonCyan,
-                            isActive = true,
-                            testTag = "reel_whatsapp_share_${reel.id}"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = "Share to WhatsApp Status with X Flox watermark",
-                                tint = Color(0xFF4ADE80),
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
                         // Auto-Scroll Mode toggle
                         CyberFloating3DOrbButton(
                             onClick = onToggleAutoScroll,
-                            orbSize = 44.dp,
+                            orbSize = 42.dp,
                             ringStart = Color(0xFF00F5A0),
                             ringEnd = NeonCyan,
                             isActive = autoScrollEnabled,
@@ -1246,14 +1620,14 @@ private fun ReelVideoPage(
                                 imageVector = Icons.Rounded.SwipeUp,
                                 contentDescription = if (autoScrollEnabled) "Disable Auto-Scroll" else "Enable Auto-Scroll",
                                 tint = if (autoScrollEnabled) Color(0xFF00F5A0) else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
                         // Screen-Off Audio (Pocket) Mode toggle
                         CyberFloating3DOrbButton(
                             onClick = onTogglePocketMode,
-                            orbSize = 44.dp,
+                            orbSize = 42.dp,
                             ringStart = NeonCyan,
                             ringEnd = NeonMagenta,
                             isActive = pocketModeEnabled,
@@ -1263,14 +1637,14 @@ private fun ReelVideoPage(
                                 imageVector = Icons.Rounded.Headphones,
                                 contentDescription = "Pocket audio-only mode",
                                 tint = if (pocketModeEnabled) NeonCyan else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
                         // Clean Screen (Zen Mode) toggle
                         CyberFloating3DOrbButton(
                             onClick = onToggleZenMode,
-                            orbSize = 44.dp,
+                            orbSize = 42.dp,
                             ringStart = NeonViolet,
                             ringEnd = NeonMagenta,
                             isActive = zenModeEnabled,
@@ -1280,12 +1654,169 @@ private fun ReelVideoPage(
                                 imageVector = Icons.Rounded.VisibilityOff,
                                 contentDescription = if (zenModeEnabled) "Exit Zen mode" else "Clean Screen Zen mode",
                                 tint = if (zenModeEnabled) NeonMagenta else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReelCommentsBottomSheet(
+    reel: ReelItem,
+    viewModel: XfloxViewModel,
+    onOpenAuthorProfile: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val comments by remember(reel.id) {
+        viewModel.observeReelComments(reel.id)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var commentDraft by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = GlassSurfaceElevated,
+        contentColor = TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 320.dp, max = 560.dp)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Comments (${formatCompactCount(comments.size)})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("reel_comments_close")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close comments", tint = TextSecondary)
+                }
+            }
+
+            if (comments.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No comments yet. Be the first to comment!",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(comments, key = { it.id }) { comment ->
+                        ReelCommentRow(
+                            comment = comment,
+                            onClickAuthor = { onOpenAuthorProfile(comment.authorUid) }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = commentDraft,
+                    onValueChange = { commentDraft = it.take(500) },
+                    placeholder = { Text("Add a comment...", color = TextSecondary) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("reel_comment_input"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonCyan,
+                        unfocusedBorderColor = GlassBorderLight,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+                IconButton(
+                    enabled = commentDraft.isNotBlank(),
+                    onClick = {
+                        val draft = commentDraft
+                        commentDraft = ""
+                        viewModel.addReelComment(reel.id, draft)
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (commentDraft.isNotBlank()) NeonCyan else GlassSurface)
+                        .testTag("reel_comment_send")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Post comment",
+                        tint = if (commentDraft.isNotBlank()) Color.Black else TextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReelCommentRow(
+    comment: ReelComment,
+    onClickAuthor: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(GlassSurface.copy(alpha = 0.72f))
+            .clickable(onClick = onClickAuthor)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        UserAvatar(
+            photoUrl = comment.authorPhotoUrl,
+            displayName = comment.authorName,
+            size = 34.dp
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = comment.authorName.ifBlank { "X Flox Creator" },
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = NeonCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = comment.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary
+            )
         }
     }
 }

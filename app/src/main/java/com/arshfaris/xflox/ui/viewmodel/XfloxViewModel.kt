@@ -28,6 +28,7 @@ import com.arshfaris.xflox.model.FeedPost
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.IntruderEvent
 import com.arshfaris.xflox.model.LiveRoom
+import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.SavedCollectionItem
 import com.arshfaris.xflox.model.ScheduledMessageRecord
@@ -42,6 +43,7 @@ import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.VaultRecoveryPayload
 import com.arshfaris.xflox.model.XaiChatMessage
 import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.notifications.CallRingtoneManager
 import com.arshfaris.xflox.notifications.IncomingCallForegroundService
 import com.arshfaris.xflox.notifications.NotificationHelper
@@ -60,6 +62,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -173,6 +176,12 @@ class XfloxViewModel(
 
     private val _banUpdatingUids = MutableStateFlow<Set<String>>(emptySet())
     val banUpdatingUids: StateFlow<Set<String>> = _banUpdatingUids.asStateFlow()
+
+    val userFollowerCounts: StateFlow<Map<String, Int>> =
+        supabaseRealtime?.followerCountsMapFlow ?: MutableStateFlow(emptyMap<String, Int>()).asStateFlow()
+
+    private val _followerCountUpdatingUids = MutableStateFlow<Set<String>>(emptySet())
+    val followerCountUpdatingUids: StateFlow<Set<String>> = _followerCountUpdatingUids.asStateFlow()
 
     private val _activeChatPeerUid = MutableStateFlow<String?>(null)
     val activeChatPeerUid: StateFlow<String?> = _activeChatPeerUid.asStateFlow()
@@ -848,6 +857,17 @@ class XfloxViewModel(
         ) { rtdbRemote, sbRemote ->
             if (supabaseRealtime?.isReady() == true && sbRemote.isNotEmpty()) sbRemote else (rtdbRemote + sbRemote)
         }
+    }
+
+    fun totalFollowersFor(
+        user: UserProfile,
+        realFollowersOverride: Int? = null,
+        followerCountsMap: Map<String, Int> = userFollowerCounts.value
+    ): Long {
+        val realCount = realFollowersOverride
+            ?: followerCountsMap[user.uid]
+            ?: if (user.uid == currentUserId) followers.value.size else 0
+        return (user.followersCount + realCount.coerceAtLeast(0)).coerceAtLeast(0L)
     }
 
     fun followStatusFor(peerUid: String): FollowStatus {
@@ -1739,6 +1759,25 @@ class XfloxViewModel(
         }
     }
 
+    fun adminUpdateFollowersCount(targetUid: String, newCount: Long) {
+        if (!isAdminUser.value) return
+        val safeCount = newCount.coerceAtLeast(0L)
+        viewModelScope.launch {
+            _followerCountUpdatingUids.update { it + targetUid }
+            try {
+                val sbRes = supabaseRealtime?.setUserFollowersCount(targetUid, safeCount)
+                if (sbRes == null || sbRes.isFailure) {
+                    _statusMessage.value = sbRes?.exceptionOrNull()?.localizedMessage
+                        ?: "Failed to update followers count"
+                } else {
+                    _statusMessage.value = "Updated followers count to ${formatCompactCount(safeCount)}"
+                }
+            } finally {
+                _followerCountUpdatingUids.update { it - targetUid }
+            }
+        }
+    }
+
     // --- Chat & Call Operations ---
 
     fun sendTextMessage(
@@ -2376,10 +2415,9 @@ class XfloxViewModel(
                 return@launch
             }
             val (musicTitle, musicArtist, musicUrl) = musicResult.getOrDefault(Triple("", "", ""))
-            storageService.uploadMedia(
+            storageService.uploadReelToFirebaseStorage(
                 uri = videoUri,
-                folder = "reels/$currentUserId",
-                fallbackMimeType = "video/mp4",
+                userId = currentUserId,
                 extension = "mp4"
             ).fold(
                 onSuccess = { videoUrl ->
@@ -2393,12 +2431,12 @@ class XfloxViewModel(
                         musicUrl = musicUrl,
                         supabaseUserId = currentUserId
                     ).onSuccess {
-                        _statusMessage.value = "Reel published to feed!"
+                        _statusMessage.value = "Reel uploaded to Firebase & published!"
                         onComplete()
                     }.onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to index reel" }
                 },
                 onFailure = { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Video upload failed"
+                    _statusMessage.value = err.localizedMessage ?: "Firebase video upload failed"
                 }
             )
             _isBusy.value = false
@@ -2409,6 +2447,27 @@ class XfloxViewModel(
         viewModelScope.launch {
             val liked = currentUserId in reel.likes
             repository.toggleLikeReel(reel.id, liked, likeUserId = currentUserId)
+        }
+    }
+
+    fun observeReelComments(reelId: String): Flow<List<ReelComment>> =
+        if (reelId.isBlank()) flowOf(emptyList())
+        else repository.observeReelComments(reelId).catch { emit(emptyList()) }
+
+    fun addReelComment(reelId: String, text: String, onDone: () -> Unit = {}) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            repository.addReelComment(
+                reelId = reelId,
+                text = clean,
+                author = currentUserProfile.value,
+                supabaseUserId = currentUserId
+            ).onSuccess {
+                onDone()
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to post comment"
+            }
         }
     }
 

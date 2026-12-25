@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -61,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +86,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -89,6 +96,7 @@ import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
+import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonDanger
 import com.arshfaris.xflox.ui.theme.NeonGold
@@ -533,6 +541,7 @@ fun AdminControlCenterDialog(
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
     val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
     val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
+    val followerCountUpdatingUids by viewModel.followerCountUpdatingUids.collectAsStateWithLifecycle()
     val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
     val threads by viewModel.allSupportThreads.collectAsStateWithLifecycle()
     val tickets by viewModel.allAdminTickets.collectAsStateWithLifecycle()
@@ -543,6 +552,7 @@ fun AdminControlCenterDialog(
     var search by remember { mutableStateOf("") }
     var activeReplyThreadUid by remember { mutableStateOf<String?>(null) }
     var activeReplyTitle by remember { mutableStateOf<String?>(null) }
+    var editingFollowersUser by remember { mutableStateOf<UserProfile?>(null) }
 
     val userByUid = remember(allUsers) { allUsers.associateBy { it.uid } }
 
@@ -916,6 +926,8 @@ fun AdminControlCenterDialog(
                                             }
                                         }
 
+                                        val realFollowers = activity?.followersCount ?: 0
+                                        val totalFollowers = (user.followersCount + realFollowers).coerceAtLeast(0L)
                                         // Per-user real-time activity summary
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -929,7 +941,7 @@ fun AdminControlCenterDialog(
                                             )
                                             AdminMiniStatPill(
                                                 label = "Followers",
-                                                value = (activity?.followersCount ?: 0).toString(),
+                                                value = formatCompactCount(totalFollowers),
                                                 accent = NeonCyan,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -947,7 +959,15 @@ fun AdminControlCenterDialog(
                                             )
                                         }
 
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (user.followersCount > 0L) {
+                                            Text(
+                                                text = "Base boost: ${formatCompactCount(user.followersCount)} + $realFollowers real = ${formatCompactCount(totalFollowers)} shown",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NeonGold
+                                            )
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (isOwnerAdmin) {
                                                 OutlinedButton(
                                                     enabled = false,
@@ -960,7 +980,7 @@ fun AdminControlCenterDialog(
                                                 ) {
                                                     Icon(Icons.Rounded.Shield, contentDescription = null, tint = NeonGold)
                                                     Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("Protected Admin", color = NeonGold)
+                                                    Text("Admin", color = NeonGold)
                                                 }
                                             } else {
                                                 OutlinedButton(
@@ -1006,19 +1026,30 @@ fun AdminControlCenterDialog(
                                             }
 
                                             OutlinedButton(
+                                                onClick = { editingFollowersUser = user },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_edit_followers_${user.uid}"),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.7f))
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = NeonGold, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Followers", color = NeonGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+
+                                            OutlinedButton(
                                                 onClick = {
                                                     activeReplyThreadUid = user.uid
                                                     activeReplyTitle = "Support • ${user.handle.ifBlank { user.displayName }}"
                                                 },
                                                 modifier = Modifier
-                                                    .weight(1f)
                                                     .heightIn(min = 48.dp),
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
                                             ) {
-                                                Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = NeonCyan)
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Support", color = NeonCyan)
+                                                Icon(Icons.Rounded.SupportAgent, contentDescription = "Support chat with ${user.displayName}", tint = NeonCyan)
                                             }
                                         }
                                     }
@@ -1100,7 +1131,7 @@ fun AdminControlCenterDialog(
                                         )
                                         AdminMiniStatPill(
                                             label = "Followers",
-                                            value = (act?.followersCount ?: 0).toString(),
+                                            value = formatCompactCount((user.followersCount + (act?.followersCount ?: 0)).coerceAtLeast(0L)),
                                             accent = NeonMint,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -1496,6 +1527,107 @@ fun AdminControlCenterDialog(
             threadUid = replyTarget,
             titleOverride = activeReplyTitle,
             onDismiss = { activeReplyThreadUid = null }
+        )
+    }
+
+    val editTarget = editingFollowersUser
+    if (editTarget != null) {
+        val realFollows = adminSnapshot.userActivity[editTarget.uid]?.followersCount ?: 0
+        val isSavingCount = editTarget.uid in followerCountUpdatingUids
+        var countInput by remember(editTarget.uid, editTarget.followersCount) {
+            mutableStateOf(editTarget.followersCount.toString())
+        }
+        val parsedCount = countInput.trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val combinedTotal = (parsedCount + realFollows).coerceAtLeast(0L)
+
+        AlertDialog(
+            onDismissRequest = { if (!isSavingCount) editingFollowersUser = null },
+            containerColor = GlassSurfaceElevated,
+            title = {
+                Text(
+                    text = "Edit Followers Count",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${editTarget.displayName} (${editTarget.handle.ifBlank { editTarget.shortCode }})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = NeonCyan
+                    )
+                    Text(
+                        text = "Supabase profiles.followers_count + $realFollows real follows = ${formatCompactCount(combinedTotal)} displayed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NeonGold
+                    )
+                    OutlinedTextField(
+                        value = countInput,
+                        onValueChange = { raw ->
+                            countInput = raw.filter { it.isDigit() }.take(12)
+                        },
+                        label = { Text("Base followers_count") },
+                        singleLine = true,
+                        enabled = !isSavingCount,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_followers_count_input"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = dialogFieldColors()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val presets = listOf(
+                            0L to "0",
+                            10_000L to "10K",
+                            100_000L to "100K",
+                            500_000L to "500K",
+                            1_000_000L to "1M"
+                        )
+                        items(presets, key = { it.first }) { (presetVal, presetLabel) ->
+                            AssistChip(
+                                onClick = { if (!isSavingCount) countInput = presetVal.toString() },
+                                label = { Text(presetLabel, fontWeight = FontWeight.Bold) },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = GlassSurface,
+                                    labelColor = NeonCyan
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingCount,
+                    onClick = {
+                        viewModel.adminUpdateFollowersCount(editTarget.uid, parsedCount)
+                        editingFollowersUser = null
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_save_followers_count_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGold)
+                ) {
+                    Text(
+                        text = if (isSavingCount) "Saving..." else "Save (${formatCompactCount(combinedTotal)})",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSavingCount,
+                    onClick = { editingFollowersUser = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
         )
     }
 }

@@ -18,6 +18,7 @@ create table if not exists public.profiles (
   short_code text not null default '',
   account_type text not null default 'Personal',
   is_suspended boolean not null default false,
+  followers_count bigint not null default 0,
   face_verified boolean not null default false,
   fcm_token text not null default '',
   username_change_month text not null default '',
@@ -26,6 +27,9 @@ create table if not exists public.profiles (
   created_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
   updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
+
+alter table public.profiles
+  add column if not exists followers_count bigint not null default 0;
 
 -- Enforce unique case-insensitive @username (ignores blank placeholder usernames)
 create unique index if not exists idx_profiles_username_unique

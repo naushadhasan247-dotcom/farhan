@@ -567,6 +567,7 @@ fun XfloxAppRoot(
                     initialDisplayName = initialDisplayName,
                     initialUsername = initialUsername,
                     initialEmail = initialEmail,
+                    initialUpdateConfig = resolvedUpdateConfig,
                     onSignOut = {
                         val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
                         supabaseSession = null
@@ -616,6 +617,7 @@ private fun AuthenticatedXfloxShell(
     initialDisplayName: String,
     initialUsername: String,
     initialEmail: String,
+    initialUpdateConfig: AppUpdateConfig? = null,
     onSignOut: () -> Unit,
     onForceBannedLogout: (String) -> Unit,
     pendingNotificationIntent: Intent? = null,
@@ -667,12 +669,18 @@ private fun AuthenticatedXfloxShell(
 
     var showAdminFromUpdateGate by remember { mutableStateOf(false) }
     var shellRecheckTick by remember { mutableIntStateOf(0) }
-    var shellResolvedUpdate by remember { mutableStateOf<AppUpdateConfig?>(null) }
+    var shellResolvedUpdate by remember { mutableStateOf(initialUpdateConfig) }
     var shellCheckingUpdate by remember { mutableStateOf(false) }
 
     val shellUpdateLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { }
+
+    LaunchedEffect(initialUpdateConfig) {
+        if (initialUpdateConfig != null && shellResolvedUpdate == null) {
+            shellResolvedUpdate = initialUpdateConfig
+        }
+    }
 
     LaunchedEffect(appUpdateConfig, shellRecheckTick) {
         shellCheckingUpdate = true

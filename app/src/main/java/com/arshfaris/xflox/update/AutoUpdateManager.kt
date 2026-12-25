@@ -133,25 +133,56 @@ object AutoUpdateManager {
         currentVersionName: String
     ): AppUpdateConfig? = withContext(Dispatchers.IO) {
         try {
-            val url = "https://api.github.com/repos/$repoSlug/releases/latest"
-            val request = Request.Builder()
-                .url(url)
+            val latestUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
+            val latestRequest = Request.Builder()
+                .url(latestUrl)
                 .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Pragma", "no-cache")
                 .header("User-Agent", "Xflox-Android-Updater/${BuildConfig.VERSION_NAME}")
                 .build()
-            apiClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.d(TAG, "GitHub release check HTTP ${response.code}")
-                    return@withContext null
+            apiClient.newCall(latestRequest).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    if (body.isNotBlank()) {
+                        val parsed = parseGitHubReleaseJson(
+                            json = body,
+                            repoSlug = repoSlug,
+                            currentVersionCode = currentVersionCode,
+                            currentVersionName = currentVersionName
+                        )
+                        if (parsed != null) return@withContext parsed
+                    }
+                } else {
+                    Log.d(TAG, "GitHub latest release check HTTP ${response.code}")
                 }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@withContext null
-                parseGitHubReleaseJson(
-                    json = body,
-                    repoSlug = repoSlug,
-                    currentVersionCode = currentVersionCode,
-                    currentVersionName = currentVersionName
-                )
+            }
+
+            // Fallback: fetch recent releases list in case latest endpoint is 404
+            val listUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=5"
+            val listRequest = Request.Builder()
+                .url(listUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Pragma", "no-cache")
+                .header("User-Agent", "Xflox-Android-Updater/${BuildConfig.VERSION_NAME}")
+                .build()
+            apiClient.newCall(listRequest).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val listBody = response.body?.string().orEmpty().trim()
+                if (!listBody.startsWith("[")) return@withContext null
+                val arr = JSONArray(listBody)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val parsed = parseGitHubReleaseJson(
+                        json = item.toString(),
+                        repoSlug = repoSlug,
+                        currentVersionCode = currentVersionCode,
+                        currentVersionName = currentVersionName
+                    )
+                    if (parsed != null) return@withContext parsed
+                }
+                null
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -275,11 +306,26 @@ object AutoUpdateManager {
                 if (apkUrl.isBlank()) apkUrl = fallbackApkUrl
 
                 val cleanVersion = tagName.removePrefix("v").removePrefix("V").trim()
-                val isNewerBySemVer = AppUpdateConfig.compareSemVer(cleanVersion, currentVersionName) > 0
-                val inferredCode = if (isNewerBySemVer) {
-                    maxOf(extractNumericCode(tagName), currentVersionCode + 1)
+                val semVerDiff = if (currentVersionName.isNotBlank()) {
+                    AppUpdateConfig.compareSemVer(cleanVersion, currentVersionName)
                 } else {
-                    extractNumericCode(tagName)
+                    0
+                }
+                val patchOrNumeric = extractPatchOrSingleCode(cleanVersion)
+                val inferredCode = when {
+                    semVerDiff > 0 -> maxOf(patchOrNumeric, currentVersionCode + 1)
+                    currentVersionName.isNotBlank() && semVerDiff <= 0 -> currentVersionCode
+                    else -> extractNumericCode(tagName)
+                }
+                val resolvedTargetUrl = apkUrl.ifBlank { htmlUrl }
+                if (resolvedTargetUrl.isBlank()) {
+                    return null
+                }
+
+                val subtitlePrefix = if (releaseName.isNotBlank() && !releaseName.equals(tagName, ignoreCase = true)) {
+                    "$releaseName • "
+                } else {
+                    ""
                 }
 
                 AppUpdateConfig(
@@ -287,11 +333,11 @@ object AutoUpdateManager {
                     latestVersionCode = inferredCode,
                     latestVersionName = cleanVersion,
                     forceUpdate = true,
-                    updateTitle = releaseName.ifBlank { "X Flox v$cleanVersion Available" },
+                    updateTitle = "New Update Available!",
                     releaseNotes = releaseBody.ifBlank {
-                        "A new official build (v$cleanVersion) is available on GitHub Releases. Update now to continue."
+                        "${subtitlePrefix}Download latest X FLOX version (v$cleanVersion). Update directly over your existing app without losing any chats or data."
                     },
-                    updateUrl = apkUrl.ifBlank { htmlUrl },
+                    updateUrl = resolvedTargetUrl,
                     apkDownloadUrl = apkUrl,
                     source = SOURCE_GITHUB,
                     githubRepo = repoSlug
@@ -349,6 +395,14 @@ object AutoUpdateManager {
         }
     } catch (_: Exception) {
         null
+    }
+
+    private fun extractPatchOrSingleCode(cleanTag: String): Int {
+        val clean = cleanTag.trim().removePrefix("v").removePrefix("V")
+        val digitsOnly = clean.toIntOrNull()
+        if (digitsOnly != null && digitsOnly > 0) return digitsOnly
+        val parts = Regex("\\d+").findAll(clean).mapNotNull { it.value.toIntOrNull() }.toList()
+        return parts.lastOrNull() ?: 0
     }
 
     private fun extractNumericCode(tag: String): Int {

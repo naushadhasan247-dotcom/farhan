@@ -156,6 +156,9 @@ object InAppUpdateManagerHelper {
         for (url in candidateUrls) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    if (!url.startsWith("market://", ignoreCase = true)) {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    }
                     if (context !is Activity) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
@@ -198,7 +201,7 @@ fun ForceUpdateGateScreen(
 
     // Block back navigation completely while an update is mandatory
     BackHandler(enabled = true) {
-        statusText = "Mandatory update required — please install the latest version to continue."
+        statusText = "New Update Available! Tap Update Now to download latest X FLOX version."
     }
 
     // Resume straight into Package Installer once user grants "Install unknown apps"
@@ -222,6 +225,16 @@ fun ForceUpdateGateScreen(
         onDispose { downloadJob?.cancel() }
     }
 
+    fun openDirectApkDownloadLink() {
+        if (resolvedUrl.isNotBlank()) {
+            statusText = "Opening latest X FLOX APK download link..."
+            InAppUpdateManagerHelper.openExternalOrPlayUpdate(context, resolvedUrl)
+        } else {
+            statusText = "Checking for in-app update..."
+            onCheckPlayAndInstall()
+        }
+    }
+
     fun startApkDownloadOrInstall() {
         val readyFile = when (val s = downloadState) {
             is ApkDownloadState.ReadyToInstall -> s.apkFile
@@ -238,7 +251,7 @@ fun ForceUpdateGateScreen(
                 statusText = "Launching Android installer..."
                 val launched = AutoUpdateManager.launchApkInstaller(context, readyFile)
                 if (!launched) {
-                    statusText = "Could not launch installer. Tap below to open the download link."
+                    statusText = "Could not launch installer. Tap Update Now to open the download link."
                 }
             }
             return
@@ -246,7 +259,7 @@ fun ForceUpdateGateScreen(
 
         if (isDirectApk) {
             downloadJob?.cancel()
-            statusText = "Downloading X Flox v${config.latestVersionName}..."
+            statusText = "Downloading X FLOX v${config.latestVersionName}..."
             downloadJob = scope.launch {
                 AutoUpdateManager.downloadApkWithProgress(context, resolvedUrl).collect { state ->
                     downloadState = state
@@ -262,7 +275,7 @@ fun ForceUpdateGateScreen(
                         is ApkDownloadState.NeedsInstallPermission -> {
                             pendingApkFile = state.apkFile
                             awaitingPermissionReturn = true
-                            statusText = "Download complete! Enable 'Install unknown apps' to install X Flox."
+                            statusText = "Download complete! Enable 'Install unknown apps' to install X FLOX."
                             AutoUpdateManager.openInstallUnknownAppsSettings(context)
                         }
                         is ApkDownloadState.ReadyToInstall -> {
@@ -281,11 +294,7 @@ fun ForceUpdateGateScreen(
                 }
             }
         } else {
-            statusText = "Checking for in-app update..."
-            onCheckPlayAndInstall()
-            if (resolvedUrl.isNotBlank()) {
-                InAppUpdateManagerHelper.openExternalOrPlayUpdate(context, resolvedUrl)
-            }
+            openDirectApkDownloadLink()
         }
     }
 
@@ -302,13 +311,24 @@ fun ForceUpdateGateScreen(
         ) {
             // Also block back press inside the dialog window itself
             BackHandler(enabled = true) {
-                statusText = "Please update X Flox to continue."
+                statusText = "New Update Available! Tap Update Now to download latest X FLOX version."
+            }
+
+            val cyberBorderBrush = remember {
+                Brush.linearGradient(
+                    colors = listOf(
+                        NeonCyan,
+                        Color(0xFFA855F7),
+                        NeonMagenta,
+                        NeonCyan
+                    )
+                )
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.72f))
                     .safeDrawingPadding()
                     .padding(horizontal = 20.dp, vertical = 24.dp),
                 contentAlignment = Alignment.Center
@@ -317,24 +337,35 @@ fun ForceUpdateGateScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 460.dp)
-                        .testTag("force_update_gate_card")
+                        .testTag("force_update_gate_card"),
+                    cornerRadius = 26.dp,
+                    borderBrush = cyberBorderBrush
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF0A0F1F).copy(alpha = 0.94f),
+                                        Color(0xFF100B1D).copy(alpha = 0.96f),
+                                        Color(0xFF070B14).copy(alpha = 0.98f)
+                                    )
+                                )
+                            )
                             .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Source badge pill
+                        // Cyberpunk release badge pill
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = NeonCyan.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -345,23 +376,23 @@ fun ForceUpdateGateScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = config.sourceDisplayLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    text = "X FLOX • ${config.sourceDisplayLabel.uppercase(Locale.US)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = NeonCyan
                                 )
                             }
                         }
 
-                        // Glowing update icon orb
+                        // Glowing cyberpunk orb
                         Box(
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(82.dp)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            NeonMagenta.copy(alpha = 0.35f),
-                                            NeonCyan.copy(alpha = 0.16f),
+                                            NeonMagenta.copy(alpha = 0.42f),
+                                            NeonCyan.copy(alpha = 0.22f),
                                             Color.Transparent
                                         )
                                     )
@@ -370,9 +401,9 @@ fun ForceUpdateGateScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = NeonCyan.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
-                                modifier = Modifier.size(62.dp)
+                                color = Color(0xFF0C1528),
+                                border = BorderStroke(1.5.dp, cyberBorderBrush),
+                                modifier = Modifier.size(64.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -381,7 +412,7 @@ fun ForceUpdateGateScreen(
                                         } else {
                                             Icons.Rounded.SystemUpdate
                                         },
-                                        contentDescription = "Update Required",
+                                        contentDescription = "New Update Available",
                                         tint = NeonCyan,
                                         modifier = Modifier.size(32.dp)
                                     )
@@ -389,10 +420,10 @@ fun ForceUpdateGateScreen(
                             }
                         }
 
-                        GradientHeaderTitle(text = "Update")
+                        GradientHeaderTitle(text = "New Update Available!")
 
                         Text(
-                            text = config.updateTitle.ifBlank { "New X Flox Update Available" },
+                            text = "Download latest X FLOX version",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary,
                             textAlign = TextAlign.Center
@@ -401,41 +432,41 @@ fun ForceUpdateGateScreen(
                         // Version comparison pill
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = NeonMagenta.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.35f))
+                            color = NeonMagenta.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "Installed v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})  ->  Required v${config.latestVersionName} (${maxOf(config.minRequiredVersionCode, config.latestVersionCode)})",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "Installed v${BuildConfig.VERSION_NAME}  →  Latest v${config.latestVersionName}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = NeonMagenta,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                             )
                         }
 
-                        // Release notes card
+                        // Release notes terminal card
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
-                            color = Color.White.copy(alpha = 0.05f),
-                            border = BorderStroke(1.dp, GlassBorderLight.copy(alpha = 0.3f))
+                            color = Color.White.copy(alpha = 0.04f),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.24f))
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 150.dp)
+                                    .heightIn(max = 140.dp)
                                     .verticalScroll(rememberScrollState())
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "What's New",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    text = "WHAT'S NEW",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
                                     color = NeonMint
                                 )
                                 Text(
                                     text = config.releaseNotes.ifBlank {
-                                        "A mandatory update has been released. Install the latest version to keep using X Flox."
+                                        "Download latest X FLOX version (v${config.latestVersionName}) and install directly over your current app without deleting your chats or profile."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
@@ -443,7 +474,7 @@ fun ForceUpdateGateScreen(
                             }
                         }
 
-                        // Live APK download progress bar
+                        // Live APK download progress bar (when using optional in-app installer)
                         val activeDownload = downloadState
                         AnimatedVisibility(visible = activeDownload is ApkDownloadState.Downloading) {
                             if (activeDownload is ApkDownloadState.Downloading) {
@@ -511,22 +542,17 @@ fun ForceUpdateGateScreen(
                         }
 
                         val isDownloading = downloadState is ApkDownloadState.Downloading
-                        val buttonLabel = when (downloadState) {
-                            is ApkDownloadState.Downloading -> "Downloading APK..."
-                            is ApkDownloadState.NeedsInstallPermission -> "Allow & Install APK"
-                            is ApkDownloadState.ReadyToInstall -> "Install Downloaded APK"
-                            is ApkDownloadState.Error -> "Retry Update"
-                            ApkDownloadState.Idle -> if (isCheckingPlayUpdate) "Checking..." else "Update Now"
-                        }
 
+                        // Primary CTA: Opens the direct GitHub APK download link immediately
                         Button(
-                            enabled = !isDownloading && !isCheckingPlayUpdate,
-                            onClick = { startApkDownloadOrInstall() },
+                            enabled = !isCheckingPlayUpdate,
+                            onClick = { openDirectApkDownloadLink() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)
                                 .testTag("force_update_now_button"),
                             shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                             contentPadding = PaddingValues(0.dp)
                         ) {
@@ -538,7 +564,7 @@ fun ForceUpdateGateScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                if (isDownloading || isCheckingPlayUpdate) {
+                                if (isCheckingPlayUpdate) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         color = Color.White,
@@ -546,36 +572,52 @@ fun ForceUpdateGateScreen(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = when (downloadState) {
-                                            is ApkDownloadState.ReadyToInstall,
-                                            is ApkDownloadState.NeedsInstallPermission -> Icons.Rounded.InstallMobile
-                                            else -> Icons.Rounded.Download
-                                        },
+                                        imageVector = Icons.Rounded.Download,
                                         contentDescription = null,
                                         tint = Color.White
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(buttonLabel, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isCheckingPlayUpdate) "Checking..." else "Update Now",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
                         }
 
-                        // Secondary browser fallback if APK download hit an error or user prefers manual download
-                        if (downloadState is ApkDownloadState.Error && resolvedUrl.isNotBlank()) {
+                        // Optional 1-tap in-app downloader & installer when direct APK asset is present
+                        if (isDirectApk) {
+                            val inAppLabel = when (downloadState) {
+                                is ApkDownloadState.Downloading -> "Downloading APK..."
+                                is ApkDownloadState.NeedsInstallPermission -> "Allow & Install APK"
+                                is ApkDownloadState.ReadyToInstall -> "Install Downloaded APK"
+                                is ApkDownloadState.Error -> "Retry In-App Install"
+                                ApkDownloadState.Idle -> "Install Directly In-App"
+                            }
                             OutlinedButton(
-                                onClick = {
-                                    InAppUpdateManagerHelper.openExternalOrPlayUpdate(context, resolvedUrl)
-                                },
+                                enabled = !isDownloading,
+                                onClick = { startApkDownloadOrInstall() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .testTag("force_update_open_link_button"),
+                                    .testTag("force_update_in_app_install_button"),
                                 shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f))
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = NeonCyan)
+                                Icon(
+                                    imageVector = if (downloadState is ApkDownloadState.ReadyToInstall ||
+                                        downloadState is ApkDownloadState.NeedsInstallPermission
+                                    ) {
+                                        Icons.Rounded.InstallMobile
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.OpenInNew
+                                    },
+                                    contentDescription = null,
+                                    tint = NeonCyan
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Open Download Link in Browser", color = NeonCyan)
+                                Text(inAppLabel, color = NeonCyan, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -584,7 +626,7 @@ fun ForceUpdateGateScreen(
                             onClick = {
                                 pendingApkFile = null
                                 downloadState = ApkDownloadState.Idle
-                                statusText = "Checking for updates..."
+                                statusText = "Checking GitHub Releases for latest X FLOX version..."
                                 onRecheckRemoteConfig()
                                 onCheckPlayAndInstall()
                             },
@@ -607,11 +649,11 @@ fun ForceUpdateGateScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Security,
                                 contentDescription = null,
-                                tint = TextSecondary,
+                                tint = NeonMint,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "This update is mandatory to protect your account & features.",
+                                text = "Installs over your existing X FLOX app — no uninstall needed.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center

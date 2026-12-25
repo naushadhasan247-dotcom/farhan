@@ -648,8 +648,9 @@ private fun DashboardDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.labelLarge,
                     color = NeonGold
                 )
-                DashboardStatRow("Followers", followers.size.toString(), NeonOrange)
-                DashboardStatRow("Following", following.size.toString(), NeonMagenta)
+                val totalFollowers = viewModel.totalFollowersFor(profile, realFollowersOverride = followers.size)
+                DashboardStatRow("Followers", com.arshfaris.xflox.model.formatCompactCount(totalFollowers), NeonOrange)
+                DashboardStatRow("Following", com.arshfaris.xflox.model.formatCompactCount(following.size), NeonMagenta)
                 DashboardStatRow("Mutual Unlocked Chats", mutualCount.toString(), NeonMint)
                 DashboardStatRow("Reels Published", myReels.size.toString(), NeonCyan)
                 DashboardStatRow("Total Reel Likes", totalLikes.toString(), NeonGold)

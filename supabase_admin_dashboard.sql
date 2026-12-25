@@ -18,10 +18,14 @@ alter table public.profiles
 alter table public.profiles
   add column if not exists is_suspended boolean not null default false;
 
+alter table public.profiles
+  add column if not exists followers_count bigint not null default 0;
+
 -- Backfill so both flags match initially
 update public.profiles
 set is_banned = (coalesce(is_banned, false) or coalesce(is_suspended, false)),
-    is_suspended = (coalesce(is_banned, false) or coalesce(is_suspended, false));
+    is_suspended = (coalesce(is_banned, false) or coalesce(is_suspended, false)),
+    followers_count = greatest(0, coalesce(followers_count, 0));
 
 create index if not exists idx_profiles_is_banned on public.profiles (is_banned);
 
@@ -52,7 +56,7 @@ as $$
   );
 $$;
 
--- 3) Database Trigger: Prevent anyone except arshfaris23@gmail.com from changing ban status
+-- 3) Database Trigger: Prevent anyone except arshfaris23@gmail.com from changing ban status or followers_count
 create or replace function public.enforce_admin_only_ban_update()
 returns trigger
 language plpgsql
@@ -75,6 +79,14 @@ begin
     end if;
   end if;
 
+  if (new.followers_count is distinct from old.followers_count) then
+    if not public.is_xflox_admin() then
+      raise exception 'Only Admin (arshfaris23@gmail.com) can modify followers_count'
+        using errcode = '42501';
+    end if;
+    new.followers_count := greatest(0, coalesce(new.followers_count, 0));
+  end if;
+
   return new;
 end;
 $$;
@@ -84,7 +96,7 @@ create trigger trg_profiles_admin_only_ban
   before update on public.profiles
   for each row execute function public.enforce_admin_only_ban_update();
 
--- Also prevent normal users from inserting themselves pre-banned or spoofing ban flags
+-- Also prevent normal users from inserting themselves pre-banned or spoofing followers_count
 create or replace function public.enforce_safe_profile_insert()
 returns trigger
 language plpgsql
@@ -95,6 +107,9 @@ begin
   if not public.is_xflox_admin() then
     new.is_banned := false;
     new.is_suspended := false;
+    new.followers_count := 0;
+  else
+    new.followers_count := greatest(0, coalesce(new.followers_count, 0));
   end if;
   return new;
 end;

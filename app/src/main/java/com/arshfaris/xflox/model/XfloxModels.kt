@@ -44,6 +44,7 @@ data class UserProfile(
     val shortCode: String = "",
     val accountType: String = "Personal",
     val isSuspended: Boolean = false,
+    val followersCount: Long = 0L,
     val usernameChangeMonth: String = "",
     val usernameChangeCountInMonth: Int = 0,
     val extraUsernameCredits: Int = 0,
@@ -598,3 +599,27 @@ data class AdminDashboardSnapshot(
 
 fun computeChatId(uidA: String, uidB: String): String =
     if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"
+
+fun formatCompactCount(count: Long): String {
+    val safe = count.coerceAtLeast(0L)
+    return when {
+        safe >= 1_000_000_000L -> {
+            val whole = safe / 1_000_000_000L
+            val tenth = (safe % 1_000_000_000L) / 100_000_000L
+            if (tenth == 0L) "${whole}B" else "${whole}.${tenth}B"
+        }
+        safe >= 1_000_000L -> {
+            val whole = safe / 1_000_000L
+            val tenth = (safe % 1_000_000L) / 100_000L
+            if (tenth == 0L) "${whole}M" else "${whole}.${tenth}M"
+        }
+        safe >= 1_000L -> {
+            val whole = safe / 1_000L
+            val tenth = (safe % 1_000L) / 100L
+            if (tenth == 0L) "${whole}K" else "${whole}.${tenth}K"
+        }
+        else -> safe.toString()
+    }
+}
+
+fun formatCompactCount(count: Int): String = formatCompactCount(count.toLong())

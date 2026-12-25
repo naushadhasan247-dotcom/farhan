@@ -97,6 +97,41 @@ class SupabaseStorageService(private val context: Context) {
         }
     }
 
+    /**
+     * Uploads Reel videos directly to Firebase Storage (`reels/<uid>/<uuid>.mp4`)
+     * so Supabase storage capacity is preserved exclusively for chat/profile data.
+     */
+    suspend fun uploadReelToFirebaseStorage(
+        uri: Uri,
+        userId: String,
+        extension: String = "mp4"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val safeUid = userId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "guest" }
+        val ext = extension.trim().lowercase().ifBlank { "mp4" }
+        try {
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+            val fileName = "${UUID.randomUUID()}.$ext"
+            val objectPath = "reels/$safeUid/$fileName"
+            val metadata = StorageMetadata.Builder()
+                .setContentType(mimeType)
+                .build()
+
+            val ref = Firebase.storage.reference.child(objectPath)
+            ref.putFile(uri, metadata).await()
+            val downloadUrl = ref.downloadUrl.await().toString()
+            Result.success(downloadUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    e.localizedMessage ?: "Firebase Storage reel upload failed. Check Storage rules in Firebase Console."
+                )
+            )
+        }
+    }
+
     private suspend fun uploadToFirebaseStorage(
         uri: Uri,
         folder: String,

@@ -158,6 +158,7 @@ fun HomeScreen(
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val missedCalls by viewModel.missedCalls.collectAsStateWithLifecycle()
     val socialNotifications by viewModel.socialNotifications.collectAsStateWithLifecycle()
+    val followerCountsMap by viewModel.userFollowerCounts.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
@@ -675,9 +676,14 @@ fun HomeScreen(
                         user.uid in followers -> FollowStatus.FOLLOW_BACK
                         else -> FollowStatus.NONE
                     }
+                    val totalFollowers = viewModel.totalFollowersFor(
+                        user = user,
+                        followerCountsMap = followerCountsMap
+                    )
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         UserConnectionCard(
                             user = user,
+                            totalFollowers = totalFollowers,
                             followStatus = status,
                             onFollowToggle = {
                                 if (status == FollowStatus.FOLLOWING || status == FollowStatus.MUTUAL) {
@@ -908,9 +914,14 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        if (followers.isNotEmpty()) {
+                        val myTotalFollowers = viewModel.totalFollowersFor(
+                            user = currentUser,
+                            realFollowersOverride = followers.size,
+                            followerCountsMap = followerCountsMap
+                        )
+                        if (myTotalFollowers > 0L || followers.isNotEmpty()) {
                             Text(
-                                text = "${followers.size} total follower${if (followers.size > 1) "s" else ""} • ${following.size} following • $mutualCount mutual",
+                                text = "${com.arshfaris.xflox.model.formatCompactCount(myTotalFollowers)} total follower${if (myTotalFollowers > 1L) "s" else ""} • ${following.size} following • $mutualCount mutual",
                                 color = CyberCyan,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -2218,6 +2229,7 @@ private fun LiveMatrixWaveModule(
 @Composable
 private fun UserConnectionCard(
     user: UserProfile,
+    totalFollowers: Long,
     followStatus: FollowStatus,
     onFollowToggle: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -2248,7 +2260,7 @@ private fun UserConnectionCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = user.handle.ifBlank { user.shortCode },
+                    text = "${user.handle.ifBlank { user.shortCode }} • ${com.arshfaris.xflox.model.formatCompactCount(totalFollowers)} followers",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyberCyan,
                     maxLines = 1,

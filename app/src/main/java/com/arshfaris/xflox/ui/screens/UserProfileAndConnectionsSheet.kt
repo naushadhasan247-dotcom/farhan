@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost
@@ -167,6 +168,7 @@ fun FollowersFollowingSheet(
     onDismiss: () -> Unit
 ) {
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
+    val followerCountsMap by viewModel.userFollowerCounts.collectAsStateWithLifecycle()
     val myUid = viewModel.currentUserId
     val myFollowers by viewModel.followers.collectAsStateWithLifecycle()
     val myFollowing by viewModel.following.collectAsStateWithLifecycle()
@@ -282,8 +284,17 @@ fun FollowersFollowingSheet(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val targetTotalFollowers = if (targetProfile != null) {
+                            viewModel.totalFollowersFor(
+                                user = targetProfile,
+                                realFollowersOverride = targetFollowers.size,
+                                followerCountsMap = followerCountsMap
+                            )
+                        } else {
+                            targetFollowers.size.toLong()
+                        }
                         ConnectionsModeTab(
-                            label = "Followers (${targetFollowers.size})",
+                            label = "Followers (${formatCompactCount(targetTotalFollowers)})",
                             selected = mode == ConnectionsSheetMode.FOLLOWERS,
                             modifier = Modifier
                                 .weight(1f)
@@ -421,8 +432,12 @@ fun FollowersFollowingSheet(
                                                 )
                                             }
                                         }
+                                        val cardTotalFollowers = viewModel.totalFollowersFor(
+                                            user = user,
+                                            followerCountsMap = followerCountsMap
+                                        )
                                         Text(
-                                            text = user.handle.ifBlank { user.shortCode },
+                                            text = "${user.handle.ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFollowers)} followers",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonCyan,
                                             maxLines = 1,
@@ -639,20 +654,24 @@ fun OtherUserProfileDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val totalFollowersCount = viewModel.totalFollowersFor(
+                                user = user,
+                                realFollowersOverride = targetFollowers.size
+                            )
                             ClickableStatBlock(
-                                count = userPosts.size + userReels.size,
+                                countText = formatCompactCount(userPosts.size + userReels.size),
                                 label = "posts",
                                 testTag = "other_profile_posts_stat",
                                 onClick = null
                             )
                             ClickableStatBlock(
-                                count = targetFollowers.size,
+                                countText = formatCompactCount(totalFollowersCount),
                                 label = "followers",
                                 testTag = "other_profile_followers_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWERS }
                             )
                             ClickableStatBlock(
-                                count = targetFollowing.size,
+                                countText = formatCompactCount(targetFollowing.size),
                                 label = "following",
                                 testTag = "other_profile_following_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
@@ -958,7 +977,7 @@ private fun ConnectionsModeTab(
 
 @Composable
 private fun ClickableStatBlock(
-    count: Int,
+    countText: String,
     label: String,
     testTag: String,
     onClick: (() -> Unit)?
@@ -973,7 +992,7 @@ private fun ClickableStatBlock(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = count.toString(),
+            text = countText,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
             color = TextPrimary
         )

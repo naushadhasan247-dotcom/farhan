@@ -101,6 +101,9 @@ class SupabaseRealtimeService(private val context: Context) {
     private val _followingFlow = MutableStateFlow<Set<String>>(emptySet())
     val followingFlow: StateFlow<Set<String>> = _followingFlow.asStateFlow()
 
+    private val _followerCountsMapFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val followerCountsMapFlow: StateFlow<Map<String, Int>> = _followerCountsMapFlow.asStateFlow()
+
     private val _blockedByMeFlow = MutableStateFlow<Set<String>>(emptySet())
     val blockedByMeFlow: StateFlow<Set<String>> = _blockedByMeFlow.asStateFlow()
 
@@ -282,6 +285,7 @@ class SupabaseRealtimeService(private val context: Context) {
         runCatching { webSocket?.close(1000, "Stopped") }
         webSocket = null
         _isRealtimeConnected.value = false
+        _followerCountsMapFlow.value = emptyMap()
         _adminSnapshotFlow.value = AdminDashboardSnapshot()
         _bannedLogoutEvent.value = null
     }
@@ -291,6 +295,7 @@ class SupabaseRealtimeService(private val context: Context) {
         fetchProfiles()
         fetchFollowers(uid)
         fetchFollowing(uid)
+        fetchAllFollowCounts()
         fetchBlocks(uid)
         fetchNotifications(uid)
         if (isAdminSession()) {
@@ -421,14 +426,15 @@ class SupabaseRealtimeService(private val context: Context) {
                         .ifBlank { oldRecord?.optString("follower_id").orEmpty() }
                     val followingId = record?.optString("following_id").orEmpty()
                         .ifBlank { oldRecord?.optString("following_id").orEmpty() }
-                    if (followingId == myUid || followerId == myUid) {
-                        scope.launch {
+                    scope.launch {
+                        fetchAllFollowCounts()
+                        if (followingId == myUid || followerId == myUid) {
                             fetchFollowers(myUid)
                             fetchFollowing(myUid)
                         }
-                    }
-                    if (isAdminSession()) {
-                        scope.launch { fetchAdminDashboardStats() }
+                        if (isAdminSession()) {
+                            fetchAdminDashboardStats()
+                        }
                     }
                 }
 
@@ -658,6 +664,20 @@ class SupabaseRealtimeService(private val context: Context) {
             set
         }
 
+    suspend fun fetchAllFollowCounts(): Result<Map<String, Int>> =
+        executeRest("follows?select=following_id&limit=10000").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val counts = mutableMapOf<String, Int>()
+            for (i in 0 until arr.length()) {
+                val targetId = arr.getJSONObject(i).optString("following_id")
+                if (targetId.isNotBlank()) {
+                    counts[targetId] = (counts[targetId] ?: 0) + 1
+                }
+            }
+            _followerCountsMapFlow.value = counts
+            counts
+        }
+
     suspend fun toggleFollow(
         myUid: String,
         targetUid: String,
@@ -673,6 +693,7 @@ class SupabaseRealtimeService(private val context: Context) {
                 prefer = "return=minimal"
             ).map {
                 fetchFollowing(myUid)
+                fetchAllFollowCounts()
             }
         } else {
             val body = JSONObject().apply {
@@ -687,6 +708,7 @@ class SupabaseRealtimeService(private val context: Context) {
                 prefer = "resolution=ignore-duplicates,return=minimal"
             ).map {
                 fetchFollowing(myUid)
+                fetchAllFollowCounts()
             }
         }
     }
@@ -978,6 +1000,7 @@ class SupabaseRealtimeService(private val context: Context) {
                 }
             }
         }
+        _followerCountsMapFlow.value = followerCounts
 
         val blockerCounts = mutableMapOf<String, Int>()
         val blockedByCounts = mutableMapOf<String, Int>()
@@ -1063,6 +1086,26 @@ class SupabaseRealtimeService(private val context: Context) {
         }
     }
 
+    suspend fun setUserFollowersCount(targetUid: String, followersCount: Long): Result<Unit> {
+        if (!isAdminSession()) {
+            return Result.failure(IllegalStateException("Only Admin (arshfaris23@gmail.com) can edit follower counts"))
+        }
+        val safeCount = followersCount.coerceAtLeast(0L)
+        val body = JSONObject().apply {
+            put("followers_count", safeCount)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchProfiles()
+            fetchAdminDashboardStats()
+        }
+    }
+
     // =========================================================================
     // JSON PARSERS
     // =========================================================================
@@ -1086,6 +1129,7 @@ class SupabaseRealtimeService(private val context: Context) {
             shortCode = obj.optString("short_code").ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
             accountType = obj.optString("account_type", "Personal"),
             isSuspended = isBanned,
+            followersCount = obj.optLong("followers_count", 0L).coerceAtLeast(0L),
             usernameChangeMonth = obj.optString("username_change_month"),
             usernameChangeCountInMonth = obj.optInt("username_change_count", 0),
             extraUsernameCredits = obj.optInt("extra_username_credits", 0),
