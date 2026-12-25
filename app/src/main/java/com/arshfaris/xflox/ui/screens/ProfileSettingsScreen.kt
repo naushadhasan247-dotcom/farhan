@@ -133,9 +133,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
+import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
+import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
@@ -188,6 +190,7 @@ fun ProfileSettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showEditDialog by remember { mutableStateOf(false) }
     var showStoryCreator by remember { mutableStateOf(false) }
+    var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
     var showCloseFriendsDialog by remember { mutableStateOf(false) }
     var showVipAlertsSheet by remember { mutableStateOf(false) }
     var vipPickerTarget by remember { mutableStateOf<com.arshfaris.xflox.model.UserProfile?>(null) }
@@ -811,6 +814,13 @@ fun ProfileSettingsScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color.White.copy(alpha = 0.06f))
                                             .border(0.5.dp, GlassBorderLight.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .clickable(enabled = mediaUrl.isNotBlank()) {
+                                                activeMediaViewer = MediaViewerPayload(
+                                                    url = mediaUrl,
+                                                    isVideo = isVideo,
+                                                    title = profile.displayName.ifBlank { profile.handle }
+                                                )
+                                            }
                                     ) {
                                         AsyncImage(
                                             model = mediaUrl,
@@ -2127,6 +2137,14 @@ fun ProfileSettingsScreen(
                 onOpenChat(peerUid)
             },
             onDismiss = { inspectedUserUid = null }
+        )
+    }
+
+    val viewingMedia = activeMediaViewer
+    if (viewingMedia != null) {
+        FullScreenMediaViewerDialog(
+            media = viewingMedia,
+            onDismiss = { activeMediaViewer = null }
         )
     }
 }

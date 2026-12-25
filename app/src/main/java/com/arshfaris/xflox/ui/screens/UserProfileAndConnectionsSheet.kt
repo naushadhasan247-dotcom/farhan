@@ -77,7 +77,9 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.FollowActionButton
+import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
@@ -553,6 +555,7 @@ fun OtherUserProfileDialog(
     var connectionsMode by remember { mutableStateOf<ConnectionsSheetMode?>(null) }
     var activeNestedUserUid by remember { mutableStateOf<String?>(null) }
     var showUnfollowConfirm by remember { mutableStateOf(false) }
+    var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -861,6 +864,13 @@ fun OtherUserProfileDialog(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color.White.copy(alpha = 0.06f))
                                             .border(0.5.dp, GlassBorderLight.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .clickable(enabled = mediaUrl.isNotBlank()) {
+                                                activeMediaViewer = MediaViewerPayload(
+                                                    url = mediaUrl,
+                                                    isVideo = isVideo,
+                                                    title = user.displayName.ifBlank { user.handle }
+                                                )
+                                            }
                                     ) {
                                         AsyncImage(
                                             model = mediaUrl,
@@ -935,6 +945,14 @@ fun OtherUserProfileDialog(
                 onOpenChat(peerUid)
             },
             onDismiss = { activeNestedUserUid = null }
+        )
+    }
+
+    val viewingMedia = activeMediaViewer
+    if (viewingMedia != null) {
+        FullScreenMediaViewerDialog(
+            media = viewingMedia,
+            onDismiss = { activeMediaViewer = null }
         )
     }
 }

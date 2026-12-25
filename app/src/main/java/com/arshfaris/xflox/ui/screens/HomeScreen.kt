@@ -115,7 +115,9 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.ui.components.FollowActionButton
+import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -174,6 +176,7 @@ fun HomeScreen(
     var inspectedUserUid by remember { mutableStateOf<String?>(null) }
     var pendingUnfollowUser by remember { mutableStateOf<UserProfile?>(null) }
     var showLiveRoomsSheet by remember { mutableStateOf(false) }
+    var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
 
     val otherUsers = remember(allUsers, currentUser.uid, searchQuery, prefs.mutedUids, prefs.hiddenWords) {
         allUsers
@@ -543,6 +546,16 @@ fun HomeScreen(
                                         inspectedUserUid = post.authorUid
                                     } else {
                                         onOpenProfile()
+                                    }
+                                },
+                                onMediaClick = {
+                                    if (post.mediaUrl.isNotBlank()) {
+                                        activeMediaViewer = MediaViewerPayload(
+                                            url = post.mediaUrl,
+                                            isVideo = post.isVideo,
+                                            title = post.authorName.ifBlank { post.authorHandle },
+                                            subtitle = post.caption
+                                        )
                                     }
                                 }
                             )
@@ -959,6 +972,14 @@ fun HomeScreen(
                 onOpenChat(peerUid)
             },
             onDismiss = { inspectedUserUid = null }
+        )
+    }
+
+    val viewingMedia = activeMediaViewer
+    if (viewingMedia != null) {
+        FullScreenMediaViewerDialog(
+            media = viewingMedia,
+            onDismiss = { activeMediaViewer = null }
         )
     }
 }
@@ -1665,7 +1686,8 @@ private fun HyperImmersiveWavePostCard(
     onSaveClick: () -> Unit,
     onComment: () -> Unit,
     onShare: () -> Unit,
-    onAuthorClick: () -> Unit
+    onAuthorClick: () -> Unit,
+    onMediaClick: () -> Unit
 ) {
     val preset = CameraFilterPreset.fromName(post.filterName)
     val handleText = post.authorHandle.ifBlank {
@@ -1781,6 +1803,7 @@ private fun HyperImmersiveWavePostCard(
                         color = Color.White.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(18.dp)
                     )
+                    .clickable(onClick = onMediaClick)
             ) {
                 AsyncImage(
                     model = post.mediaUrl,

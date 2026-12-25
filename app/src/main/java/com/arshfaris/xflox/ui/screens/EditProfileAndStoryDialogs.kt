@@ -243,12 +243,15 @@ fun EditProfileDialog(
     var bio by remember(profile.bio) { mutableStateOf(profile.bio) }
     var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
     var adRewardStatus by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             pickedAvatarUri = uri
+            saveError = null
         }
     }
 
@@ -262,7 +265,8 @@ fun EditProfileDialog(
     val isUsernameChanged = oldHandleClean.isNotBlank() && newHandleClean != oldHandleClean
     val quotaBlocked = isUsernameChanged && !quota.canChangeUsername
 
-    val canSave = !isBusy &&
+    val canSave = !isSaving &&
+        !isBusy &&
         !quotaBlocked &&
         displayName.isNotBlank() &&
         newHandleClean.length >= 3 &&
@@ -271,7 +275,7 @@ fun EditProfileDialog(
         usernameStatus !is UsernameCheckStatus.Checking
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -534,34 +538,99 @@ fun EditProfileDialog(
                 )
                     }
 
+                    if (!saveError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = NeonDanger.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "Save error",
+                                    tint = NeonDanger,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = saveError.orEmpty(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NeonDanger,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = onDismiss) {
+                        TextButton(
+                            enabled = !isSaving,
+                            onClick = onDismiss
+                        ) {
                             Text("Cancel", color = TextSecondary)
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         TextButton(
                             enabled = canSave,
                             onClick = {
+                                saveError = null
+                                isSaving = true
                                 viewModel.saveFullProfile(
                                     displayName = displayName,
                                     rawUsername = username,
                                     bio = bio,
                                     newAvatarUri = pickedAvatarUri,
-                                    onComplete = onDismiss
+                                    onComplete = {
+                                        isSaving = false
+                                        onDismiss()
+                                    },
+                                    onError = { errMsg ->
+                                        isSaving = false
+                                        saveError = errMsg
+                                    },
+                                    onFinally = {
+                                        isSaving = false
+                                    }
                                 )
                             },
                             modifier = Modifier.testTag("save_profile_button")
                         ) {
-                            Text(if (isBusy) "Saving..." else "Save", color = if (canSave) NeonMint else TextSecondary)
+                            Text(
+                                text = if (isSaving) "Saving..." else "Save",
+                                color = if (canSave) NeonMint else TextSecondary
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    val alertErr = saveError
+    if (alertErr != null) {
+        AlertDialog(
+            onDismissRequest = { saveError = null },
+            containerColor = GlassSurfaceElevated,
+            title = {
+                Text("Could Not Save Profile", color = NeonDanger, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(alertErr, color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+            },
+            confirmButton = {
+                TextButton(onClick = { saveError = null }) {
+                    Text("OK", color = NeonCyan)
+                }
+            }
+        )
     }
 }
 
@@ -859,16 +928,22 @@ fun StoryCreatorDialog(
                 onClick = {
                     val target = mediaUri ?: return@Button
                     scope.launch {
-                        val finalUri = if (!isVideo && selectedFilter != CameraFilterPreset.ORIGINAL) {
+                        val bakedPhoto = !isVideo && selectedFilter != CameraFilterPreset.ORIGINAL
+                        val finalUri = if (bakedPhoto) {
                             bakeColorFilterToJpeg(context, target, selectedFilter)
                         } else {
                             target
+                        }
+                        val publishFilter = if (bakedPhoto) {
+                            "${CameraFilterPreset.BAKED_PREFIX}${selectedFilter.displayName}"
+                        } else {
+                            selectedFilter.displayName
                         }
                         viewModel.publishStory(
                             mediaUri = finalUri,
                             isVideo = isVideo,
                             caption = caption,
-                            filterName = selectedFilter.displayName,
+                            filterName = publishFilter,
                             audience = storyAudience,
                             music = selectedMusic,
                             onComplete = onDismiss

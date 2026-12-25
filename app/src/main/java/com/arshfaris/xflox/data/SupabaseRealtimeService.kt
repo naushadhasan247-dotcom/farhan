@@ -588,24 +588,87 @@ class SupabaseRealtimeService(private val context: Context) {
         bio: String,
         newPhotoUrl: String?
     ): Result<Unit> {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) {
+            return Result.failure(IllegalStateException("Please sign in to update profile"))
+        }
         val normalized = normalizeUsername(rawUsername)
+        val cleanName = displayName.trim().take(60)
+        val cleanBio = bio.trim().take(180)
+        val now = System.currentTimeMillis()
+
+        val availability = checkUsernameAvailable(normalized, cleanUid)
+        if (availability.isFailure) {
+            // Only abort immediately on explicit validation errors; transient network errors still try PATCH
+            val err = availability.exceptionOrNull()
+            if (err is IllegalArgumentException) {
+                return Result.failure(err)
+            }
+        } else if (availability.getOrNull() == false) {
+            return Result.failure(IllegalStateException("@$normalized is already taken"))
+        }
+
         val body = JSONObject().apply {
-            put("display_name", displayName.trim().take(60))
+            put("display_name", cleanName)
             put("username", normalized)
-            put("bio", bio.trim().take(180))
-            put("updated_at", System.currentTimeMillis())
+            put("bio", cleanBio)
+            put("updated_at", now)
             if (!newPhotoUrl.isNullOrBlank()) {
                 put("photo_url", newPhotoUrl.trim())
             }
         }
-        return executeRest(
-            pathAndQuery = "profiles?id=eq.${enc(uid)}",
+        val patchRes = executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(cleanUid)}",
             method = "PATCH",
             bodyJson = body.toString(),
-            prefer = "return=minimal"
-        ).map {
-            fetchProfiles()
+            prefer = "return=representation"
+        )
+        if (patchRes.isFailure) {
+            return Result.failure(patchRes.exceptionOrNull() ?: IllegalStateException("Failed to update profile"))
         }
+
+        // If the row did not exist yet (PATCH updated 0 rows -> "[]"), insert it cleanly now
+        val rawResp = patchRes.getOrNull().orEmpty()
+        val updatedRows = runCatching { JSONArray(rawResp).length() }.getOrDefault(0)
+        if (updatedRows == 0) {
+            val insertBody = JSONObject().apply {
+                put("id", cleanUid)
+                put("display_name", cleanName)
+                put("username", normalized)
+                put("email", currentUserEmail)
+                put("bio", cleanBio)
+                put("photo_url", newPhotoUrl?.trim().orEmpty())
+                put("short_code", "XF-${kotlin.math.abs(cleanUid.hashCode()) % 9000 + 1000}")
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            val insertRes = executeRest(
+                pathAndQuery = "profiles",
+                method = "POST",
+                bodyJson = insertBody.toString(),
+                prefer = "resolution=merge-duplicates,return=minimal"
+            )
+            if (insertRes.isFailure) {
+                return Result.failure(insertRes.exceptionOrNull() ?: IllegalStateException("Failed to create profile"))
+            }
+        }
+
+        // Update local profiles cache immediately so UI reflects name, handle & avatar right away
+        val existingList = _profilesFlow.value
+        val existingIdx = existingList.indexOfFirst { it.uid == cleanUid }
+        if (existingIdx >= 0) {
+            val prev = existingList[existingIdx]
+            val updated = prev.copy(
+                displayName = cleanName,
+                handle = "@$normalized",
+                bio = cleanBio,
+                photoUrl = newPhotoUrl?.trim()?.takeIf { it.isNotBlank() } ?: prev.photoUrl,
+                updatedAt = now
+            )
+            _profilesFlow.value = existingList.toMutableList().apply { set(existingIdx, updated) }
+        }
+        runCatching { fetchProfiles() }
+        return Result.success(Unit)
     }
 
     suspend fun saveFcmToken(uid: String, token: String): Result<Unit> {

@@ -1363,18 +1363,19 @@ private fun ReelVideoPage(
                                 }
                             }
 
-                            if (reelFilter != CameraFilterPreset.ORIGINAL) {
+                            val reelBadge = CameraFilterPreset.badgeLabel(reel.filterName)
+                            if (reelBadge.isNotBlank() && !reelBadge.equals(CameraFilterPreset.ORIGINAL.displayName, ignoreCase = true)) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(Color(0xCC0A101F))
-                                        .border(1.dp, reelFilter.glowAccent.copy(alpha = 0.8f), RoundedCornerShape(999.dp))
+                                        .border(1.dp, (if (reelFilter != CameraFilterPreset.ORIGINAL) reelFilter.glowAccent else NeonCyan).copy(alpha = 0.8f), RoundedCornerShape(999.dp))
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = reelFilter.displayName,
+                                        text = reelBadge,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = reelFilter.glowAccent
+                                        color = if (reelFilter != CameraFilterPreset.ORIGINAL) reelFilter.glowAccent else NeonCyan
                                     )
                                 }
                             }

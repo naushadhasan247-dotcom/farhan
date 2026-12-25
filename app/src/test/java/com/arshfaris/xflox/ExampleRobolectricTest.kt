@@ -214,42 +214,34 @@ class ExampleRobolectricTest {
     fun cameraFilterPresetsAndFeedPostModelCoverAllStudioFilters() {
         val names = CameraFilterPreset.entries.map { it.displayName }
         assertTrue(names.contains("Original"))
-        assertTrue(names.contains("Snow White"))
-        assertTrue(names.contains("Fair Glow"))
-        assertTrue(names.contains("Pearl Mist"))
-        assertTrue(names.contains("Crystal"))
         assertTrue(names.contains("Paris"))
+        assertTrue(names.contains("Los Angeles"))
+        assertTrue(names.contains("Tokyo"))
         assertTrue(names.contains("Oslo"))
-        assertTrue(names.contains("Seoul Glass"))
-        assertTrue(names.contains("Milk Tea"))
-        assertTrue(names.contains("Neon Cyber"))
-        assertTrue(names.contains("Golden Hour"))
-        assertTrue(names.contains("Noir B&W"))
-        assertTrue(names.contains("Vivid Pop"))
-        assertTrue(names.contains("Dreamy Glow"))
-        assertTrue(names.contains("Vintage Film"))
-        assertTrue(names.contains("Cool Aqua"))
-        assertTrue(names.contains("Sunset Rose"))
-        assertTrue(names.contains("Cyber Punk"))
-        assertTrue(names.contains("Teal & Orange"))
-        assertTrue(names.contains("Polaroid 77"))
-        assertTrue(CameraFilterPreset.entries.size >= 35)
+        assertTrue(names.contains("Clarendon"))
+        assertTrue(names.contains("Juno"))
+        assertTrue(names.contains("Vintage 1998"))
+        assertTrue(names.contains("Noir Pro"))
+        assertEquals(9, CameraFilterPreset.entries.size)
 
         CameraFilterPreset.entries.forEach { preset ->
             assertEquals(20, preset.matrixValues.size)
             assertEquals(20, preset.scaledMatrixValues(0.5f).size)
+            assertEquals(16, preset.toOpenGl4x4Matrix(0.75f).size)
             assertEquals(preset, CameraFilterPreset.fromName(preset.displayName))
         }
         assertEquals(CameraFilterPreset.ORIGINAL, CameraFilterPreset.fromName("unknown_filter"))
+        assertEquals(CameraFilterPreset.ORIGINAL, CameraFilterPreset.fromName("Baked: Tokyo • Cyber Visor"))
+        assertEquals("Tokyo • Cyber Visor", CameraFilterPreset.badgeLabel("Baked: Tokyo • Cyber Visor"))
         assertEquals(3, CaptureDestination.entries.size)
 
         val post = FeedPost(
             id = "p1",
             authorUid = "u1",
             mediaUrl = "https://example.com/photo.jpg",
-            filterName = "Neon Cyber"
+            filterName = "Tokyo"
         )
-        assertEquals("Neon Cyber", post.filterName)
+        assertEquals("Tokyo", post.filterName)
         assertFalse(post.isVideo)
 
         val voiceMsg = com.arshfaris.xflox.model.ChatMessage(

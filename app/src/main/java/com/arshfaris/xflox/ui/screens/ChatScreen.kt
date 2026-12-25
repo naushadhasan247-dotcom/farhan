@@ -206,7 +206,9 @@ import com.arshfaris.xflox.security.SecretTripleTapDetector
 import com.arshfaris.xflox.security.StudyNotesScratchpadOverlay
 import com.arshfaris.xflox.security.TouchlessAirGestureCameraGuard
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
+import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import androidx.compose.ui.draw.blur
@@ -280,6 +282,7 @@ fun ChatScreen(
 
     var showVaultSetupForChat by remember { mutableStateOf(false) }
     var previewCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
+    var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
     var showOwnerShieldSettings by remember { mutableStateOf(false) }
     var showOwnerFaceScanner by remember { mutableStateOf(false) }
     var isPanicScratchpadVisible by rememberSaveable { mutableStateOf(false) }
@@ -1433,6 +1436,19 @@ fun ChatScreen(
                             },
                             onReactionTap = { emoji ->
                                 viewModel.toggleMessageReaction(peerUid, msg, emoji)
+                            },
+                            onOpenMedia = { url, isVideo ->
+                                val senderTitle = if (msg.senderUid == viewModel.currentUserId) {
+                                    "You"
+                                } else {
+                                    peer.displayName.ifBlank { "Chat Media" }
+                                }
+                                activeMediaViewer = MediaViewerPayload(
+                                    url = url,
+                                    isVideo = isVideo,
+                                    title = senderTitle,
+                                    subtitle = msg.text
+                                )
                             }
                         )
                     }
@@ -2346,6 +2362,14 @@ fun ChatScreen(
             onDismiss = { showContactAlertDialog = false }
         )
     }
+
+    val viewingMedia = activeMediaViewer
+    if (viewingMedia != null) {
+        FullScreenMediaViewerDialog(
+            media = viewingMedia,
+            onDismiss = { activeMediaViewer = null }
+        )
+    }
 }
 
 @Composable
@@ -2454,7 +2478,8 @@ private fun ChatMessageBubble(
     onVotePoll: (Int) -> Unit,
     onLongPress: () -> Unit,
     onDoubleTap: () -> Unit,
-    onReactionTap: (String) -> Unit
+    onReactionTap: (String) -> Unit,
+    onOpenMedia: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
     Column(
@@ -2564,33 +2589,40 @@ private fun ChatMessageBubble(
                 }
             }
             if (message.imageUrl.isNotBlank()) {
-                AsyncImage(
-                    model = message.imageUrl,
-                    contentDescription = "Photo message",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(190.dp)
                         .clip(RoundedCornerShape(12.dp))
-                )
+                        .combinedClickable(
+                            onClick = { onOpenMedia(message.imageUrl, false) },
+                            onDoubleClick = onDoubleTap,
+                            onLongClick = onLongPress
+                        )
+                        .testTag("chat_photo_bubble_${message.id}")
+                ) {
+                    AsyncImage(
+                        model = message.imageUrl,
+                        contentDescription = "Photo message — tap to zoom",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             if (message.videoUrl.isNotBlank()) {
-                Surface(
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(message.videoUrl), "video/*")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.Black.copy(alpha = 0.42f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(118.dp)
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
                         .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .combinedClickable(
+                            onClick = { onOpenMedia(message.videoUrl, true) },
+                            onDoubleClick = onDoubleTap,
+                            onLongClick = onLongPress
+                        )
+                        .testTag("chat_video_bubble_${message.id}")
                 ) {
                     Column(
                         modifier = Modifier.fillMaxSize(),

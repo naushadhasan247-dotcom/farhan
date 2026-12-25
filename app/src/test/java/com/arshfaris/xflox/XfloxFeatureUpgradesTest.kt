@@ -104,8 +104,8 @@ class XfloxFeatureUpgradesTest {
     }
 
     @Test
-    fun cameraFilterCatalogHas35UniquePresetsAcrossCategories() {
-        assertEquals(35, CameraFilterPreset.entries.size)
+    fun cameraFilterCatalogHasInstagramPresetsAndArFaceLenses() {
+        assertEquals(9, CameraFilterPreset.entries.size)
         val names = CameraFilterPreset.entries.map { it.displayName }
         assertEquals(names.size, names.distinct().size)
 
@@ -114,8 +114,23 @@ class XfloxFeatureUpgradesTest {
             assertTrue("Category ${category.label} should not be empty", matching.isNotEmpty())
         }
 
-        val cyber = CameraFilterPreset.fromName("Cyber Punk")
-        assertEquals(CameraFilterPreset.CYBER_PUNK, cyber)
-        assertNotNull(cyber.toComposeColorFilter(1f))
+        val tokyo = CameraFilterPreset.fromName("Tokyo")
+        assertEquals(CameraFilterPreset.TOKYO, tokyo)
+        assertNotNull(tokyo.toComposeColorFilter(1f))
+        assertTrue(tokyo.toComposeColorFilter(0f) == null)
+
+        val arEntries = com.arshfaris.xflox.model.ArFaceFilter.entries
+        assertEquals(11, arEntries.size)
+        val arNames = arEntries.map { it.displayName }
+        assertEquals(arNames.size, arNames.distinct().size)
+        val arShortLabels = arEntries.map { it.shortLabel }
+        assertEquals(arShortLabels.size, arShortLabels.distinct().size)
+
+        assertTrue(com.arshfaris.xflox.model.ArFaceFilter.BIG_EYES.requiresBitmapWarp)
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.BUTTERFLY_CROWN))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.ANIME_FACE))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.DEVIL_HORNS))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.FLOWER_CROWN))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.THUG_LIFE_SHADES))
     }
 }

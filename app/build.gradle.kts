@@ -237,8 +237,9 @@ dependencies {
   implementation(libs.androidx.media3.effect)
   implementation(libs.androidx.work.runtime.ktx)
 
-  // Google ML Kit Selfie Segmentation (on-device AI Magic Green Screen)
+  // Google ML Kit Selfie Segmentation & Face Detection (on-device AI Green Screen + live AR face lenses)
   implementation(libs.mlkit.segmentation.selfie)
+  implementation(libs.mlkit.face.detection)
 
   // Agora RTC Calling (core audio/video/screen-share only; excludes ~32 MB unused AI/AV1/face plugins)
   implementation(libs.agora.rtc) {

@@ -570,7 +570,7 @@ fun AdminControlCenterDialog(
             val matchesSearch = search.isBlank() ||
                 u.displayName.contains(search, ignoreCase = true) ||
                 u.handle.contains(search, ignoreCase = true) ||
-                u.email.contains(search, ignoreCase = true) ||
+                u.shortCode.contains(search, ignoreCase = true) ||
                 u.uid.contains(search, ignoreCase = true)
             matchesStatus && matchesSearch
         }
@@ -804,7 +804,7 @@ fun AdminControlCenterDialog(
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search name, @username, or email", color = TextSecondary) },
+                        placeholder = { Text("Search name, @username, or User ID", color = TextSecondary) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan) },
                         singleLine = true,
                         modifier = Modifier
@@ -882,7 +882,7 @@ fun AdminControlCenterDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "${user.handle.ifBlank { user.shortCode }} • ${user.email.ifBlank { "UID ${user.uid.take(8)}" }}",
+                                                    text = "${user.handle.ifBlank { "@user" }} • ID: ${user.shortCode.ifBlank { "XF-${user.uid.take(5).uppercase()}" }}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = NeonCyan,
                                                     maxLines = 1,

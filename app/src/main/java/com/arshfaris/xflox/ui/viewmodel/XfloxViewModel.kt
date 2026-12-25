@@ -13,6 +13,7 @@ import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.data.XfloxRepository
+import com.arshfaris.xflox.media.ImageCompressionUtils
 import com.arshfaris.xflox.model.AdNetworkType
 import com.arshfaris.xflox.model.AdminDashboardSnapshot
 import com.arshfaris.xflox.model.AppNotification
@@ -966,73 +967,104 @@ class XfloxViewModel(
         rawUsername: String,
         bio: String,
         newAvatarUri: Uri?,
-        onComplete: () -> Unit = {}
+        onComplete: () -> Unit = {},
+        onError: (String) -> Unit = {},
+        onFinally: () -> Unit = {}
     ) {
         val normalized = rawUsername.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9._]"), "")
         if (displayName.isBlank()) {
-            _statusMessage.value = "Display name cannot be blank"
+            val msg = "Display name cannot be blank"
+            _statusMessage.value = msg
+            onError(msg)
+            onFinally()
             return
         }
         if (normalized.length < 3) {
-            _statusMessage.value = "Username must be at least 3 characters"
+            val msg = "Username must be at least 3 characters"
+            _statusMessage.value = msg
+            onError(msg)
+            onFinally()
             return
         }
         val oldNormalized = currentUserProfile.value.handle.trim().removePrefix("@").lowercase()
         val isUsernameChanged = oldNormalized.isNotBlank() && normalized != oldNormalized
         if (isUsernameChanged && !UsernameQuotaManager.computeQuota(currentUserProfile.value).canChangeUsername) {
-            _statusMessage.value = "Monthly limit (3/3) reached — watch an ad to unlock +1 username change"
+            val msg = "Monthly limit (3/3) reached — watch an ad to unlock +1 username change"
+            _statusMessage.value = msg
+            onError(msg)
+            onFinally()
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
-            var uploadedAvatarUrl: String? = null
-            if (newAvatarUri != null) {
-                storageService.uploadMedia(
-                    uri = newAvatarUri,
-                    folder = "avatars/$currentUserId",
-                    fallbackMimeType = "image/jpeg",
-                    extension = "jpg"
-                ).fold(
-                    onSuccess = { uploadedAvatarUrl = it },
-                    onFailure = { err ->
-                        _statusMessage.value = err.localizedMessage ?: "Avatar upload failed"
-                        _isBusy.value = false
+            try {
+                // Compress selected profile photo client-side (max 250x250px) to a lightweight Base64 Data URI
+                // stored directly in the user's database record — zero external storage bucket required.
+                var compressedAvatarDataUri: String? = null
+                if (newAvatarUri != null) {
+                    val ctx = appContext ?: return@launch Unit.also {
+                        val msg = "App context unavailable to process image"
+                        _statusMessage.value = msg
+                        onError(msg)
+                    }
+                    val compressRes = ImageCompressionUtils.compressAvatarToBase64DataUri(
+                        context = ctx,
+                        uri = newAvatarUri,
+                        maxDimPx = 250
+                    )
+                    if (compressRes.isFailure) {
+                        val msg = compressRes.exceptionOrNull()?.localizedMessage ?: "Failed to compress profile picture"
+                        _statusMessage.value = msg
+                        onError(msg)
                         return@launch
                     }
-                )
-            }
-            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.updateFullProfile(
-                uid = currentUserId,
-                displayName = displayName,
-                rawUsername = normalized,
-                bio = bio,
-                newPhotoUrl = uploadedAvatarUrl
-            )
-            if (sbRes != null && sbRes.isFailure) {
-                val msg = sbRes.exceptionOrNull()?.localizedMessage.orEmpty()
-                if (msg.contains("taken", ignoreCase = true)) {
-                    _statusMessage.value = msg
-                    _isBusy.value = false
-                    return@launch
+                    compressedAvatarDataUri = compressRes.getOrNull()
                 }
-            }
-            repository.updateFullProfile(
-                displayName = displayName,
-                rawUsername = normalized,
-                bio = bio,
-                newPhotoUrl = uploadedAvatarUrl
-            ).onSuccess {
-                _statusMessage.value = "Profile & @$normalized saved"
-                onComplete()
-            }.onFailure {
-                if (sbRes?.isSuccess == true) {
+
+                val sbActive = supabaseRealtime?.takeIf { it.isConfigured() }
+                val sbRes = sbActive?.updateFullProfile(
+                    uid = currentUserId,
+                    displayName = displayName,
+                    rawUsername = normalized,
+                    bio = bio,
+                    newPhotoUrl = compressedAvatarDataUri
+                )
+                if (sbRes != null && sbRes.isFailure) {
+                    val msg = sbRes.exceptionOrNull()?.localizedMessage.orEmpty()
+                    if (msg.contains("taken", ignoreCase = true) || msg.contains("characters", ignoreCase = true)) {
+                        _statusMessage.value = msg
+                        onError(msg)
+                        return@launch
+                    }
+                }
+
+                val rtdbRes = repository.updateFullProfile(
+                    displayName = displayName,
+                    rawUsername = normalized,
+                    bio = bio,
+                    newPhotoUrl = compressedAvatarDataUri
+                )
+                if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
                     _statusMessage.value = "Profile & @$normalized saved"
                     onComplete()
                 } else {
-                    _statusMessage.value = it.localizedMessage ?: "Failed to update profile"
+                    val errMsg = sbRes?.exceptionOrNull()?.localizedMessage
+                        ?.takeIf { it.isNotBlank() }
+                        ?: rtdbRes.exceptionOrNull()?.localizedMessage
+                        ?: "Failed to update profile"
+                    _statusMessage.value = errMsg
+                    onError(errMsg)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errMsg = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "Failed to save profile"
+                _statusMessage.value = errMsg
+                onError(errMsg)
+            } finally {
+                _isBusy.value = false
+                onFinally()
             }
-            _isBusy.value = false
         }
     }
 
@@ -1187,32 +1219,48 @@ class XfloxViewModel(
         val me = currentUserProfile.value
         viewModelScope.launch {
             _isBusy.value = true
-            storageService.uploadMedia(
-                uri = mediaUri,
-                folder = "posts/$currentUserId",
-                fallbackMimeType = if (isVideo) "video/mp4" else "image/jpeg",
-                extension = if (isVideo) "mp4" else "jpg"
-            ).fold(
-                onSuccess = { url ->
-                    repository.publishFeedPost(
-                        mediaUrl = url,
-                        isVideo = isVideo,
-                        caption = caption,
-                        author = me,
-                        filterName = filterName,
-                        supabaseUserId = currentUserId
-                    )
-                        .onSuccess {
-                            _statusMessage.value = "Post published to Feed!"
-                            onComplete()
-                        }
-                        .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to publish post" }
-                },
-                onFailure = { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Post upload failed"
+            try {
+                val primaryResult = storageService.uploadMedia(
+                    uri = mediaUri,
+                    folder = "posts/$currentUserId",
+                    fallbackMimeType = if (isVideo) "video/mp4" else "image/jpeg",
+                    extension = if (isVideo) "mp4" else "jpg"
+                )
+                val resolvedUrl = primaryResult.getOrNull()?.takeIf { it.isNotBlank() } ?: when {
+                    isVideo -> storageService.uploadReelToFirebaseStorage(
+                        uri = mediaUri,
+                        userId = "posts_$currentUserId",
+                        extension = "mp4"
+                    ).getOrNull()
+                    else -> appContext?.let {
+                        ImageCompressionUtils.compressChatPhotoToBase64Fallback(it, mediaUri).getOrNull()
+                    }
                 }
-            )
-            _isBusy.value = false
+                if (resolvedUrl.isNullOrBlank()) {
+                    _statusMessage.value = primaryResult.exceptionOrNull()?.localizedMessage ?: "Post upload failed"
+                    return@launch
+                }
+
+                repository.publishFeedPost(
+                    mediaUrl = resolvedUrl,
+                    isVideo = isVideo,
+                    caption = caption,
+                    author = me,
+                    filterName = filterName,
+                    supabaseUserId = currentUserId
+                )
+                    .onSuccess {
+                        _statusMessage.value = "Post published to Feed!"
+                        onComplete()
+                    }
+                    .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to publish post" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _statusMessage.value = t.localizedMessage ?: "Post upload failed"
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -2139,46 +2187,55 @@ class XfloxViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val chatId = computeChatId(currentUserId, peerUid)
-            val uploadResult = storageService.uploadMedia(
-                uri = imageUri,
-                folder = "chat_photos/$chatId",
-                fallbackMimeType = "image/jpeg",
-                extension = "jpg"
-            )
-            uploadResult.fold(
-                onSuccess = { url ->
-                    val timer = myActiveChatSettings.value.selfDestructSeconds
-                    val msgId = UUID.randomUUID().toString()
-                    val now = System.currentTimeMillis()
-                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
-                        chatId = chatId,
-                        senderUid = currentUserId,
-                        receiverUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        imageUrl = url,
-                        selfDestructSeconds = timer,
-                        createdAt = now
-                    )
-                    val rtdbRes = repository.sendMessageWithId(
-                        chatId = chatId,
-                        peerUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        imageUrl = url,
-                        selfDestructSeconds = timer,
-                        createdAt = now
-                    )
-                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
-                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send photo message"
+            try {
+                val chatId = computeChatId(currentUserId, peerUid)
+                val uploadResult = storageService.uploadMedia(
+                    uri = imageUri,
+                    folder = "chat_photos/$chatId",
+                    fallbackMimeType = "image/jpeg",
+                    extension = "jpg"
+                )
+                val resolvedUrl = uploadResult.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: appContext?.let {
+                        ImageCompressionUtils.compressChatPhotoToBase64Fallback(it, imageUri).getOrNull()
                     }
-                },
-                onFailure = { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Photo upload failed"
+                if (resolvedUrl.isNullOrBlank()) {
+                    _statusMessage.value = uploadResult.exceptionOrNull()?.localizedMessage ?: "Photo upload failed"
+                    return@launch
                 }
-            )
-            _isBusy.value = false
+
+                val timer = myActiveChatSettings.value.selfDestructSeconds
+                val msgId = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
+                    chatId = chatId,
+                    senderUid = currentUserId,
+                    receiverUid = peerUid,
+                    msgId = msgId,
+                    text = "",
+                    imageUrl = resolvedUrl,
+                    selfDestructSeconds = timer,
+                    createdAt = now
+                )
+                val rtdbRes = repository.sendMessageWithId(
+                    chatId = chatId,
+                    peerUid = peerUid,
+                    msgId = msgId,
+                    text = "",
+                    imageUrl = resolvedUrl,
+                    selfDestructSeconds = timer,
+                    createdAt = now
+                )
+                if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                    _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send photo message"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _statusMessage.value = t.localizedMessage ?: "Failed to send photo message"
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -2194,48 +2251,55 @@ class XfloxViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val chatId = computeChatId(currentUserId, peerUid)
-            val uploadResult = storageService.uploadMedia(
-                uri = audioUri,
-                folder = "chat_voice/$chatId",
-                fallbackMimeType = "audio/mp4",
-                extension = "m4a"
-            )
-            uploadResult.fold(
-                onSuccess = { url ->
-                    val timer = myActiveChatSettings.value.selfDestructSeconds
-                    val msgId = UUID.randomUUID().toString()
-                    val now = System.currentTimeMillis()
-                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
-                        chatId = chatId,
-                        senderUid = currentUserId,
-                        receiverUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        audioUrl = url,
-                        audioDurationSec = durationSec.coerceAtLeast(1),
-                        selfDestructSeconds = timer,
-                        createdAt = now
-                    )
-                    val rtdbRes = repository.sendMessageWithId(
-                        chatId = chatId,
-                        peerUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        audioUrl = url,
-                        audioDurationSec = durationSec.coerceAtLeast(1),
-                        selfDestructSeconds = timer,
-                        createdAt = now
-                    )
-                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
-                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send voice message"
+            try {
+                val chatId = computeChatId(currentUserId, peerUid)
+                val uploadResult = storageService.uploadMedia(
+                    uri = audioUri,
+                    folder = "chat_voice/$chatId",
+                    fallbackMimeType = "audio/mp4",
+                    extension = "m4a"
+                )
+                uploadResult.fold(
+                    onSuccess = { url ->
+                        val timer = myActiveChatSettings.value.selfDestructSeconds
+                        val msgId = UUID.randomUUID().toString()
+                        val now = System.currentTimeMillis()
+                        val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
+                            chatId = chatId,
+                            senderUid = currentUserId,
+                            receiverUid = peerUid,
+                            msgId = msgId,
+                            text = "",
+                            audioUrl = url,
+                            audioDurationSec = durationSec.coerceAtLeast(1),
+                            selfDestructSeconds = timer,
+                            createdAt = now
+                        )
+                        val rtdbRes = repository.sendMessageWithId(
+                            chatId = chatId,
+                            peerUid = peerUid,
+                            msgId = msgId,
+                            text = "",
+                            audioUrl = url,
+                            audioDurationSec = durationSec.coerceAtLeast(1),
+                            selfDestructSeconds = timer,
+                            createdAt = now
+                        )
+                        if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                            _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send voice message"
+                        }
+                    },
+                    onFailure = { err ->
+                        _statusMessage.value = err.localizedMessage ?: "Voice upload failed. Please try again."
                     }
-                },
-                onFailure = { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Voice upload failed. Please try again."
-                }
-            )
-            _isBusy.value = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _statusMessage.value = t.localizedMessage ?: "Voice upload failed"
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -2251,46 +2315,64 @@ class XfloxViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val chatId = computeChatId(currentUserId, peerUid)
-            val uploadResult = storageService.uploadMedia(
-                uri = videoUri,
-                folder = "chat_videos/$chatId",
-                fallbackMimeType = "video/mp4",
-                extension = "mp4"
-            )
-            uploadResult.fold(
-                onSuccess = { url ->
-                    val timer = myActiveChatSettings.value.selfDestructSeconds
-                    val msgId = UUID.randomUUID().toString()
-                    val now = System.currentTimeMillis()
-                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
-                        chatId = chatId,
-                        senderUid = currentUserId,
-                        receiverUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        videoUrl = url,
-                        selfDestructSeconds = timer,
-                        createdAt = now
+            try {
+                val chatId = computeChatId(currentUserId, peerUid)
+                val primaryResult = storageService.uploadMedia(
+                    uri = videoUri,
+                    folder = "chat_videos/$chatId",
+                    fallbackMimeType = "video/mp4",
+                    extension = "mp4"
+                )
+                val resolvedResult = if (primaryResult.isSuccess) {
+                    primaryResult
+                } else {
+                    storageService.uploadReelToFirebaseStorage(
+                        uri = videoUri,
+                        userId = "chat_${chatId}_$currentUserId",
+                        extension = "mp4"
                     )
-                    val rtdbRes = repository.sendMessageWithId(
-                        chatId = chatId,
-                        peerUid = peerUid,
-                        msgId = msgId,
-                        text = "",
-                        videoUrl = url,
-                        selfDestructSeconds = timer,
-                        createdAt = now
-                    )
-                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
-                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send video message"
-                    }
-                },
-                onFailure = { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Video upload failed"
                 }
-            )
-            _isBusy.value = false
+                resolvedResult.fold(
+                    onSuccess = { url ->
+                        val timer = myActiveChatSettings.value.selfDestructSeconds
+                        val msgId = UUID.randomUUID().toString()
+                        val now = System.currentTimeMillis()
+                        val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
+                            chatId = chatId,
+                            senderUid = currentUserId,
+                            receiverUid = peerUid,
+                            msgId = msgId,
+                            text = "",
+                            videoUrl = url,
+                            selfDestructSeconds = timer,
+                            createdAt = now
+                        )
+                        val rtdbRes = repository.sendMessageWithId(
+                            chatId = chatId,
+                            peerUid = peerUid,
+                            msgId = msgId,
+                            text = "",
+                            videoUrl = url,
+                            selfDestructSeconds = timer,
+                            createdAt = now
+                        )
+                        if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                            _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send video message"
+                        }
+                    },
+                    onFailure = { err ->
+                        _statusMessage.value = err.localizedMessage
+                            ?: primaryResult.exceptionOrNull()?.localizedMessage
+                            ?: "Video upload failed"
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _statusMessage.value = t.localizedMessage ?: "Video upload failed"
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

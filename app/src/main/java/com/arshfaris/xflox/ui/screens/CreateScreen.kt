@@ -151,21 +151,34 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.R
 import com.arshfaris.xflox.camera.AiGreenScreenEngine
+import com.arshfaris.xflox.camera.ArFaceCanvasRenderer
+import com.arshfaris.xflox.camera.FaceArEngine
 import com.arshfaris.xflox.camera.GreenScreenMode
+import com.arshfaris.xflox.camera.MediaVideoFilterBaker
+import com.arshfaris.xflox.camera.TrackedFaceState
 import com.arshfaris.xflox.camera.TwinCloneCompositor
 import com.arshfaris.xflox.camera.TwinCloneStage
 import com.arshfaris.xflox.camera.TwinSplitLayout
 import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
+import com.arshfaris.xflox.model.ArFaceFilter
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.CaptureDestination
 import com.arshfaris.xflox.model.FilterCategory
-import com.arshfaris.xflox.model.bakeColorFilterToJpeg
+import com.arshfaris.xflox.model.loadOrientedBitmap
+import com.arshfaris.xflox.ui.components.ArLensCarouselRow
 import com.arshfaris.xflox.ui.components.BeatSyncDialog
 import com.arshfaris.xflox.ui.components.CameraProFxRail
+import com.arshfaris.xflox.ui.components.FilterCategoryTabsRow
+import com.arshfaris.xflox.ui.components.FilterCarouselRow
+import com.arshfaris.xflox.ui.components.FilterIntensitySliderBar
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GreenScreenPickerRow
+import com.arshfaris.xflox.ui.components.InstagramFilterAtmosphereOverlay
+import com.arshfaris.xflox.ui.components.LiveArFaceOverlayCanvas
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
+import com.arshfaris.xflox.ui.components.StudioEffectDeckMode
+import com.arshfaris.xflox.ui.components.StudioEffectModeSwitcher
 import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.TwinCloneControlsBar
 import com.arshfaris.xflox.ui.components.TwinCloneViewfinderOverlay
@@ -225,6 +238,8 @@ fun CreateScreen(
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var selectedCategory by remember { mutableStateOf(FilterCategory.ALL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
+    var selectedArFilter by remember { mutableStateOf(ArFaceFilter.NONE) }
+    var effectDeckMode by remember { mutableStateOf(StudioEffectDeckMode.COLOR_LUTS) }
 
     var capturedUri by remember { mutableStateOf<Uri?>(null) }
     var capturedIsVideo by remember { mutableStateOf(false) }
@@ -273,6 +288,31 @@ fun CreateScreen(
     var showGreenScreenPicker by remember { mutableStateOf(false) }
     var greenScreenFrame by remember { mutableStateOf<Bitmap?>(null) }
 
+    // Feature 3: Snapchat-style Live AR Face Tracking Lenses (ML Kit Face Detection)
+    var trackedFaces by remember { mutableStateOf<List<TrackedFaceState>>(emptyList()) }
+    var warpedPreviewFrame by remember { mutableStateOf<Bitmap?>(null) }
+    val faceArEngine = remember(isLowRamDevice) {
+        FaceArEngine(
+            isLowRamDevice = isLowRamDevice,
+            onFacesUpdated = { faces ->
+                mainExecutor.execute { trackedFaces = faces }
+            },
+            onWarpedPreviewFrame = { bmp ->
+                mainExecutor.execute { warpedPreviewFrame = bmp }
+            }
+        )
+    }
+
+    LaunchedEffect(selectedArFilter) {
+        faceArEngine.setActiveFilter(selectedArFilter)
+        if (selectedArFilter == ArFaceFilter.NONE) {
+            trackedFaces = emptyList()
+            warpedPreviewFrame = null
+        } else if (!selectedArFilter.requiresBitmapWarp) {
+            warpedPreviewFrame = null
+        }
+    }
+
     val aiGreenScreenEngine = remember(isLowRamDevice) {
         AiGreenScreenEngine(isLowRamDevice = isLowRamDevice) { composited ->
             mainExecutor.execute {
@@ -288,9 +328,10 @@ fun CreateScreen(
         }
     }
 
-    DisposableEffect(aiGreenScreenEngine) {
+    DisposableEffect(aiGreenScreenEngine, faceArEngine) {
         onDispose {
             aiGreenScreenEngine.close()
+            faceArEngine.close()
             twinPart1FreezeBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
             twinPart1FreezeBitmap = null
         }
@@ -426,6 +467,8 @@ fun CreateScreen(
 
     // Always bind real CameraX Preview + Photo/Video capture when screen is active and permission is granted
     val needsGreenScreenAnalyzer = greenScreenMode != GreenScreenMode.OFF
+    val needsFaceArAnalyzer = selectedArFilter != ArFaceFilter.NONE
+    val needsAnyAnalyzer = needsGreenScreenAnalyzer || needsFaceArAnalyzer
     DisposableEffect(
         hasCameraPermission,
         isCameraActive,
@@ -433,7 +476,8 @@ fun CreateScreen(
         isVideoMode,
         capturedUri,
         cameraRetryNonce,
-        needsGreenScreenAnalyzer
+        needsGreenScreenAnalyzer,
+        needsFaceArAnalyzer
     ) {
         if (!hasCameraPermission || !isCameraActive || capturedUri != null) {
             boundCamera = null
@@ -505,17 +549,48 @@ fun CreateScreen(
                         activePreviewUseCase = previewUseCase
 
                         provider.unbindAll()
-                        val analysisUseCase = if (needsGreenScreenAnalyzer) {
+                        val analysisUseCase = if (needsAnyAnalyzer) {
                             ImageAnalysis.Builder()
-                                .setTargetResolution(aiGreenScreenEngine.analysisTargetSize())
+                                .setTargetResolution(
+                                    if (needsGreenScreenAnalyzer) aiGreenScreenEngine.analysisTargetSize()
+                                    else faceArEngine.analysisTargetSize()
+                                )
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                                 .build()
                                 .apply {
-                                    setAnalyzer(
-                                        aiGreenScreenEngine.getExecutor(),
-                                        aiGreenScreenEngine.createAnalyzer { useFrontCamera }
-                                    )
+                                    when {
+                                        needsGreenScreenAnalyzer && !needsFaceArAnalyzer -> {
+                                            setAnalyzer(
+                                                aiGreenScreenEngine.getExecutor(),
+                                                aiGreenScreenEngine.createAnalyzer { useFrontCamera }
+                                            )
+                                        }
+                                        needsFaceArAnalyzer && !needsGreenScreenAnalyzer -> {
+                                            setAnalyzer(
+                                                faceArEngine.getExecutor()
+                                            ) { proxy ->
+                                                faceArEngine.analyzeImageProxy(proxy, useFrontCamera)
+                                            }
+                                        }
+                                        else -> {
+                                            setAnalyzer(
+                                                faceArEngine.getExecutor()
+                                            ) { proxy ->
+                                                val rotation = proxy.imageInfo.rotationDegrees
+                                                val bmp = runCatching {
+                                                    val raw = proxy.toBitmap()
+                                                    FaceArEngine.rotateAndMirror(raw, rotation, useFrontCamera)
+                                                }.getOrNull()
+                                                if (bmp != null) {
+                                                    val copyForAr = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                                    bmp.recycle()
+                                                    faceArEngine.analyzeUprightBitmap(copyForAr, releaseBitmapWhenDone = true)
+                                                }
+                                                aiGreenScreenEngine.createAnalyzer { useFrontCamera }.analyze(proxy)
+                                            }
+                                        }
+                                    }
                                 }
                         } else null
 
@@ -933,9 +1008,13 @@ fun CreateScreen(
             selectedFilter = selectedFilter,
             filterIntensity = filterIntensity,
             selectedCategory = selectedCategory,
+            selectedArFilter = selectedArFilter,
+            liveFacesFallback = trackedFaces,
+            faceArEngine = faceArEngine,
             onSelectCategory = { selectedCategory = it },
             onSelectFilter = { selectedFilter = it },
             onIntensityChange = { filterIntensity = it },
+            onSelectArFilter = { selectedArFilter = it },
             destination = destination,
             onSelectDestination = { dest ->
                 destination = dest
@@ -949,11 +1028,15 @@ fun CreateScreen(
             onClearMusic = { selectedMusic = null },
             isGeneratingCaption = isGeneratingCaption,
             onGenerateAiCaption = {
+                val combinedEffectName = listOfNotNull(
+                    selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL },
+                    selectedArFilter.displayName.takeIf { selectedArFilter != ArFaceFilter.NONE }
+                ).joinToString(" + ").ifBlank { "Original" }
                 viewModel.generateAiCaption(
                     mediaUri = currentPreviewUri,
                     isVideo = capturedIsVideo,
                     destinationLabel = destination.label,
-                    filterName = selectedFilter.displayName
+                    filterName = combinedEffectName
                 ) { generated ->
                     caption = generated.take(220)
                 }
@@ -966,14 +1049,52 @@ fun CreateScreen(
             },
             onPublish = {
                 scope.launch {
-                    val uploadUri = if (!capturedIsVideo && selectedFilter != CameraFilterPreset.ORIGINAL) {
+                    val hasColorEffect = selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f
+                    val hasArEffect = selectedArFilter != ArFaceFilter.NONE
+                    val cleanEffectLabel = listOfNotNull(
+                        selectedFilter.displayName.takeIf { hasColorEffect },
+                        selectedArFilter.displayName.takeIf { hasArEffect }
+                    ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
+
+                    var uploadUri = currentPreviewUri
+                    var publishFilterName = cleanEffectLabel
+
+                    if (hasColorEffect || hasArEffect) {
                         isBakingFilter = true
-                        val baked = bakeColorFilterToJpeg(context, currentPreviewUri, selectedFilter, filterIntensity)
-                        isBakingFilter = false
-                        baked
-                    } else {
-                        currentPreviewUri
+                        try {
+                            if (!capturedIsVideo) {
+                                uploadUri = MediaVideoFilterBaker.bakePhotoWithFilterAndAr(
+                                    context = context,
+                                    sourceUri = currentPreviewUri,
+                                    preset = selectedFilter,
+                                    intensity = filterIntensity,
+                                    arFilter = selectedArFilter,
+                                    faceArEngine = faceArEngine,
+                                    fallbackFaces = trackedFaces
+                                )
+                                publishFilterName = "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel"
+                            } else {
+                                val (bakedVidUri, wasBaked) = MediaVideoFilterBaker.bakeVideoWithFilterAndAr(
+                                    context = context,
+                                    sourceUri = currentPreviewUri,
+                                    preset = selectedFilter,
+                                    intensity = filterIntensity,
+                                    arFilter = selectedArFilter,
+                                    faceArEngine = faceArEngine,
+                                    fallbackFaces = trackedFaces
+                                )
+                                uploadUri = bakedVidUri
+                                if (wasBaked) {
+                                    publishFilterName = "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel"
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(CREATE_TAG, "Media filter bake failed, continuing with original URI", t)
+                        } finally {
+                            isBakingFilter = false
+                        }
                     }
+
                     val targetDest = if (destination == CaptureDestination.REELS && !capturedIsVideo) {
                         CaptureDestination.FEED
                     } else {
@@ -985,7 +1106,7 @@ fun CreateScreen(
                                 mediaUri = uploadUri,
                                 isVideo = capturedIsVideo,
                                 caption = caption,
-                                filterName = selectedFilter.displayName
+                                filterName = publishFilterName
                             ) {
                                 capturedUri = null
                                 caption = ""
@@ -997,7 +1118,7 @@ fun CreateScreen(
                             viewModel.uploadAndPublishReel(
                                 videoUri = uploadUri,
                                 caption = caption,
-                                filterName = selectedFilter.displayName,
+                                filterName = publishFilterName,
                                 music = selectedMusic
                             ) {
                                 capturedUri = null
@@ -1011,7 +1132,7 @@ fun CreateScreen(
                                 mediaUri = uploadUri,
                                 isVideo = capturedIsVideo,
                                 caption = caption,
-                                filterName = selectedFilter.displayName,
+                                filterName = publishFilterName,
                                 audience = storyAudience,
                                 music = selectedMusic
                             ) {
@@ -1052,21 +1173,33 @@ fun CreateScreen(
                     )
                 )
                 .clipToBounds()
-                .pointerInput(selectedFilter) {
+                .pointerInput(selectedFilter, selectedArFilter, effectDeckMode) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccumulator = 0f },
                         onHorizontalDrag = { _, dragAmount ->
                             dragAccumulator += dragAmount
                             val threshold = 110f
                             if (dragAccumulator <= -threshold) {
-                                val entries = CameraFilterPreset.entries
-                                val nextIdx = (entries.indexOf(selectedFilter) + 1) % entries.size
-                                selectedFilter = entries[nextIdx]
+                                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
+                                    val entries = ArFaceFilter.entries
+                                    val nextIdx = (entries.indexOf(selectedArFilter) + 1) % entries.size
+                                    selectedArFilter = entries[nextIdx]
+                                } else {
+                                    val entries = CameraFilterPreset.entries
+                                    val nextIdx = (entries.indexOf(selectedFilter) + 1) % entries.size
+                                    selectedFilter = entries[nextIdx]
+                                }
                                 dragAccumulator = 0f
                             } else if (dragAccumulator >= threshold) {
-                                val entries = CameraFilterPreset.entries
-                                val prevIdx = (entries.indexOf(selectedFilter) - 1 + entries.size) % entries.size
-                                selectedFilter = entries[prevIdx]
+                                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
+                                    val entries = ArFaceFilter.entries
+                                    val prevIdx = (entries.indexOf(selectedArFilter) - 1 + entries.size) % entries.size
+                                    selectedArFilter = entries[prevIdx]
+                                } else {
+                                    val entries = CameraFilterPreset.entries
+                                    val prevIdx = (entries.indexOf(selectedFilter) - 1 + entries.size) % entries.size
+                                    selectedFilter = entries[prevIdx]
+                                }
                                 dragAccumulator = 0f
                             }
                         }
@@ -1188,11 +1321,21 @@ fun CreateScreen(
 
             // Live AI Magic Green Screen composited output (ML Kit Selfie Segmentation)
             val liveGreenFrame = greenScreenFrame
+            val liveWarpFrame = warpedPreviewFrame
             if (showLiveCameraFeed && greenScreenMode != GreenScreenMode.OFF && liveGreenFrame != null && !liveGreenFrame.isRecycled) {
                 Image(
                     bitmap = liveGreenFrame.asImageBitmap(),
                     contentDescription = "AI Magic Green Screen preview",
                     contentScale = ContentScale.Crop,
+                    colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (showLiveCameraFeed && selectedArFilter.requiresBitmapWarp && liveWarpFrame != null && !liveWarpFrame.isRecycled) {
+                Image(
+                    bitmap = liveWarpFrame.asImageBitmap(),
+                    contentDescription = "Live Big Eyes AR warp preview",
+                    contentScale = ContentScale.Crop,
+                    colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1203,6 +1346,15 @@ fun CreateScreen(
                 layout = twinLayout,
                 part1FreezeBitmap = twinPart1FreezeBitmap
             )
+
+            // Live 60fps Snapchat-style ML Kit AR Face Tracking Overlay
+            if (showLiveCameraFeed && frameVerifiedReal && selectedArFilter != ArFaceFilter.NONE) {
+                LiveArFaceOverlayCanvas(
+                    faces = trackedFaces,
+                    arFilter = selectedArFilter,
+                    centerCropMatch = true
+                )
+            }
 
             if (showLiveCameraFeed && frameVerifiedReal) {
                 InstagramFilterAtmosphereOverlay(
@@ -1434,9 +1586,25 @@ fun CreateScreen(
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = selectedFilter.displayName,
+                                text = "${selectedFilter.displayName} • ${(filterIntensity * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (selectedArFilter != ArFaceFilter.NONE) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .border(1.dp, selectedArFilter.accentColor.copy(alpha = 0.88f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = selectedArFilter.displayName,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = selectedArFilter.accentColor,
                                 maxLines = 1
                             )
                         }
@@ -1450,9 +1618,9 @@ fun CreateScreen(
                     ) {
                         Text(
                             text = if (showLiveCameraFeed && frameVerifiedReal) {
-                                "Full Screen • ${CameraFilterPreset.entries.size} FX"
+                                "AR Studio • ${CameraFilterPreset.entries.size - 1} LUTs"
                             } else {
-                                "${CameraFilterPreset.entries.size} Pro Filters"
+                                "${CameraFilterPreset.entries.size - 1} LUTs • ${ArFaceFilter.entries.size - 1} AR"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = NeonCyan,
@@ -1521,35 +1689,12 @@ fun CreateScreen(
                 .padding(top = 18.dp, bottom = 106.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (selectedFilter != CameraFilterPreset.ORIGINAL) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${(filterIntensity * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = selectedFilter.glowAccent,
-                        modifier = Modifier.width(34.dp)
-                    )
-                    Slider(
-                        value = filterIntensity,
-                        onValueChange = { filterIntensity = it },
-                        valueRange = 0.2f..1f,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(26.dp)
-                            .testTag("filter_intensity_slider"),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = selectedFilter.glowAccent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                        )
-                    )
-                }
+            if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
+                FilterIntensitySliderBar(
+                    preset = selectedFilter,
+                    intensity = filterIntensity,
+                    onIntensityChange = { filterIntensity = it }
+                )
             }
 
             if (showGreenScreenPicker) {
@@ -1564,17 +1709,46 @@ fun CreateScreen(
                 )
             }
 
-            FilterCategoryTabsRow(
-                selectedCategory = selectedCategory,
-                onSelectCategory = { selectedCategory = it }
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioEffectModeSwitcher(
+                    deckMode = effectDeckMode,
+                    activeFilter = selectedFilter,
+                    activeArFilter = selectedArFilter,
+                    onSelectDeckMode = { effectDeckMode = it }
+                )
+                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
+                    Text(
+                        text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Point at face",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else TextSecondary,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
+            }
 
-            FilterCarouselRow(
-                selectedFilter = selectedFilter,
-                selectedCategory = selectedCategory,
-                previewBitmap = null,
-                onSelectFilter = { selectedFilter = it }
-            )
+            if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
+                FilterCategoryTabsRow(
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { selectedCategory = it }
+                )
+                FilterCarouselRow(
+                    selectedFilter = selectedFilter,
+                    selectedCategory = selectedCategory,
+                    previewBitmap = null,
+                    onSelectFilter = { selectedFilter = it }
+                )
+            } else {
+                ArLensCarouselRow(
+                    selectedArFilter = selectedArFilter,
+                    onSelectArFilter = { selectedArFilter = it }
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -1743,278 +1917,6 @@ fun CreateScreen(
     }
 }
 
-@Composable
-private fun InstagramFilterAtmosphereOverlay(
-    filter: CameraFilterPreset,
-    intensity: Float = 1f,
-    applyFallbackTint: Boolean = false
-) {
-    val alphaScale = intensity.coerceIn(0f, 1f)
-    val smoothOverlayColor by animateColorAsState(
-        targetValue = when {
-            filter.overlayAlpha > 0f && filter.overlayTint != Color.Transparent ->
-                filter.overlayTint.copy(alpha = filter.overlayAlpha * alphaScale)
-            applyFallbackTint && filter == CameraFilterPreset.NOIR_BW ->
-                Color(0xFF111318).copy(alpha = 0.24f * alphaScale)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "filterOverlayTint"
-    )
-    val smoothBloomAlpha by animateFloatAsState(
-        targetValue = if (filter.bloomAlpha > 0f && filter.bloomColor != Color.Transparent) {
-            filter.bloomAlpha * alphaScale
-        } else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "filterBloomAlpha"
-    )
-    val smoothBloomColor by animateColorAsState(
-        targetValue = if (filter.bloomColor != Color.Transparent) filter.bloomColor else Color.White,
-        animationSpec = tween(durationMillis = 220),
-        label = "filterBloomColor"
-    )
-    val smoothLeakAlpha by animateFloatAsState(
-        targetValue = if (filter.leakAlpha > 0f && filter.leakColor != Color.Transparent) {
-            filter.leakAlpha * alphaScale
-        } else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "filterLeakAlpha"
-    )
-    val smoothVignetteAlpha by animateFloatAsState(
-        targetValue = (filter.vignetteAlpha * alphaScale).coerceIn(0f, 0.45f),
-        animationSpec = tween(durationMillis = 220),
-        label = "filterVignetteAlpha"
-    )
-
-    if (smoothOverlayColor.alpha > 0.002f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(smoothOverlayColor)
-        )
-    }
-    if (smoothBloomAlpha > 0.002f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            smoothBloomColor.copy(alpha = smoothBloomAlpha),
-                            smoothBloomColor.copy(alpha = smoothBloomAlpha * 0.35f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-    }
-    if (smoothLeakAlpha > 0.002f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            filter.leakColor.copy(alpha = smoothLeakAlpha),
-                            Color.Transparent,
-                            filter.glowAccent.copy(alpha = smoothLeakAlpha * 0.65f)
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(1200f, 1800f)
-                    )
-                )
-        )
-    }
-    if (smoothVignetteAlpha > 0.002f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Transparent,
-                            Color.Black.copy(alpha = smoothVignetteAlpha)
-                        )
-                    )
-                )
-        )
-    }
-}
-
-@Composable
-private fun FilterCategoryTabsRow(
-    selectedCategory: FilterCategory,
-    onSelectCategory: (FilterCategory) -> Unit
-) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(FilterCategory.entries, key = { it.name }) { category ->
-            val selected = category == selectedCategory
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 32.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        if (selected) Color.White.copy(alpha = 0.22f)
-                        else Color.Black.copy(alpha = 0.42f)
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(999.dp)
-                    )
-                    .clickable { onSelectCategory(category) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag("filter_cat_${category.name.lowercase()}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = category.label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 11.sp
-                    ),
-                    color = if (selected) Color.White else Color(0xFFB5C4DB),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterCarouselRow(
-    selectedFilter: CameraFilterPreset,
-    selectedCategory: FilterCategory = FilterCategory.ALL,
-    previewBitmap: ImageBitmap?,
-    onSelectFilter: (CameraFilterPreset) -> Unit
-) {
-    val visibleFilters = remember(selectedCategory) {
-        if (selectedCategory == FilterCategory.ALL) CameraFilterPreset.entries
-        else CameraFilterPreset.entries.filter { it.category == selectedCategory || it == CameraFilterPreset.ORIGINAL }.distinct()
-    }
-    val listState = rememberLazyListState()
-    LaunchedEffect(selectedFilter, selectedCategory) {
-        val index = visibleFilters.indexOf(selectedFilter)
-        if (index >= 0) {
-            listState.animateScrollToItem(index)
-        }
-    }
-
-    LazyRow(
-        state = listState,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items(visibleFilters, key = { it.name }) { preset ->
-            val selected = preset == selectedFilter
-            val scale by animateFloatAsState(
-                targetValue = if (selected) 1.08f else 0.94f,
-                label = "filterChipScale"
-            )
-            Column(
-                modifier = Modifier
-                    .width(68.dp)
-                    .scale(scale)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectFilter(preset) }
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                    .testTag("filter_chip_${preset.name}"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .shadow(
-                            elevation = if (selected) 12.dp else 3.dp,
-                            shape = CircleShape,
-                            ambientColor = preset.glowAccent,
-                            spotColor = preset.glowAccent
-                        )
-                        .clip(CircleShape)
-                        .border(
-                            width = if (selected) 2.5.dp else 1.dp,
-                            brush = if (selected) {
-                                Brush.linearGradient(listOf(Color.White, preset.glowAccent))
-                            } else {
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.55f),
-                                        Color.White.copy(alpha = 0.20f)
-                                    )
-                                )
-                            },
-                            shape = CircleShape
-                        )
-                        .padding(3.dp)
-                        .clip(CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (previewBitmap != null) {
-                        Image(
-                            bitmap = previewBitmap,
-                            contentDescription = preset.displayName,
-                            contentScale = ContentScale.Crop,
-                            colorFilter = preset.toComposeColorFilter(),
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (preset.overlayAlpha > 0f && preset.overlayTint != Color.Transparent) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(preset.overlayTint.copy(alpha = preset.overlayAlpha))
-                            )
-                        }
-                    } else {
-                        // Crisp studio crystal-orb preview swatch (no ugly blocky camera artifacts)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = if (preset.category == FilterCategory.BEAUTY) 0.92f else 0.45f),
-                                            preset.previewSwatchTop,
-                                            preset.previewSwatchBottom
-                                        ),
-                                        center = Offset(24f, 20f),
-                                        radius = 120f
-                                    )
-                                )
-                        ) {
-                            // Subtle top-left glass specular highlight dot
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 10.dp, top = 8.dp)
-                                    .size(12.dp, 6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.White.copy(alpha = 0.65f))
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = preset.displayName,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
-}
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun CaptureReviewComposer(
@@ -2023,9 +1925,13 @@ private fun CaptureReviewComposer(
     selectedFilter: CameraFilterPreset,
     filterIntensity: Float,
     selectedCategory: FilterCategory,
+    selectedArFilter: ArFaceFilter,
+    liveFacesFallback: List<TrackedFaceState>,
+    faceArEngine: FaceArEngine,
     onSelectCategory: (FilterCategory) -> Unit,
     onSelectFilter: (CameraFilterPreset) -> Unit,
     onIntensityChange: (Float) -> Unit,
+    onSelectArFilter: (ArFaceFilter) -> Unit,
     destination: CaptureDestination,
     onSelectDestination: (CaptureDestination) -> Unit,
     storyAudience: String,
@@ -2043,6 +1949,17 @@ private fun CaptureReviewComposer(
 ) {
     val context = LocalContext.current
     var reviewThumbnail by remember(mediaUri) { mutableStateOf<ImageBitmap?>(null) }
+    var reviewFaces by remember(mediaUri) { mutableStateOf(liveFacesFallback) }
+    var reviewWarpedBitmap by remember(mediaUri) { mutableStateOf<Bitmap?>(null) }
+    var reviewDeckMode by remember {
+        mutableStateOf(
+            if (selectedArFilter != ArFaceFilter.NONE && selectedFilter == CameraFilterPreset.ORIGINAL) {
+                StudioEffectDeckMode.AR_LENSES
+            } else {
+                StudioEffectDeckMode.COLOR_LUTS
+            }
+        )
+    }
 
     val supportsMusic = destination == CaptureDestination.STORY || (destination == CaptureDestination.REELS && isVideo)
     val musicAudioUrl = selectedMusic?.audioUrlOrUri.orEmpty()
@@ -2065,6 +1982,65 @@ private fun CaptureReviewComposer(
 
     LaunchedEffect(mediaUri, isVideo) {
         reviewThumbnail = loadReviewThumbnail(context, mediaUri, isVideo)
+        if (!isVideo) {
+            val detected = withContext(Dispatchers.Default) {
+                val bmp = loadOrientedBitmap(context, mediaUri) ?: return@withContext emptyList()
+                try {
+                    faceArEngine.detectFacesBlocking(bmp, useAccurate = true)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            if (detected.isNotEmpty()) {
+                reviewFaces = detected
+            }
+        } else if (reviewFaces.isEmpty()) {
+            val probed = withContext(Dispatchers.Default) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, mediaUri)
+                    val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (frame != null) {
+                        val faces = faceArEngine.detectFacesBlocking(frame, useAccurate = false)
+                        frame.recycle()
+                        faces
+                    } else emptyList()
+                } catch (_: Throwable) {
+                    emptyList()
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            if (probed.isNotEmpty()) {
+                reviewFaces = probed
+            }
+        }
+    }
+
+    LaunchedEffect(mediaUri, isVideo, selectedArFilter, reviewFaces) {
+        if (!isVideo && selectedArFilter.requiresBitmapWarp && reviewFaces.isNotEmpty()) {
+            reviewWarpedBitmap = withContext(Dispatchers.Default) {
+                val bmp = loadOrientedBitmap(context, mediaUri) ?: return@withContext null
+                try {
+                    val maxDim = 960
+                    val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1))
+                    val scaled = if (scale < 0.99f) {
+                        Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true).also {
+                            if (it !== bmp) bmp.recycle()
+                        }
+                    } else {
+                        bmp
+                    }
+                    ArFaceCanvasRenderer.applyBigEyesWarpToBitmap(scaled, reviewFaces).also {
+                        scaled.recycle()
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        } else {
+            reviewWarpedBitmap = null
+        }
     }
 
     Column(
@@ -2103,8 +2079,12 @@ private fun CaptureReviewComposer(
                     .border(1.dp, selectedFilter.glowAccent, RoundedCornerShape(999.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
+                val activeTag = listOfNotNull(
+                    selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL },
+                    selectedArFilter.shortLabel.takeIf { selectedArFilter != ArFaceFilter.NONE }
+                ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
                 Text(
-                    text = selectedFilter.displayName,
+                    text = activeTag,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = selectedFilter.glowAccent,
                     maxLines = 1
@@ -2143,14 +2123,35 @@ private fun CaptureReviewComposer(
                     intensity = filterIntensity,
                     modifier = Modifier.fillMaxSize()
                 )
+                LiveArFaceOverlayCanvas(
+                    faces = reviewFaces,
+                    arFilter = selectedArFilter,
+                    centerCropMatch = true
+                )
                 InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
             } else {
-                AsyncImage(
-                    model = mediaUri,
-                    contentDescription = "Captured preview",
-                    contentScale = ContentScale.Crop,
-                    colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
-                    modifier = Modifier.fillMaxSize()
+                val warpBmp = reviewWarpedBitmap
+                if (warpBmp != null && !warpBmp.isRecycled) {
+                    Image(
+                        bitmap = warpBmp.asImageBitmap(),
+                        contentDescription = "Captured preview",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = mediaUri,
+                        contentDescription = "Captured preview",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                LiveArFaceOverlayCanvas(
+                    faces = reviewFaces,
+                    arFilter = selectedArFilter,
+                    centerCropMatch = true
                 )
                 InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
             }
@@ -2165,47 +2166,45 @@ private fun CaptureReviewComposer(
                 .padding(top = 10.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (selectedFilter != CameraFilterPreset.ORIGINAL) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${(filterIntensity * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = selectedFilter.glowAccent,
-                        modifier = Modifier.width(34.dp)
-                    )
-                    Slider(
-                        value = filterIntensity,
-                        onValueChange = onIntensityChange,
-                        valueRange = 0.2f..1f,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(26.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = selectedFilter.glowAccent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                        )
-                    )
-                }
+            if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
+                FilterIntensitySliderBar(
+                    preset = selectedFilter,
+                    intensity = filterIntensity,
+                    onIntensityChange = onIntensityChange
+                )
             }
 
-            FilterCategoryTabsRow(
-                selectedCategory = selectedCategory,
-                onSelectCategory = onSelectCategory
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                StudioEffectModeSwitcher(
+                    deckMode = reviewDeckMode,
+                    activeFilter = selectedFilter,
+                    activeArFilter = selectedArFilter,
+                    onSelectDeckMode = { reviewDeckMode = it },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            }
 
-            FilterCarouselRow(
-                selectedFilter = selectedFilter,
-                selectedCategory = selectedCategory,
-                previewBitmap = reviewThumbnail,
-                onSelectFilter = onSelectFilter
-            )
+            if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
+                FilterCategoryTabsRow(
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = onSelectCategory
+                )
+                FilterCarouselRow(
+                    selectedFilter = selectedFilter,
+                    selectedCategory = selectedCategory,
+                    previewBitmap = reviewThumbnail,
+                    onSelectFilter = onSelectFilter
+                )
+            } else {
+                ArLensCarouselRow(
+                    selectedArFilter = selectedArFilter,
+                    onSelectArFilter = onSelectArFilter
+                )
+            }
 
             Row(
                 modifier = Modifier
