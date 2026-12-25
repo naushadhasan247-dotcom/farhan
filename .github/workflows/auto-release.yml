@@ -77,37 +77,41 @@ jobs:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           FIREBASE_STORAGE_BUCKET: ${{ secrets.FIREBASE_STORAGE_BUCKET }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+          if [ -f app/google-services.json ]; then
+            echo "Found existing app/google-services.json; keeping it intact."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Decoding app/google-services.json from GitHub Secrets..."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json || echo "::warning::Failed to decode GOOGLE_SERVICES_JSON_BASE64."
+          else
+            echo "::warning::app/google-services.json is missing; relying on fallback BuildConfig values."
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing! Ensure GOOGLE_SERVICES_JSON_BASE64 or FIREBASE_APP_ID + FIREBASE_API_KEY secrets are configured."
-          fi
+
           trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
-          C_NAME="$(trim "$CLOUDINARY_CLOUD_NAME")"
-          C_PRESET="$(trim "$CLOUDINARY_UPLOAD_PRESET")"
-          C_KEY="$(trim "$CLOUDINARY_API_KEY")"
-          A_ID="$(trim "$AGORA_APP_ID")"
-          S_URL="$(trim "$SUPABASE_URL")"
-          S_KEY="$(trim "$SUPABASE_ANON_KEY")"
-          AM_APP="$(trim "$ADMOB_APP_ID")"
-          AM_BAN="$(trim "$ADMOB_BANNER_ID")"
-          AM_INT="$(trim "$ADMOB_INTERSTITIAL_ID")"
-          AM_REW="$(trim "$ADMOB_REWARDED_ID")"
-          U_ID="$(trim "$UNITY_GAME_ID")"
-          ST_ID="$(trim "$STARTIO_APP_ID")"
-          FB_PROJECT="$(trim "$FIREBASE_PROJECT_ID")"
-          FB_DB="$(trim "$FIREBASE_DATABASE_URL")"
-          FB_APP="$(trim "$FIREBASE_APP_ID")"
-          FB_KEY="$(trim "$FIREBASE_API_KEY")"
-          FB_BUCKET="$(trim "$FIREBASE_STORAGE_BUCKET")"
+          C_NAME="$(trim "${CLOUDINARY_CLOUD_NAME:-}")"
+          C_PRESET="$(trim "${CLOUDINARY_UPLOAD_PRESET:-}")"
+          C_KEY="$(trim "${CLOUDINARY_API_KEY:-}")"
+          A_ID="$(trim "${AGORA_APP_ID:-}")"
+          S_URL="$(trim "${SUPABASE_URL:-}")"
+          S_KEY="$(trim "${SUPABASE_ANON_KEY:-}")"
+          AM_APP="$(trim "${ADMOB_APP_ID:-}")"
+          AM_BAN="$(trim "${ADMOB_BANNER_ID:-}")"
+          AM_INT="$(trim "${ADMOB_INTERSTITIAL_ID:-}")"
+          AM_REW="$(trim "${ADMOB_REWARDED_ID:-}")"
+          U_ID="$(trim "${UNITY_GAME_ID:-}")"
+          ST_ID="$(trim "${STARTIO_APP_ID:-}")"
+          FB_PROJECT="$(trim "${FIREBASE_PROJECT_ID:-}")"
+          FB_DB="$(trim "${FIREBASE_DATABASE_URL:-}")"
+          FB_APP="$(trim "${FIREBASE_APP_ID:-}")"
+          FB_KEY="$(trim "${FIREBASE_API_KEY:-}")"
+          FB_BUCKET="$(trim "${FIREBASE_STORAGE_BUCKET:-}")"
+
           if ! printf '%s' "$AM_APP" | grep -qE '^ca-app-pub-[0-9]{16}~[0-9]{10}$'; then
             AM_APP="ca-app-pub-3940256099942544~3347511713"
           fi
           if ! printf '%s' "$ST_ID" | grep -qE '^[0-9]{8,12}$'; then
             ST_ID="200000000"
           fi
+
           {
             echo "CLOUDINARY_CLOUD_NAME=${C_NAME:-CLOUDINARY_CLOUD_NAME_DEFAULT_VALUE}"
             echo "CLOUDINARY_UPLOAD_PRESET=${C_PRESET:-CLOUDINARY_UPLOAD_PRESET_DEFAULT_VALUE}"
@@ -122,12 +126,14 @@ jobs:
             echo "UNITY_GAME_ID=${U_ID:-UNITY_GAME_ID_DEFAULT_VALUE}"
             echo "STARTIO_APP_ID=${ST_ID}"
             echo "GITHUB_RELEASES_REPO=${{ github.repository }}"
-            [ -n "$FB_PROJECT" ] && echo "FIREBASE_PROJECT_ID=${FB_PROJECT}"
-            [ -n "$FB_DB" ] && echo "FIREBASE_DATABASE_URL=${FB_DB}"
-            [ -n "$FB_APP" ] && echo "FIREBASE_APP_ID=${FB_APP}"
-            [ -n "$FB_KEY" ] && echo "FIREBASE_API_KEY=${FB_KEY}"
-            [ -n "$FB_BUCKET" ] && echo "FIREBASE_STORAGE_BUCKET=${FB_BUCKET}"
+            if [ -n "$FB_PROJECT" ]; then echo "FIREBASE_PROJECT_ID=${FB_PROJECT}"; fi
+            if [ -n "$FB_DB" ]; then echo "FIREBASE_DATABASE_URL=${FB_DB}"; fi
+            if [ -n "$FB_APP" ]; then echo "FIREBASE_APP_ID=${FB_APP}"; fi
+            if [ -n "$FB_KEY" ]; then echo "FIREBASE_API_KEY=${FB_KEY}"; fi
+            if [ -n "$FB_BUCKET" ]; then echo "FIREBASE_STORAGE_BUCKET=${FB_BUCKET}"; fi
           } > .env
+
+          echo ".env generated cleanly for BuildConfig."
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
@@ -177,7 +183,7 @@ jobs:
           keytool -list -v \
             -keystore "$KEYSTORE_PATH" \
             -alias "$EFFECTIVE_ALIAS" \
-            -storepass "$EFFECTIVE_STORE_PASSWORD" | grep -E "Alias name:|Owner:|SHA1:|SHA256:"
+            -storepass "$EFFECTIVE_STORE_PASSWORD" | grep -E "Alias name:|Owner:|SHA1:|SHA256:" || true
           echo "================================================================"
 
           KEYSTORE_PATH="$KEYSTORE_PATH" \
