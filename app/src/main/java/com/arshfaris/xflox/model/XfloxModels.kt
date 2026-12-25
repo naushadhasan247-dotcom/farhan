@@ -549,5 +549,52 @@ data class AppUpdateConfig(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    val id: String = "",
+    val recipientUid: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val actorHandle: String = "",
+    val actorPhotoUrl: String = "",
+    val type: String = "follow",
+    val title: String = "",
+    val body: String = "",
+    val isRead: Boolean = false,
+    val createdAt: Long = 0L
+)
+
+data class AdminUserActivity(
+    val uid: String = "",
+    val sentMessagesCount: Int = 0,
+    val receivedMessagesCount: Int = 0,
+    val followersCount: Int = 0,
+    val followingCount: Int = 0,
+    val blockedUsersCount: Int = 0,
+    val blockedByCount: Int = 0,
+    val lastMessageAt: Long = 0L
+)
+
+data class AdminBlockPair(
+    val blockerUid: String = "",
+    val blockedUid: String = "",
+    val createdAt: Long = 0L
+)
+
+data class AdminDashboardSnapshot(
+    val totalUsers: Int = 0,
+    val activeUsers: Int = 0,
+    val bannedUsers: Int = 0,
+    val totalMessages: Int = 0,
+    val totalFollows: Int = 0,
+    val totalBlocks: Int = 0,
+    val userActivity: Map<String, AdminUserActivity> = emptyMap(),
+    val blockPairs: List<AdminBlockPair> = emptyList(),
+    val isLoading: Boolean = false,
+    val lastSyncedAt: Long = 0L,
+    val error: String? = null
+)
+
 fun computeChatId(uidA: String, uidB: String): String =
     if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"

@@ -36,8 +36,15 @@ object AppConfig {
     val GOOGLE_WEB_CLIENT_ID: String = "default_web_client_id"
 
     private fun getStringResourceOrEmpty(context: Context, name: String): String = try {
-        val resId = context.resources.getIdentifier(name, "string", context.packageName)
-        if (resId != 0) context.getString(resId).trim() else ""
+        val pkgResId = context.resources.getIdentifier(name, "string", context.packageName)
+        if (pkgResId != 0) {
+            context.getString(pkgResId).trim()
+        } else if (BuildConfig.APPLICATION_ID != context.packageName) {
+            val appResId = context.resources.getIdentifier(name, "string", BuildConfig.APPLICATION_ID)
+            if (appResId != 0) context.getString(appResId).trim() else ""
+        } else {
+            ""
+        }
     } catch (_: Throwable) {
         ""
     }
@@ -49,17 +56,26 @@ object AppConfig {
     private const val DEFAULT_FIREBASE_DATABASE_URL =
         "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
 
+    private fun String.isValidRealtimeDatabaseUrl(): Boolean {
+        val normalized = trim().trimEnd('/')
+        return normalized.startsWith("https://") &&
+            !normalized.equals("https://firebasedatabase.app", ignoreCase = true) &&
+            normalized.contains('.') &&
+            !normalized.contains(' ')
+    }
+
     fun realtimeDatabaseUrl(context: Context): String {
         val fromConfig = getStringResourceOrEmpty(context, "firebase_database_url")
-        if (fromConfig.startsWith("https://")) return fromConfig
+        if (fromConfig.isValidRealtimeDatabaseUrl()) return fromConfig
         val fromBuildConfig = BuildConfig.FIREBASE_DATABASE_URL.trim()
-        if (fromBuildConfig.startsWith("https://")) return fromBuildConfig
+        if (fromBuildConfig.isValidRealtimeDatabaseUrl()) return fromBuildConfig
         val projectId = getStringResourceOrEmpty(context, "project_id")
             .ifBlank { BuildConfig.FIREBASE_PROJECT_ID.trim() }
-        return if (projectId.isNotBlank()) {
-            "https://$projectId-default-rtdb.asia-southeast1.firebasedatabase.app"
-        } else {
+            .ifBlank { DEFAULT_FIREBASE_PROJECT_ID }
+        return if (projectId.equals(DEFAULT_FIREBASE_PROJECT_ID, ignoreCase = true)) {
             DEFAULT_FIREBASE_DATABASE_URL
+        } else {
+            "https://$projectId-default-rtdb.asia-southeast1.firebasedatabase.app"
         }
     }
 
@@ -87,8 +103,17 @@ object AppConfig {
             val databaseUrl = realtimeDatabaseUrl(appContext)
             val storageBucket = getStringResourceOrEmpty(appContext, "google_storage_bucket")
                 .ifBlank { BuildConfig.FIREBASE_STORAGE_BUCKET.trim() }
+            val gcmSenderId = getStringResourceOrEmpty(appContext, "gcm_defaultSenderId")
 
             if (appId.isBlank() || apiKey.isBlank()) {
+                val missing = buildList {
+                    if (appId.isBlank()) add("google_app_id / FIREBASE_APP_ID")
+                    if (apiKey.isBlank()) add("google_api_key / FIREBASE_API_KEY")
+                }.joinToString(", ")
+                android.util.Log.e(
+                    "AppConfig",
+                    "FirebaseApp init skipped: missing $missing (include app/google-services.json or CI secrets)."
+                )
                 return null
             }
             val optionsBuilder = com.google.firebase.FirebaseOptions.Builder()
@@ -99,8 +124,12 @@ object AppConfig {
             if (storageBucket.isNotBlank()) {
                 optionsBuilder.setStorageBucket(storageBucket)
             }
+            if (gcmSenderId.isNotBlank()) {
+                optionsBuilder.setGcmSenderId(gcmSenderId)
+            }
             com.google.firebase.FirebaseApp.initializeApp(appContext, optionsBuilder.build())
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            android.util.Log.e("AppConfig", "FirebaseApp init failed", t)
             null
         }
     }
@@ -112,18 +141,19 @@ object AppConfig {
         val url = realtimeDatabaseUrl(appContext)
         return try {
             when {
-                firebaseApp != null && url.startsWith("https://") ->
+                firebaseApp != null && url.isValidRealtimeDatabaseUrl() ->
                     com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp, url)
                 firebaseApp != null ->
                     com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp)
                 else ->
                     throw IllegalStateException(
-                        "FirebaseApp could not be initialized: missing Firebase configuration."
+                        "FirebaseApp could not be initialized: missing Firebase configuration " +
+                            "(add app/google-services.json or FIREBASE_APP_ID/FIREBASE_API_KEY secrets)."
                     )
             }
         } catch (e: IllegalStateException) {
             val retryApp = ensureFirebaseInitialized(appContext) ?: throw e
-            if (url.startsWith("https://")) {
+            if (url.isValidRealtimeDatabaseUrl()) {
                 com.google.firebase.database.FirebaseDatabase.getInstance(retryApp, url)
             } else {
                 com.google.firebase.database.FirebaseDatabase.getInstance(retryApp)

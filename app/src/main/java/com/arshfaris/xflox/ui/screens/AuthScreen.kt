@@ -86,7 +86,9 @@ fun AuthScreen(
     onSupabaseAuthSuccess: (SupabaseSession) -> Unit,
     onRequireFaceVerification: ((SupabaseSession) -> Unit)? = null,
     externalRecoverySession: SupabaseSession? = null,
-    onRecoveryCompleted: () -> Unit = {}
+    onRecoveryCompleted: () -> Unit = {},
+    externalErrorMessage: String? = null,
+    onConsumeExternalError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -96,8 +98,16 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isBiometricScanning by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(externalErrorMessage) { mutableStateOf(externalErrorMessage) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(externalErrorMessage) {
+        if (!externalErrorMessage.isNullOrBlank()) {
+            errorMessage = externalErrorMessage
+            infoMessage = null
+            onConsumeExternalError()
+        }
+    }
 
     // Create Account dialog state (sends 6-digit Email OTP)
     var showCreateAccountDialog by remember { mutableStateOf(false) }
@@ -281,12 +291,24 @@ fun AuthScreen(
                     title = "X Flox Biometric Sign-In",
                     subtitle = "Verify your identity to access your account",
                     onAuthenticated = {
-                        isBiometricScanning = false
                         scope.launch {
                             val savedSession = sessionStore.loadSession()
                             if (savedSession != null) {
-                                onSupabaseAuthSuccess(savedSession)
+                                val banned = supabaseAuth.isUserBanned(
+                                    userId = savedSession.userId,
+                                    accessToken = savedSession.accessToken,
+                                    email = savedSession.email
+                                )
+                                isBiometricScanning = false
+                                if (banned) {
+                                    runCatching { sessionStore.clearSession() }
+                                    runCatching { supabaseAuth.signOut(savedSession.accessToken) }
+                                    errorMessage = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                                } else {
+                                    onSupabaseAuthSuccess(savedSession)
+                                }
                             } else {
+                                isBiometricScanning = false
                                 errorMessage = "Biometric verified. Sign in once with Google or Email first to link your account."
                             }
                         }

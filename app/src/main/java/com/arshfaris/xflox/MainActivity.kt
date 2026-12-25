@@ -375,6 +375,7 @@ fun XfloxAppRoot(
     var pendingRecoverySession by remember { mutableStateOf<SupabaseSession?>(null) }
     var pendingFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
     var isSavingFaceVerification by remember { mutableStateOf(false) }
+    var externalAuthNotice by remember { mutableStateOf<String?>(null) }
     var verificationTick by remember { mutableIntStateOf(0) }
 
     // Intercept Supabase deep link callbacks (`xflox://auth-callback#...` and `com.arshfaris.xflox://login-callback#...`)
@@ -416,18 +417,31 @@ fun XfloxAppRoot(
         }
     }
 
-    // Restore persisted encrypted Supabase session on cold start and refresh if near expiry
+    // Restore persisted encrypted Supabase session on cold start, refresh if near expiry, and enforce Admin ban lockout
     LaunchedEffect(Unit) {
         try {
             val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
+            val authService = SupabaseAuthService()
             val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
                 try {
-                    SupabaseAuthService().refreshSession(restored.refreshToken).getOrElse { restored }
+                    authService.refreshSession(restored.refreshToken).getOrElse { restored }
                 } catch (_: Throwable) {
                     restored
                 }
             } else {
                 restored
+            }
+            val banned = authService.isUserBanned(
+                userId = resolved.userId,
+                accessToken = resolved.accessToken,
+                email = resolved.email
+            )
+            if (banned) {
+                runCatching { supabaseSessionStore.clearSession() }
+                runCatching { authService.signOut(resolved.accessToken) }
+                supabaseSession = null
+                externalAuthNotice = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                return@LaunchedEffect
             }
             if (resolved != restored) {
                 runCatching { supabaseSessionStore.saveSession(resolved) }
@@ -510,9 +524,11 @@ fun XfloxAppRoot(
         } else if (sbSession == null || pendingRecoverySession != null) {
             AuthScreen(
                 onGoogleAuthSuccess = {
+                    externalAuthNotice = null
                     verificationTick++
                 },
                 onSupabaseAuthSuccess = { session ->
+                    externalAuthNotice = null
                     supabaseSession = session
                     pendingRecoverySession = null
                     verificationTick++
@@ -521,13 +537,16 @@ fun XfloxAppRoot(
                     }
                 },
                 onRequireFaceVerification = { verifiedOtpSession ->
+                    externalAuthNotice = null
                     pendingRecoverySession = null
                     pendingFaceVerifySession = verifiedOtpSession
                 },
                 externalRecoverySession = pendingRecoverySession,
                 onRecoveryCompleted = {
                     pendingRecoverySession = null
-                }
+                },
+                externalErrorMessage = externalAuthNotice,
+                onConsumeExternalError = { externalAuthNotice = null }
             )
         } else {
             // Strict 3-service architecture:
@@ -550,6 +569,17 @@ fun XfloxAppRoot(
                     initialEmail = initialEmail,
                     onSignOut = {
                         val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
+                        supabaseSession = null
+                        AuthHelper.signOut(
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            context = context,
+                            supabaseAccessToken = tokenToRevoke
+                        )
+                    },
+                    onForceBannedLogout = { suspendedMsg ->
+                        val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
+                        externalAuthNotice = suspendedMsg
                         supabaseSession = null
                         AuthHelper.signOut(
                             credentialManager = credentialManager,
@@ -587,6 +617,7 @@ private fun AuthenticatedXfloxShell(
     initialUsername: String,
     initialEmail: String,
     onSignOut: () -> Unit,
+    onForceBannedLogout: (String) -> Unit,
     pendingNotificationIntent: Intent? = null,
     onConsumeNotificationIntent: () -> Unit = {},
     isInPipMode: Boolean = false,
@@ -622,8 +653,17 @@ private fun AuthenticatedXfloxShell(
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val appUpdateConfig by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
+    val bannedForceLogoutMessage by viewModel.bannedForceLogoutMessage.collectAsStateWithLifecycle()
     val shellLifecycleOwner = LocalLifecycleOwner.current
     val shellUpdateScope = rememberCoroutineScope()
+
+    LaunchedEffect(bannedForceLogoutMessage, currentUserProfile.isSuspended, isAdminUser) {
+        if (!isAdminUser && (bannedForceLogoutMessage != null || currentUserProfile.isSuspended)) {
+            val notice = bannedForceLogoutMessage ?: SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+            viewModel.consumeBannedLogoutMessage()
+            onForceBannedLogout(notice)
+        }
+    }
 
     var showAdminFromUpdateGate by remember { mutableStateOf(false) }
     var shellRecheckTick by remember { mutableIntStateOf(0) }
@@ -665,7 +705,7 @@ private fun AuthenticatedXfloxShell(
         }
 
     if (activeShellUpdateConfig != null) {
-        if (showAdminFromUpdateGate) {
+        if (showAdminFromUpdateGate && (isAdminUser || AppConfig.isAdminEmail(initialEmail))) {
             AdminControlCenterDialog(
                 viewModel = viewModel,
                 onDismiss = { showAdminFromUpdateGate = false }
@@ -688,11 +728,13 @@ private fun AuthenticatedXfloxShell(
         return
     }
 
-    // Lock out suspended accounts with direct Help & Support escalation
+    // Immediate lockout fallback for suspended accounts if sign-out is still settling
     if (currentUserProfile.isSuspended && !isAdminUser) {
         SuspendedAccountScreen(
             viewModel = viewModel,
-            onSignOut = onSignOut
+            onSignOut = {
+                onForceBannedLogout(SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE)
+            }
         )
         return
     }
@@ -771,6 +813,7 @@ private fun AuthenticatedXfloxShell(
         val intent = pendingNotificationIntent ?: return@LaunchedEffect
         val action = intent.getStringExtra(NotificationHelper.EXTRA_CALL_ACTION)
         val openPeerUid = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_PEER_UID)
+        val openProfileUid = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_PROFILE_UID)
         when {
             action == NotificationHelper.ACTION_ANSWER_CALL -> {
                 val ringing = incomingCall
@@ -792,6 +835,11 @@ private fun AuthenticatedXfloxShell(
             !openPeerUid.isNullOrBlank() -> {
                 viewModel.requestOwnerFaceReverification()
                 navController.navigate("chat/$openPeerUid") { launchSingleTop = true }
+                onConsumeNotificationIntent()
+            }
+            !openProfileUid.isNullOrBlank() -> {
+                viewModel.requestOwnerFaceReverification()
+                navController.navigate("chat/$openProfileUid") { launchSingleTop = true }
                 onConsumeNotificationIntent()
             }
             intent.getBooleanExtra(NotificationHelper.EXTRA_FROM_NOTIFICATION, false) -> {

@@ -157,6 +157,7 @@ fun HomeScreen(
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val missedCalls by viewModel.missedCalls.collectAsStateWithLifecycle()
+    val socialNotifications by viewModel.socialNotifications.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
@@ -220,7 +221,8 @@ fun HomeScreen(
         label = "wavePhase"
     )
 
-    val notificationBadgeCount = missedCalls.size
+    val unreadFollowNotifs = remember(socialNotifications) { socialNotifications.count { !it.isRead } }
+    val notificationBadgeCount = missedCalls.size + unreadFollowNotifs
     val connectedCount = allUsers.count { !it.isSuspended }.coerceAtLeast(if (currentUser.uid.isNotBlank()) 1 else 0)
     val mutualCount = remember(followers, following) { followers.intersect(following).size }
 
@@ -357,7 +359,10 @@ fun HomeScreen(
 
                         Box {
                             IconButton(
-                                onClick = { showNotifications = true },
+                                onClick = {
+                                    showNotifications = true
+                                    if (unreadFollowNotifs > 0) viewModel.markAllNotificationsRead()
+                                },
                                 modifier = Modifier.testTag("top_notifications_button")
                             ) {
                                 Box(
@@ -742,13 +747,134 @@ fun HomeScreen(
             title = { Text("Notifications", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (missedCalls.isEmpty() && followers.isEmpty()) {
+                    if (missedCalls.isEmpty() && socialNotifications.isEmpty() && followers.isEmpty()) {
                         Text(
                             text = "No new alerts",
                             color = TextSecondary,
                             style = MaterialTheme.typography.bodyMedium
                         )
                     } else {
+                        // Real-time Follow & Follow-Back notifications from Supabase
+                        socialNotifications.take(8).forEach { notif ->
+                            val isFollowingActor = notif.actorUid in following
+                            val isMutual = isFollowingActor && notif.actorUid in followers
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (!notif.isRead) CyberCyan.copy(alpha = 0.12f)
+                                        else Color.White.copy(alpha = 0.06f)
+                                    )
+                                    .clickable {
+                                        showNotifications = false
+                                        if (notif.actorUid.isNotBlank()) inspectedUserUid = notif.actorUid
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = notif.actorPhotoUrl,
+                                    displayName = notif.actorName.ifBlank { "User" },
+                                    size = 36.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = notif.title.ifBlank { "${notif.actorName} followed you" },
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 2
+                                    )
+                                    if (notif.body.isNotBlank()) {
+                                        Text(
+                                            text = notif.body,
+                                            color = if (notif.type == "follow_back") CyberCyan else TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (notif.actorUid.isNotBlank() && notif.actorUid != currentUser.uid) {
+                                    TextButton(
+                                        onClick = {
+                                            if (isMutual) {
+                                                showNotifications = false
+                                                onOpenChat(notif.actorUid)
+                                            } else {
+                                                viewModel.toggleFollow(notif.actorUid)
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isMutual -> "Chat"
+                                                isFollowingActor -> "Following"
+                                                else -> "Follow Back"
+                                            },
+                                            color = if (isFollowingActor) TextSecondary else CyberCyan,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        // Fallback list of recent followers if notifications table hasn't synced yet
+                        if (socialNotifications.isEmpty() && followers.isNotEmpty()) {
+                            followers.take(5).forEach { fUid ->
+                                val fUser = allUsers.firstOrNull { it.uid == fUid } ?: return@forEach
+                                val isMutual = fUid in following
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .clickable {
+                                            showNotifications = false
+                                            inspectedUserUid = fUid
+                                        }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = fUser.photoUrl,
+                                        displayName = fUser.displayName,
+                                        size = 34.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fUser.displayName.ifBlank { fUser.handle },
+                                            color = TextPrimary,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            text = if (isMutual) "Mutual friend" else "Follows you",
+                                            color = if (isMutual) CyberCyan else TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            if (isMutual) {
+                                                showNotifications = false
+                                                onOpenChat(fUid)
+                                            } else {
+                                                viewModel.toggleFollow(fUid)
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = if (isMutual) "Chat" else "Follow Back",
+                                            color = CyberCyan,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         missedCalls.take(5).forEach { call ->
                             Row(
                                 modifier = Modifier
@@ -784,7 +910,7 @@ fun HomeScreen(
                         }
                         if (followers.isNotEmpty()) {
                             Text(
-                                text = "${followers.size} total follower${if (followers.size > 1) "s" else ""} • $mutualCount mutual",
+                                text = "${followers.size} total follower${if (followers.size > 1) "s" else ""} • ${following.size} following • $mutualCount mutual",
                                 color = CyberCyan,
                                 style = MaterialTheme.typography.labelMedium
                             )

@@ -956,8 +956,8 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-            // Secret Admin Control Center (strictly visible ONLY to AppConfig.ADMIN_EMAIL)
-            if (isAdminUser && matchesQuery("Admin Control Center", "Suspend users support inbox")) {
+            // Secret Admin Dashboard (strictly visible ONLY to AppConfig.ADMIN_EMAIL: arshfaris23@gmail.com)
+            if (isAdminUser && matchesQuery("Admin Dashboard Control Center", "Ban unban users activity blocks support")) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -975,12 +975,12 @@ fun ProfileSettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Admin Control Center",
+                                text = "Admin Dashboard",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = NeonGold
                             )
                             Text(
-                                text = "Live user directory, suspend accounts & support inbox",
+                                text = "Live users, messages, followers, blocks & Ban / Unban",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

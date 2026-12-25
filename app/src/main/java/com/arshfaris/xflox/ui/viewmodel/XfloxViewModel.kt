@@ -9,10 +9,13 @@ import com.arshfaris.xflox.ai.XfloxAiToolsService
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.data.ScheduledMessagesStore
+import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.data.XfloxRepository
 import com.arshfaris.xflox.model.AdNetworkType
+import com.arshfaris.xflox.model.AdminDashboardSnapshot
+import com.arshfaris.xflox.model.AppNotification
 import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.CallSession
@@ -111,7 +114,8 @@ class XfloxViewModel(
     private val offlineSyncQueue: OfflineSyncQueue? = null,
     private val aiToolsService: XfloxAiToolsService = XfloxAiToolsService(),
     private val secretMediaVaultStore: SecretMediaVaultStore? = appContext?.let(::SecretMediaVaultStore),
-    private val scheduledMessagesStore: ScheduledMessagesStore? = appContext?.let(::ScheduledMessagesStore)
+    private val scheduledMessagesStore: ScheduledMessagesStore? = appContext?.let(::ScheduledMessagesStore),
+    private val supabaseRealtime: SupabaseRealtimeService? = appContext?.let(::SupabaseRealtimeService)
 ) : ViewModel() {
 
     private val sessionEmail: String = firebaseUser?.email ?: initialEmail
@@ -147,10 +151,28 @@ class XfloxViewModel(
 
     private val seenMessageIds = mutableSetOf<String>()
     private val seenMissedCallIds = mutableSetOf<String>()
+    private val seenNotificationIds = mutableSetOf<String>()
+    private var initialFollowersSnapshotLoaded = false
+    private var knownFollowerIds = mutableSetOf<String>()
     private var lastAlertedCallId: String? = null
     private var chatAlertJobs = mutableMapOf<String, Job>()
     private var sessionStartedAtMs: Long = System.currentTimeMillis()
     private var wasOffline = false
+
+    val isSupabaseRealtimeConnected: StateFlow<Boolean> =
+        supabaseRealtime?.isRealtimeConnected ?: MutableStateFlow(false).asStateFlow()
+
+    val socialNotifications: StateFlow<List<AppNotification>> =
+        supabaseRealtime?.notificationsFlow ?: MutableStateFlow(emptyList<AppNotification>()).asStateFlow()
+
+    val adminSnapshot: StateFlow<AdminDashboardSnapshot> =
+        supabaseRealtime?.adminSnapshotFlow ?: MutableStateFlow(AdminDashboardSnapshot()).asStateFlow()
+
+    val bannedForceLogoutMessage: StateFlow<String?> =
+        supabaseRealtime?.bannedLogoutEvent ?: MutableStateFlow<String?>(null).asStateFlow()
+
+    private val _banUpdatingUids = MutableStateFlow<Set<String>>(emptySet())
+    val banUpdatingUids: StateFlow<Set<String>> = _banUpdatingUids.asStateFlow()
 
     private val _activeChatPeerUid = MutableStateFlow<String?>(null)
     val activeChatPeerUid: StateFlow<String?> = _activeChatPeerUid.asStateFlow()
@@ -246,32 +268,64 @@ class XfloxViewModel(
         repository.observeAppUpdateConfig().catch { emit(AppUpdateConfig()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppUpdateConfig())
 
-    val users: StateFlow<List<UserProfile>> =
-        repository.observeUsers().catch { emit(emptyList()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val users: StateFlow<List<UserProfile>> = combine(
+        repository.observeUsers().catch { emit(emptyList()) },
+        supabaseRealtime?.profilesFlow ?: flowOf(emptyList())
+    ) { rtdbUsers, sbUsers ->
+        if (sbUsers.isEmpty()) {
+            rtdbUsers
+        } else {
+            val merged = linkedMapOf<String, UserProfile>()
+            rtdbUsers.forEach { merged[it.uid] = it }
+            sbUsers.forEach { sb ->
+                val prev = merged[sb.uid]
+                merged[sb.uid] = if (prev == null) sb else sb.copy(
+                    photoUrl = sb.photoUrl.ifBlank { prev.photoUrl },
+                    bio = sb.bio.ifBlank { prev.bio },
+                    email = sb.email.ifBlank { prev.email }
+                )
+            }
+            merged.values.sortedByDescending { it.updatedAt }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val chatPeers: StateFlow<List<UserProfile>> = users
 
     private val _pendingFollowingOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _pendingBlockOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
-    val followers: StateFlow<Set<String>> =
-        repository.observeFollowers(currentUserId).catch { emit(emptySet()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    val followers: StateFlow<Set<String>> = combine(
+        repository.observeFollowers(currentUserId).catch { emit(emptySet()) },
+        supabaseRealtime?.followersFlow ?: flowOf(emptySet())
+    ) { rtdbFollowers, sbFollowers ->
+        if (supabaseRealtime?.isReady() == true) sbFollowers else (rtdbFollowers + sbFollowers)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val following: StateFlow<Set<String>> = combine(
         repository.observeFollowing(currentUserId).catch { emit(emptySet()) },
+        supabaseRealtime?.followingFlow ?: flowOf(emptySet()),
         _pendingFollowingOverrides
-    ) { remote, overrides ->
-        val merged = remote.toMutableSet()
+    ) { rtdbFollowing, sbFollowing, overrides ->
+        val base = if (supabaseRealtime?.isReady() == true) sbFollowing else (rtdbFollowing + sbFollowing)
+        val merged = base.toMutableSet()
         overrides.forEach { (uid, shouldFollow) ->
             if (shouldFollow) merged.add(uid) else merged.remove(uid)
         }
         merged.toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
-    val blockedUsers: StateFlow<Set<String>> =
-        repository.observeBlockedUsers(currentUserId).catch { emit(emptySet()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    val blockedUsers: StateFlow<Set<String>> = combine(
+        repository.observeBlockedUsers(currentUserId).catch { emit(emptySet()) },
+        supabaseRealtime?.blockedByMeFlow ?: flowOf(emptySet()),
+        _pendingBlockOverrides
+    ) { rtdbBlocked, sbBlocked, overrides ->
+        val base = if (supabaseRealtime?.isReady() == true) sbBlocked else (rtdbBlocked + sbBlocked)
+        val merged = base.toMutableSet()
+        overrides.forEach { (uid, isBlocked) ->
+            if (isBlocked) merged.add(uid) else merged.remove(uid)
+        }
+        merged.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val closeFriends: StateFlow<Set<String>> =
         repository.observeCloseFriends(currentUserId).catch { emit(emptySet()) }
@@ -344,15 +398,7 @@ class XfloxViewModel(
             list.firstOrNull { it.uid == currentUserId } ?: defaultSessionProfile
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), defaultSessionProfile)
 
-    val isAdminUser: StateFlow<Boolean> = currentUserProfile
-        .map { profile ->
-            AppConfig.isAdminEmail(sessionEmail) || AppConfig.isAdminEmail(profile.email)
-        }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000L),
-            AppConfig.isAdminEmail(sessionEmail)
-        )
+    val isAdminUser: StateFlow<Boolean> = MutableStateFlow(AppConfig.isAdminEmail(sessionEmail)).asStateFlow()
 
     val supportTickets: StateFlow<List<SupportTicket>> =
         repository.observeUserSupportTickets(currentUserId).catch { emit(emptyList()) }
@@ -406,8 +452,26 @@ class XfloxViewModel(
     val activeMessages: StateFlow<List<ChatMessage>> =
         _activeChatPeerUid
             .flatMapLatest { peerUid ->
-                if (peerUid.isNullOrBlank()) flowOf(emptyList())
-                else repository.observeMessages(computeChatId(currentUserId, peerUid)).catch { emit(emptyList()) }
+                if (peerUid.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    val chatId = computeChatId(currentUserId, peerUid)
+                    val rtdbFlow = repository.observeMessages(chatId).catch { emit(emptyList()) }
+                    val sbFlow = supabaseRealtime?.observeMessages(chatId)?.catch { emit(emptyList()) }
+                        ?: flowOf(emptyList())
+                    combine(rtdbFlow, sbFlow) { rtdbMsgs, sbMsgs ->
+                        if (sbMsgs.isEmpty()) {
+                            rtdbMsgs
+                        } else if (supabaseRealtime?.isReady() == true) {
+                            val byId = linkedMapOf<String, ChatMessage>()
+                            rtdbMsgs.forEach { byId[it.id] = it }
+                            sbMsgs.forEach { byId[it.id] = it }
+                            byId.values.sortedBy { it.createdAt }
+                        } else {
+                            rtdbMsgs
+                        }
+                    }
+                }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -432,8 +496,16 @@ class XfloxViewModel(
     val blockedByActivePeer: StateFlow<Boolean> =
         _activeChatPeerUid
             .flatMapLatest { peerUid ->
-                if (peerUid.isNullOrBlank()) flowOf(false)
-                else repository.observeBlockedByPeer(currentUserId, peerUid).catch { emit(false) }
+                if (peerUid.isNullOrBlank()) {
+                    flowOf(false)
+                } else {
+                    combine(
+                        repository.observeBlockedByPeer(currentUserId, peerUid).catch { emit(false) },
+                        supabaseRealtime?.blockedMeFlow ?: flowOf(emptySet())
+                    ) { rtdbBlocked, sbBlockedMe ->
+                        rtdbBlocked || peerUid in sbBlockedMe
+                    }
+                }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
@@ -443,6 +515,13 @@ class XfloxViewModel(
     init {
         repository.setActiveSession(currentUserId, sessionEmail)
         networkMonitor?.start()
+        supabaseRealtime?.start(
+            userId = currentUserId,
+            displayName = initialDisplayName,
+            username = initialUsername,
+            email = sessionEmail,
+            photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
+        )
         viewModelScope.launch {
             if (firebaseUser != null) {
                 repository.ensureCurrentUserProfile(firebaseUser)
@@ -456,6 +535,70 @@ class XfloxViewModel(
             )
             syncFcmToken()
         }
+        // Real-time Supabase follow/follow-back notifications -> Status Bar + In-App Alert
+        supabaseRealtime?.let { sb ->
+            viewModelScope.launch {
+                sb.newNotificationEvents.collect { notif ->
+                    if (!seenNotificationIds.add(notif.id)) return@collect
+                    val ctx = appContext ?: return@collect
+                    if (notif.type == "follow" || notif.type == "follow_back") {
+                        NotificationHelper.showFollowNotification(
+                            context = ctx,
+                            actorUid = notif.actorUid,
+                            actorName = notif.actorName.ifBlank { resolvePeerProfile(notif.actorUid).displayName },
+                            actorHandle = notif.actorHandle.ifBlank { resolvePeerProfile(notif.actorUid).handle },
+                            isFollowBack = notif.type == "follow_back"
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                sb.incomingMessageEvents.collect { msg ->
+                    if (msg.senderUid == currentUserId || msg.id.isBlank()) return@collect
+                    if (!seenMessageIds.add(msg.id)) return@collect
+                    val isFresh = msg.createdAt >= sessionStartedAtMs - 4_000L
+                    val chatNotOpen = _activeChatPeerUid.value != msg.senderUid
+                    if (isFresh && chatNotOpen) {
+                        val ctx = appContext ?: return@collect
+                        val senderName = resolvePeerProfile(msg.senderUid).displayName
+                        NotificationHelper.showMessageNotification(
+                            context = ctx,
+                            peerUid = msg.senderUid,
+                            senderName = senderName,
+                            messageText = msg.text
+                        )
+                    }
+                }
+            }
+        }
+        // Fallback real-time follower diff -> guarantees status-bar follow alert even if trigger hasn't fired yet
+        viewModelScope.launch {
+            followers.collect { latestFollowers ->
+                if (!initialFollowersSnapshotLoaded) {
+                    knownFollowerIds.addAll(latestFollowers)
+                    initialFollowersSnapshotLoaded = true
+                    return@collect
+                }
+                val newlyAdded = latestFollowers - knownFollowerIds
+                knownFollowerIds.clear()
+                knownFollowerIds.addAll(latestFollowers)
+                val ctx = appContext ?: return@collect
+                newlyAdded.forEach { actorUid ->
+                    if (actorUid == currentUserId || actorUid.isBlank()) return@forEach
+                    val dedupKey = "follow_diff_$actorUid"
+                    if (!seenNotificationIds.add(dedupKey)) return@forEach
+                    val actorProfile = resolvePeerProfile(actorUid)
+                    val isFollowBack = actorUid in following.value
+                    NotificationHelper.showFollowNotification(
+                        context = ctx,
+                        actorUid = actorUid,
+                        actorName = actorProfile.displayName,
+                        actorHandle = actorProfile.handle,
+                        isFollowBack = isFollowBack
+                    )
+                }
+            }
+        }
         // Auto-flush offline queue & re-sync FCM token immediately when internet returns
         viewModelScope.launch {
             isOnline.collect { online ->
@@ -465,6 +608,7 @@ class XfloxViewModel(
                     flushPendingOfflineMessages(showSyncBanner = wasOffline)
                     if (wasOffline) {
                         syncFcmToken()
+                        supabaseRealtime?.refreshAllSocialState()
                     }
                     wasOffline = false
                 }
@@ -612,6 +756,7 @@ class XfloxViewModel(
                 if (!token.isNullOrBlank()) {
                     viewModelScope.launch {
                         repository.saveFcmToken(currentUserId, token)
+                        supabaseRealtime?.saveFcmToken(currentUserId, token)
                     }
                 }
             }
@@ -661,15 +806,25 @@ class XfloxViewModel(
     fun observeFollowersForUser(uid: String): kotlinx.coroutines.flow.Flow<Set<String>> {
         if (uid.isBlank()) return flowOf(emptySet())
         if (uid == currentUserId) return followers
+        val sbFlow = kotlinx.coroutines.flow.flow {
+            val sb = supabaseRealtime
+            if (sb != null && sb.isConfigured()) {
+                emit(sb.fetchFollowers(uid).getOrDefault(emptySet()))
+            } else {
+                emit(emptySet())
+            }
+        }
         return combine(
             repository.observeFollowers(uid).catch { emit(emptySet()) },
+            sbFlow,
             _pendingFollowingOverrides
-        ) { remote, overrides ->
+        ) { rtdbRemote, sbRemote, overrides ->
+            val base = if (supabaseRealtime?.isReady() == true && sbRemote.isNotEmpty()) sbRemote else (rtdbRemote + sbRemote)
             val overrideForTarget = overrides[uid]
             if (overrideForTarget == null) {
-                remote
+                base
             } else {
-                val merged = remote.toMutableSet()
+                val merged = base.toMutableSet()
                 if (overrideForTarget) merged.add(currentUserId) else merged.remove(currentUserId)
                 merged.toSet()
             }
@@ -679,7 +834,20 @@ class XfloxViewModel(
     fun observeFollowingForUser(uid: String): kotlinx.coroutines.flow.Flow<Set<String>> {
         if (uid.isBlank()) return flowOf(emptySet())
         if (uid == currentUserId) return following
-        return repository.observeFollowing(uid).catch { emit(emptySet()) }
+        val sbFlow = kotlinx.coroutines.flow.flow {
+            val sb = supabaseRealtime
+            if (sb != null && sb.isConfigured()) {
+                emit(sb.fetchFollowing(uid).getOrDefault(emptySet()))
+            } else {
+                emit(emptySet())
+            }
+        }
+        return combine(
+            repository.observeFollowing(uid).catch { emit(emptySet()) },
+            sbFlow
+        ) { rtdbRemote, sbRemote ->
+            if (supabaseRealtime?.isReady() == true && sbRemote.isNotEmpty()) sbRemote else (rtdbRemote + sbRemote)
+        }
     }
 
     fun followStatusFor(peerUid: String): FollowStatus {
@@ -694,22 +862,34 @@ class XfloxViewModel(
         }
     }
 
+    fun markAllNotificationsRead() {
+        viewModelScope.launch {
+            supabaseRealtime?.markAllNotificationsRead(currentUserId)
+        }
+    }
+
     fun toggleFollow(targetUid: String) {
         if (targetUid.isBlank() || targetUid == currentUserId) return
+        if (targetUid in blockedUsers.value) {
+            _statusMessage.value = "Unblock this user first to follow them"
+            return
+        }
         val currentlyFollowing = targetUid in following.value
         val nextFollowing = !currentlyFollowing
         _pendingFollowingOverrides.update { it + (targetUid to nextFollowing) }
         viewModelScope.launch {
-            repository.toggleFollow(targetUid, currentlyFollowing)
-                .onSuccess {
-                    // Brief delay lets RTDB listener deliver the confirmed snapshot smoothly before clearing override
-                    delay(400L)
-                    _pendingFollowingOverrides.update { it - targetUid }
-                }
-                .onFailure {
-                    _pendingFollowingOverrides.update { it - targetUid }
-                    _statusMessage.value = it.localizedMessage ?: "Follow update failed"
-                }
+            val sbResult = supabaseRealtime?.takeIf { it.isConfigured() }
+                ?.toggleFollow(currentUserId, targetUid, currentlyFollowing)
+            val rtdbResult = repository.toggleFollow(targetUid, currentlyFollowing)
+            val succeeded = (sbResult?.isSuccess == true) || rtdbResult.isSuccess
+            if (succeeded) {
+                delay(350L)
+                _pendingFollowingOverrides.update { it - targetUid }
+            } else {
+                _pendingFollowingOverrides.update { it - targetUid }
+                val err = sbResult?.exceptionOrNull() ?: rtdbResult.exceptionOrNull()
+                _statusMessage.value = err?.localizedMessage ?: "Follow update failed"
+            }
         }
     }
 
@@ -743,7 +923,10 @@ class XfloxViewModel(
         _usernameCheckStatus.value = UsernameCheckStatus.Checking
         usernameCheckJob = viewModelScope.launch {
             delay(300L)
-            repository.checkUsernameAvailable(normalized, currentUserId).fold(
+            val sbCheck = supabaseRealtime?.takeIf { it.isReady() }
+                ?.checkUsernameAvailable(normalized, currentUserId)
+            val result = sbCheck ?: repository.checkUsernameAvailable(normalized, currentUserId)
+            result.fold(
                 onSuccess = { available ->
                     _usernameCheckStatus.value = if (available) {
                         UsernameCheckStatus.Available
@@ -798,6 +981,21 @@ class XfloxViewModel(
                     }
                 )
             }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.updateFullProfile(
+                uid = currentUserId,
+                displayName = displayName,
+                rawUsername = normalized,
+                bio = bio,
+                newPhotoUrl = uploadedAvatarUrl
+            )
+            if (sbRes != null && sbRes.isFailure) {
+                val msg = sbRes.exceptionOrNull()?.localizedMessage.orEmpty()
+                if (msg.contains("taken", ignoreCase = true)) {
+                    _statusMessage.value = msg
+                    _isBusy.value = false
+                    return@launch
+                }
+            }
             repository.updateFullProfile(
                 displayName = displayName,
                 rawUsername = normalized,
@@ -807,7 +1005,12 @@ class XfloxViewModel(
                 _statusMessage.value = "Profile & @$normalized saved"
                 onComplete()
             }.onFailure {
-                _statusMessage.value = it.localizedMessage ?: "Failed to update profile"
+                if (sbRes?.isSuccess == true) {
+                    _statusMessage.value = "Profile & @$normalized saved"
+                    onComplete()
+                } else {
+                    _statusMessage.value = it.localizedMessage ?: "Failed to update profile"
+                }
             }
             _isBusy.value = false
         }
@@ -1490,14 +1693,49 @@ class XfloxViewModel(
         }
     }
 
-    fun toggleUserSuspended(targetUid: String, suspend: Boolean) {
+    fun refreshAdminDashboard() {
         if (!isAdminUser.value) return
         viewModelScope.launch {
-            repository.setUserSuspended(targetUid, suspend)
-                .onSuccess {
-                    _statusMessage.value = if (suspend) "Account suspended" else "Account unsuspended"
+            supabaseRealtime?.fetchAdminDashboardStats()
+        }
+    }
+
+    fun consumeBannedLogoutMessage() {
+        supabaseRealtime?.clearBannedLogoutEvent()
+    }
+
+    fun toggleUserSuspended(targetUid: String, suspend: Boolean) {
+        if (!isAdminUser.value) return
+        if (targetUid == currentUserId) {
+            _statusMessage.value = "Admin account cannot be banned"
+            return
+        }
+        viewModelScope.launch {
+            _banUpdatingUids.update { it + targetUid }
+            try {
+                val sbResult = supabaseRealtime?.setUserBanned(targetUid, suspend)
+                val rtdbResult = repository.setUserSuspended(targetUid, suspend)
+                when {
+                    sbResult == null || sbResult.isSuccess -> {
+                        if (rtdbResult.isSuccess || sbResult?.isSuccess == true) {
+                            _statusMessage.value = if (suspend) {
+                                "User banned & logged out immediately"
+                            } else {
+                                "User unbanned & restored"
+                            }
+                        } else {
+                            _statusMessage.value = rtdbResult.exceptionOrNull()?.localizedMessage
+                                ?: "Failed to update account status"
+                        }
+                    }
+                    else -> {
+                        _statusMessage.value = sbResult.exceptionOrNull()?.localizedMessage
+                            ?: "Only Admin can update ban status"
+                    }
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to update account status" }
+            } finally {
+                _banUpdatingUids.update { it - targetUid }
+            }
         }
     }
 
@@ -1510,6 +1748,10 @@ class XfloxViewModel(
         replyToText: String = ""
     ) {
         if (text.isBlank()) return
+        if (peerUid in blockedUsers.value || (peerUid == _activeChatPeerUid.value && blockedByActivePeer.value)) {
+            _statusMessage.value = "Messaging is unavailable while blocked"
+            return
+        }
         val status = followStatusFor(peerUid)
         if (status != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to send messages"
@@ -1533,7 +1775,24 @@ class XfloxViewModel(
                 _statusMessage.value = "Offline • message queued and will send when online"
                 return@launch
             }
-            repository.sendMessageWithId(
+            val sbResult = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
+                chatId = chatId,
+                senderUid = currentUserId,
+                receiverUid = peerUid,
+                msgId = messageId,
+                text = text.trim(),
+                replyToId = replyToId,
+                replyToText = replyToText,
+                selfDestructSeconds = timer,
+                createdAt = now
+            )
+            if (sbResult?.isFailure == true &&
+                sbResult.exceptionOrNull()?.message?.contains("privacy rules", ignoreCase = true) == true
+            ) {
+                _statusMessage.value = "You cannot send messages to this user"
+                return@launch
+            }
+            val rtdbResult = repository.sendMessageWithId(
                 chatId = chatId,
                 peerUid = peerUid,
                 msgId = messageId,
@@ -1542,17 +1801,19 @@ class XfloxViewModel(
                 replyToText = replyToText,
                 selfDestructSeconds = timer,
                 createdAt = now
-            ).onFailure { err ->
+            )
+            if (sbResult?.isSuccess != true && rtdbResult.isFailure) {
+                val err = sbResult?.exceptionOrNull() ?: rtdbResult.exceptionOrNull()
                 offlineSyncQueue?.enqueue(currentUserId, pendingItem)
                 val isNetworkError = !isOnline.value ||
                     err is java.net.UnknownHostException ||
                     err is java.net.ConnectException ||
                     err is java.net.SocketTimeoutException ||
-                    err.localizedMessage?.contains("network", ignoreCase = true) == true
+                    err?.localizedMessage?.contains("network", ignoreCase = true) == true
                 _statusMessage.value = if (isNetworkError) {
                     "Connection unstable • queued for instant retry"
                 } else {
-                    err.localizedMessage?.takeIf { it.isNotBlank() }
+                    err?.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: "Could not send message • queued for retry"
                 }
             }
@@ -1651,8 +1912,12 @@ class XfloxViewModel(
         val currentEmoji = message.reactions[currentUserId]
         val nextEmoji = if (currentEmoji == emoji) null else emoji
         viewModelScope.launch {
-            repository.setMessageReaction(chatId, message.id, nextEmoji)
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Reaction failed" }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }
+                ?.setMessageReaction(chatId, message.id, currentUserId, nextEmoji)
+            val rtdbRes = repository.setMessageReaction(chatId, message.id, nextEmoji)
+            if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Reaction failed"
+            }
         }
     }
 
@@ -1660,24 +1925,35 @@ class XfloxViewModel(
         val chatId = computeChatId(currentUserId, peerUid)
         val nextPinned = !message.pinned
         viewModelScope.launch {
-            repository.setMessagePinned(chatId, message.id, nextPinned)
-                .onSuccess {
-                    _statusMessage.value = if (nextPinned) "Message pinned" else "Message unpinned"
-                }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Pin update failed" }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }
+                ?.setMessagePinned(chatId, message.id, nextPinned)
+            val rtdbRes = repository.setMessagePinned(chatId, message.id, nextPinned)
+            if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+                _statusMessage.value = if (nextPinned) "Message pinned" else "Message unpinned"
+            } else {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Pin update failed"
+            }
         }
     }
 
     fun unsendMessage(peerUid: String, msgId: String) {
         val chatId = computeChatId(currentUserId, peerUid)
         viewModelScope.launch {
-            repository.deleteMessage(chatId, msgId)
-                .onSuccess { _statusMessage.value = "Message unsent" }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Could not unsend message" }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.deleteMessage(chatId, msgId)
+            val rtdbRes = repository.deleteMessage(chatId, msgId)
+            if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+                _statusMessage.value = "Message unsent"
+            } else {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Could not unsend message"
+            }
         }
     }
 
     fun sendPollMessage(peerUid: String, question: String, options: List<String>) {
+        if (peerUid in blockedUsers.value || (peerUid == _activeChatPeerUid.value && blockedByActivePeer.value)) {
+            _statusMessage.value = "Messaging is unavailable while blocked"
+            return
+        }
         if (followStatusFor(peerUid) != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to send polls"
             return
@@ -1685,14 +1961,24 @@ class XfloxViewModel(
         val chatId = computeChatId(currentUserId, peerUid)
         val timer = myActiveChatSettings.value.selfDestructSeconds
         viewModelScope.launch {
-            repository.sendPollMessage(
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.sendMessageWithId(
+                chatId = chatId,
+                senderUid = currentUserId,
+                receiverUid = peerUid,
+                text = question.trim(),
+                pollQuestion = question.trim(),
+                pollOptions = options.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(4),
+                selfDestructSeconds = timer
+            )
+            val rtdbRes = repository.sendPollMessage(
                 chatId = chatId,
                 peerUid = peerUid,
                 question = question,
                 options = options,
                 selfDestructSeconds = timer
-            ).onFailure {
-                _statusMessage.value = it.localizedMessage ?: "Failed to create poll"
+            )
+            if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to create poll"
             }
         }
     }
@@ -1700,8 +1986,12 @@ class XfloxViewModel(
     fun voteChatPoll(peerUid: String, msgId: String, optionIndex: Int) {
         val chatId = computeChatId(currentUserId, peerUid)
         viewModelScope.launch {
-            repository.voteChatPoll(chatId, msgId, optionIndex)
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Vote failed" }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }
+                ?.voteChatPoll(chatId, msgId, currentUserId, optionIndex)
+            val rtdbRes = repository.voteChatPoll(chatId, msgId, optionIndex)
+            if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Vote failed"
+            }
         }
     }
 
@@ -1799,6 +2089,10 @@ class XfloxViewModel(
     }
 
     fun sendPhotoMessage(peerUid: String, imageUri: Uri) {
+        if (peerUid in blockedUsers.value || (peerUid == _activeChatPeerUid.value && blockedByActivePeer.value)) {
+            _statusMessage.value = "Messaging is unavailable while blocked"
+            return
+        }
         val status = followStatusFor(peerUid)
         if (status != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to send photos"
@@ -1816,14 +2110,29 @@ class XfloxViewModel(
             uploadResult.fold(
                 onSuccess = { url ->
                     val timer = myActiveChatSettings.value.selfDestructSeconds
-                    repository.sendMessage(
+                    val msgId = UUID.randomUUID().toString()
+                    val now = System.currentTimeMillis()
+                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
                         chatId = chatId,
-                        peerUid = peerUid,
+                        senderUid = currentUserId,
+                        receiverUid = peerUid,
+                        msgId = msgId,
                         text = "",
                         imageUrl = url,
-                        selfDestructSeconds = timer
-                    ).onFailure {
-                        _statusMessage.value = it.localizedMessage ?: "Failed to send photo message"
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    val rtdbRes = repository.sendMessageWithId(
+                        chatId = chatId,
+                        peerUid = peerUid,
+                        msgId = msgId,
+                        text = "",
+                        imageUrl = url,
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send photo message"
                     }
                 },
                 onFailure = { err ->
@@ -1835,6 +2144,10 @@ class XfloxViewModel(
     }
 
     fun sendVoiceMessage(peerUid: String, audioUri: Uri, durationSec: Int) {
+        if (peerUid in blockedUsers.value || (peerUid == _activeChatPeerUid.value && blockedByActivePeer.value)) {
+            _statusMessage.value = "Messaging is unavailable while blocked"
+            return
+        }
         val status = followStatusFor(peerUid)
         if (status != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to send voice messages"
@@ -1852,15 +2165,31 @@ class XfloxViewModel(
             uploadResult.fold(
                 onSuccess = { url ->
                     val timer = myActiveChatSettings.value.selfDestructSeconds
-                    repository.sendMessage(
+                    val msgId = UUID.randomUUID().toString()
+                    val now = System.currentTimeMillis()
+                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
                         chatId = chatId,
-                        peerUid = peerUid,
+                        senderUid = currentUserId,
+                        receiverUid = peerUid,
+                        msgId = msgId,
                         text = "",
                         audioUrl = url,
                         audioDurationSec = durationSec.coerceAtLeast(1),
-                        selfDestructSeconds = timer
-                    ).onFailure {
-                        _statusMessage.value = it.localizedMessage ?: "Failed to send voice message"
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    val rtdbRes = repository.sendMessageWithId(
+                        chatId = chatId,
+                        peerUid = peerUid,
+                        msgId = msgId,
+                        text = "",
+                        audioUrl = url,
+                        audioDurationSec = durationSec.coerceAtLeast(1),
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send voice message"
                     }
                 },
                 onFailure = { err ->
@@ -1872,6 +2201,10 @@ class XfloxViewModel(
     }
 
     fun sendVideoMessage(peerUid: String, videoUri: Uri) {
+        if (peerUid in blockedUsers.value || (peerUid == _activeChatPeerUid.value && blockedByActivePeer.value)) {
+            _statusMessage.value = "Messaging is unavailable while blocked"
+            return
+        }
         val status = followStatusFor(peerUid)
         if (status != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to send videos"
@@ -1889,14 +2222,29 @@ class XfloxViewModel(
             uploadResult.fold(
                 onSuccess = { url ->
                     val timer = myActiveChatSettings.value.selfDestructSeconds
-                    repository.sendMessage(
+                    val msgId = UUID.randomUUID().toString()
+                    val now = System.currentTimeMillis()
+                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
                         chatId = chatId,
-                        peerUid = peerUid,
+                        senderUid = currentUserId,
+                        receiverUid = peerUid,
+                        msgId = msgId,
                         text = "",
                         videoUrl = url,
-                        selfDestructSeconds = timer
-                    ).onFailure {
-                        _statusMessage.value = it.localizedMessage ?: "Failed to send video message"
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    val rtdbRes = repository.sendMessageWithId(
+                        chatId = chatId,
+                        peerUid = peerUid,
+                        msgId = msgId,
+                        text = "",
+                        videoUrl = url,
+                        selfDestructSeconds = timer,
+                        createdAt = now
+                    )
+                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send video message"
                     }
                 },
                 onFailure = { err ->
@@ -1974,21 +2322,41 @@ class XfloxViewModel(
 
     fun toggleBlockPeer(peerUid: String) {
         viewModelScope.launch {
-            val blocked = peerUid in blockedUsers.value
-            repository.toggleBlockUser(peerUid, blocked)
-                .onSuccess {
-                    _statusMessage.value = if (blocked) "User unblocked" else "User blocked"
+            val currentlyBlocked = peerUid in blockedUsers.value
+            val nextBlocked = !currentlyBlocked
+            _pendingBlockOverrides.update { it + (peerUid to nextBlocked) }
+            val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }
+                ?.toggleBlockUser(currentUserId, peerUid, currentlyBlocked)
+            val rtdbRes = repository.toggleBlockUser(peerUid, currentlyBlocked)
+            if (nextBlocked) {
+                // Instagram-style: remove follows in both directions when blocking
+                runCatching { repository.toggleFollow(peerUid, true) }
+            }
+            if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+                delay(300L)
+                _pendingBlockOverrides.update { it - peerUid }
+                _statusMessage.value = if (currentlyBlocked) {
+                    "User unblocked"
+                } else {
+                    "User blocked • they can no longer message or call you"
                 }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to update block state" }
+            } else {
+                _pendingBlockOverrides.update { it - peerUid }
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to update block state"
+            }
         }
     }
 
     fun clearChatHistory(peerUid: String) {
         viewModelScope.launch {
             val chatId = computeChatId(currentUserId, peerUid)
-            repository.clearChatHistory(chatId)
-                .onSuccess { _statusMessage.value = "Chat history cleared" }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to clear chat" }
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.clearChatHistory(chatId)
+            val rtdbRes = repository.clearChatHistory(chatId)
+            if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+                _statusMessage.value = "Chat history cleared"
+            } else {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to clear chat"
+            }
         }
     }
 
@@ -2515,6 +2883,7 @@ class XfloxViewModel(
     override fun onCleared() {
         super.onCleared()
         networkMonitor?.stop()
+        supabaseRealtime?.stop()
         chatAlertJobs.values.forEach { it.cancel() }
         chatAlertJobs.clear()
         CallRingtoneManager.stopRinging(appContext)

@@ -130,6 +130,8 @@ class SupabaseAuthService {
             "Verification link sent! Please check your email inbox and click the link to activate your account."
         const val PASSWORD_RESET_LINK_SENT_MESSAGE =
             "Password reset link sent to your email. Click the link to set a new password."
+        const val ACCOUNT_SUSPENDED_MESSAGE =
+            "Your account has been suspended by Admin"
 
         private val _authStateEvents = MutableStateFlow<SupabaseAuthStateEvent>(SupabaseAuthStateEvent.None)
         val authStateEvents: StateFlow<SupabaseAuthStateEvent> = _authStateEvents.asStateFlow()
@@ -312,6 +314,18 @@ class SupabaseAuthService {
                         expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + expiresIn,
                         provider = if (type == "signup" || type == "recovery") "email" else "google"
                     )
+                }
+
+                val isBanned = if (type != "recovery") {
+                    isUserBanned(baseSession.userId, baseSession.accessToken, baseSession.email)
+                } else {
+                    false
+                }
+                if (isBanned) {
+                    signOut(baseSession.accessToken)
+                    val err = SupabaseAuthStateEvent.Error(ACCOUNT_SUSPENDED_MESSAGE)
+                    emitAuthEvent(err)
+                    return@withContext Result.failure(IllegalStateException(ACCOUNT_SUSPENDED_MESSAGE))
                 }
 
                 val event = when (type) {
@@ -522,6 +536,10 @@ class SupabaseAuthService {
                         )
                     )
                 }
+                if (isUserBanned(session.userId, session.accessToken, session.email)) {
+                    signOut(session.accessToken)
+                    return@withContext Result.failure(IllegalStateException(ACCOUNT_SUSPENDED_MESSAGE))
+                }
                 return@withContext Result.success(AuthLoginOutcome.Supabase(session))
             }
         } catch (e: CancellationException) {
@@ -675,6 +693,10 @@ class SupabaseAuthService {
                     val raw = response.body?.string().orEmpty()
                     if (response.isSuccessful) {
                         val session = parseSession(raw, fallbackEmail = cleanEmail, fallbackProvider = "email")
+                        if (isUserBanned(session.userId, session.accessToken, session.email)) {
+                            signOut(session.accessToken)
+                            return@withContext Result.failure(IllegalStateException(ACCOUNT_SUSPENDED_MESSAGE))
+                        }
                         return@withContext Result.success(session.copy(emailConfirmed = true))
                     } else {
                         lastErrorMsg = humanizeAuthError(
@@ -846,7 +868,12 @@ class SupabaseAuthService {
                     val msg = humanizeAuthError(parseSupabaseError(raw, "Google sign-in failed (${response.code})"))
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
-                Result.success(parseSession(raw, fallbackEmail = "", fallbackProvider = "google"))
+                val session = parseSession(raw, fallbackEmail = "", fallbackProvider = "google")
+                if (isUserBanned(session.userId, session.accessToken, session.email)) {
+                    signOut(session.accessToken)
+                    return@withContext Result.failure(IllegalStateException(ACCOUNT_SUSPENDED_MESSAGE))
+                }
+                Result.success(session)
             }
         } catch (e: CancellationException) {
             throw e
@@ -930,6 +957,36 @@ class SupabaseAuthService {
         }
     }
 
+    suspend fun isUserBanned(
+        userId: String,
+        accessToken: String,
+        email: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (AppConfig.isAdminEmail(email)) return@withContext false
+        if (!AppConfig.isSupabaseConfigured() || userId.isBlank() || accessToken.isBlank()) {
+            return@withContext false
+        }
+        return@withContext runCatching {
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val encodedUid = URLEncoder.encode(userId.trim(), "UTF-8")
+            val request = Request.Builder()
+                .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid&select=is_banned,is_suspended&limit=1")
+                .get()
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Authorization", "Bearer $accessToken")
+                .addHeader("Accept", "application/json")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val raw = response.body?.string().orEmpty()
+                val arr = org.json.JSONArray(raw)
+                if (arr.length() == 0) return@use false
+                val row = arr.getJSONObject(0)
+                row.optBoolean("is_banned", false) || row.optBoolean("is_suspended", false)
+            }
+        }.getOrDefault(false)
+    }
+
     suspend fun syncUserProfileToSupabase(
         session: SupabaseSession,
         bio: String = "",
@@ -947,11 +1004,10 @@ class SupabaseAuthService {
             val bodyJson = JSONObject().apply {
                 put("id", session.userId)
                 put("email", session.email)
-                put("full_name", session.fullName)
+                put("display_name", session.fullName)
                 put("username", cleanUsername)
-                put("avatar_url", photoUrl)
+                put("photo_url", photoUrl)
                 put("bio", bio)
-                put("provider", session.provider)
                 put("face_verified", faceVerified)
                 put("updated_at", System.currentTimeMillis())
             }

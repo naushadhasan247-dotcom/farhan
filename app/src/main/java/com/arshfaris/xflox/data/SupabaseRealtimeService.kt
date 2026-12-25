@@ -1,0 +1,1155 @@
+package com.arshfaris.xflox.data
+
+import android.content.Context
+import android.util.Log
+import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.model.AdminBlockPair
+import com.arshfaris.xflox.model.AdminDashboardSnapshot
+import com.arshfaris.xflox.model.AdminUserActivity
+import com.arshfaris.xflox.model.AppNotification
+import com.arshfaris.xflox.model.ChatMessage
+import com.arshfaris.xflox.model.UserProfile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Supabase Realtime + PostgREST service for:
+ * - Profiles & unique @usernames
+ * - Real-time Followers / Following / Follow-Back & live counts
+ * - Instagram-style Blocking (mutual restriction enforced in app & Postgres RLS)
+ * - Real-time Chat messages (text, media URLs, replies, polls, reactions, pins)
+ * - Real-time Follow / Social Notifications
+ *
+ * Audio/Video Call signaling & Live Rooms remain dedicated to Firebase RTDB.
+ */
+class SupabaseRealtimeService(private val context: Context) {
+
+    companion object {
+        private const val TAG = "SupabaseRealtime"
+        private const val HEARTBEAT_INTERVAL_MS = 25_000L
+        private const val RECONNECT_DELAY_MS = 4_000L
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionStore = SupabaseSessionStore(context.applicationContext)
+    private val authService = SupabaseAuthService()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    private val refCounter = AtomicInteger(1)
+
+    @Volatile
+    private var currentUserId: String = ""
+
+    @Volatile
+    private var currentUserEmail: String = ""
+
+    @Volatile
+    private var currentAccessToken: String = ""
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var isStarted: Boolean = false
+
+    @Volatile
+    private var schemaAvailable: Boolean? = null
+
+    private val _isRealtimeConnected = MutableStateFlow(false)
+    val isRealtimeConnected: StateFlow<Boolean> = _isRealtimeConnected.asStateFlow()
+
+    private val _profilesFlow = MutableStateFlow<List<UserProfile>>(emptyList())
+    val profilesFlow: StateFlow<List<UserProfile>> = _profilesFlow.asStateFlow()
+
+    private val _followersFlow = MutableStateFlow<Set<String>>(emptySet())
+    val followersFlow: StateFlow<Set<String>> = _followersFlow.asStateFlow()
+
+    private val _followingFlow = MutableStateFlow<Set<String>>(emptySet())
+    val followingFlow: StateFlow<Set<String>> = _followingFlow.asStateFlow()
+
+    private val _blockedByMeFlow = MutableStateFlow<Set<String>>(emptySet())
+    val blockedByMeFlow: StateFlow<Set<String>> = _blockedByMeFlow.asStateFlow()
+
+    private val _blockedMeFlow = MutableStateFlow<Set<String>>(emptySet())
+    val blockedMeFlow: StateFlow<Set<String>> = _blockedMeFlow.asStateFlow()
+
+    private val _notificationsFlow = MutableStateFlow<List<AppNotification>>(emptyList())
+    val notificationsFlow: StateFlow<List<AppNotification>> = _notificationsFlow.asStateFlow()
+
+    private val _adminSnapshotFlow = MutableStateFlow(AdminDashboardSnapshot())
+    val adminSnapshotFlow: StateFlow<AdminDashboardSnapshot> = _adminSnapshotFlow.asStateFlow()
+
+    private val _bannedLogoutEvent = MutableStateFlow<String?>(null)
+    val bannedLogoutEvent: StateFlow<String?> = _bannedLogoutEvent.asStateFlow()
+
+    private val _incomingMessageEvents = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 32)
+    val incomingMessageEvents: Flow<ChatMessage> = _incomingMessageEvents.asSharedFlow()
+
+    private val _newNotificationEvents = MutableSharedFlow<AppNotification>(extraBufferCapacity = 16)
+    val newNotificationEvents: Flow<AppNotification> = _newNotificationEvents.asSharedFlow()
+
+    private val _chatMessageUpdates = MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    private var heartbeatJob: kotlinx.coroutines.Job? = null
+    private var reconnectJob: kotlinx.coroutines.Job? = null
+    private var hasSyncedOnce = false
+
+    private fun isAdminSession(): Boolean = AppConfig.isAdminEmail(currentUserEmail)
+
+    fun clearBannedLogoutEvent() {
+        _bannedLogoutEvent.value = null
+    }
+
+    fun isConfigured(): Boolean = AppConfig.isSupabaseConfigured()
+
+    fun isReady(): Boolean = isConfigured() && schemaAvailable == true && currentUserId.isNotBlank()
+
+    private fun baseRestUrl(): String = "${AppConfig.SUPABASE_URL.trimEnd('/')}/rest/v1"
+
+    private fun baseRealtimeWsUrl(): String {
+        val httpUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+        val wsBase = when {
+            httpUrl.startsWith("https://") -> "wss://" + httpUrl.removePrefix("https://")
+            httpUrl.startsWith("http://") -> "ws://" + httpUrl.removePrefix("http://")
+            else -> httpUrl
+        }
+        val apiKey = enc(AppConfig.SUPABASE_ANON_KEY)
+        return "$wsBase/realtime/v1/websocket?apikey=$apiKey&vsn=1.0.0"
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private suspend fun resolveBearerToken(): String {
+        val cached = currentAccessToken
+        val stored = runCatching { sessionStore.loadSession() }.getOrNull()
+        if (stored != null && stored.accessToken.isNotBlank()) {
+            if (stored.isExpiredOrNearExpiry() && stored.refreshToken.isNotBlank()) {
+                val refreshed = authService.refreshSession(stored.refreshToken).getOrNull()
+                if (refreshed != null && refreshed.accessToken.isNotBlank()) {
+                    sessionStore.saveSession(refreshed)
+                    currentAccessToken = refreshed.accessToken
+                    return refreshed.accessToken
+                }
+            }
+            currentAccessToken = stored.accessToken
+            return stored.accessToken
+        }
+        return cached.ifBlank { AppConfig.SUPABASE_ANON_KEY }
+    }
+
+    private suspend fun buildRequest(
+        pathAndQuery: String,
+        method: String = "GET",
+        bodyJson: String? = null,
+        prefer: String? = null
+    ): Request {
+        val token = resolveBearerToken()
+        val builder = Request.Builder()
+            .url("${baseRestUrl()}/$pathAndQuery")
+            .header("apikey", AppConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+        if (!prefer.isNullOrBlank()) {
+            builder.header("Prefer", prefer)
+        }
+        val reqBody = bodyJson?.toRequestBody(jsonMediaType)
+        when (method.uppercase()) {
+            "POST" -> builder.post(reqBody ?: "{}".toRequestBody(jsonMediaType))
+            "PATCH" -> builder.patch(reqBody ?: "{}".toRequestBody(jsonMediaType))
+            "DELETE" -> builder.delete(reqBody)
+            else -> builder.get()
+        }
+        return builder.build()
+    }
+
+    private suspend fun executeRest(
+        pathAndQuery: String,
+        method: String = "GET",
+        bodyJson: String? = null,
+        prefer: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
+        }
+        try {
+            val req = buildRequest(pathAndQuery, method, bodyJson, prefer)
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    schemaAvailable = true
+                    Result.success(raw)
+                } else {
+                    if (resp.code == 404 || raw.contains("PGRST205") || raw.contains("relation") && raw.contains("does not exist")) {
+                        schemaAvailable = false
+                        Log.w(TAG, "Supabase table missing ($pathAndQuery): run supabase_chat_realtime.sql in Supabase SQL Editor.")
+                    }
+                    val friendly = parseSupabaseError(raw, resp.code)
+                    Result.failure(IllegalStateException(friendly))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun parseSupabaseError(raw: String, code: Int): String {
+        val msg = runCatching {
+            val obj = JSONObject(raw)
+            obj.optString("message").ifBlank { obj.optString("error_description") }
+                .ifBlank { obj.optString("details") }
+        }.getOrDefault("")
+        if (msg.contains("violates row-level security", ignoreCase = true) || code == 403) {
+            return "Action blocked by privacy rules"
+        }
+        if (msg.contains("duplicate key", ignoreCase = true) && msg.contains("username", ignoreCase = true)) {
+            return "That username is already taken"
+        }
+        return msg.ifBlank { "Supabase error ($code)" }
+    }
+
+    fun start(
+        userId: String,
+        displayName: String = "",
+        username: String = "",
+        email: String = "",
+        photoUrl: String = ""
+    ) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || !isConfigured()) return
+        currentUserId = cleanUid
+        if (email.isNotBlank()) currentUserEmail = email.trim()
+        if (isStarted) return
+        isStarted = true
+
+        scope.launch {
+            resolveBearerToken()
+            // Initial bootstrap + schema probe
+            val profileRes = upsertOwnProfile(
+                uid = cleanUid,
+                displayName = displayName,
+                username = username,
+                email = email,
+                photoUrl = photoUrl
+            )
+            if (profileRes.isSuccess || schemaAvailable != false) {
+                refreshAllSocialState()
+                connectWebSocket()
+            }
+        }
+    }
+
+    fun stop() {
+        isStarted = false
+        currentUserEmail = ""
+        heartbeatJob?.cancel()
+        reconnectJob?.cancel()
+        runCatching { webSocket?.close(1000, "Stopped") }
+        webSocket = null
+        _isRealtimeConnected.value = false
+        _adminSnapshotFlow.value = AdminDashboardSnapshot()
+        _bannedLogoutEvent.value = null
+    }
+
+    suspend fun refreshAllSocialState() {
+        val uid = currentUserId.ifBlank { return }
+        fetchProfiles()
+        fetchFollowers(uid)
+        fetchFollowing(uid)
+        fetchBlocks(uid)
+        fetchNotifications(uid)
+        if (isAdminSession()) {
+            fetchAdminDashboardStats()
+        }
+        hasSyncedOnce = true
+    }
+
+    // =========================================================================
+    // REALTIME WEBSOCKET (Phoenix Protocol v1)
+    // =========================================================================
+
+    private fun connectWebSocket() {
+        if (!isStarted || !isConfigured()) return
+        runCatching { webSocket?.cancel() }
+
+        val req = Request.Builder()
+            .url(baseRealtimeWsUrl())
+            .build()
+
+        webSocket = client.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                _isRealtimeConnected.value = true
+                Log.d(TAG, "Supabase Realtime WebSocket connected")
+                sendPhoenixJoin(webSocket)
+                startHeartbeat(webSocket)
+                scope.launch { refreshAllSocialState() }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleRealtimeMessage(text)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                _isRealtimeConnected.value = false
+                scheduleReconnect()
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                _isRealtimeConnected.value = false
+                Log.w(TAG, "Realtime WebSocket dropped: ${t.message}")
+                scheduleReconnect()
+            }
+        })
+    }
+
+    private fun sendPhoenixJoin(ws: WebSocket) {
+        val token = currentAccessToken.ifBlank { AppConfig.SUPABASE_ANON_KEY }
+        val changes = JSONArray().apply {
+            listOf("profiles", "follows", "blocks", "messages", "notifications").forEach { table ->
+                put(
+                    JSONObject().apply {
+                        put("event", "*")
+                        put("schema", "public")
+                        put("table", table)
+                    }
+                )
+            }
+        }
+        val joinMsg = JSONObject().apply {
+            put("topic", "realtime:xflox_public")
+            put("event", "phx_join")
+            put("ref", refCounter.getAndIncrement().toString())
+            put(
+                "payload",
+                JSONObject().apply {
+                    put("config", JSONObject().apply { put("postgres_changes", changes) })
+                    put("access_token", token)
+                }
+            )
+        }
+        ws.send(joinMsg.toString())
+    }
+
+    private fun startHeartbeat(ws: WebSocket) {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && isStarted) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                val beat = JSONObject().apply {
+                    put("topic", "phoenix")
+                    put("event", "heartbeat")
+                    put("payload", JSONObject())
+                    put("ref", refCounter.getAndIncrement().toString())
+                }
+                if (!ws.send(beat.toString())) break
+            }
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (!isStarted || schemaAvailable == false) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(RECONNECT_DELAY_MS)
+            if (isStarted) connectWebSocket()
+        }
+    }
+
+    private fun handleRealtimeMessage(raw: String) {
+        runCatching {
+            val root = JSONObject(raw)
+            if (root.optString("event") != "postgres_changes") return
+            val data = root.optJSONObject("payload")?.optJSONObject("data") ?: return
+            val table = data.optString("table")
+            val eventType = data.optString("type").uppercase()
+            val record = data.optJSONObject("record")
+            val oldRecord = data.optJSONObject("old_record")
+            val myUid = currentUserId
+
+            when (table) {
+                "profiles" -> {
+                    if (record != null && record.optString("id") == myUid) {
+                        val isBannedNow = record.optBoolean("is_banned", false) ||
+                            record.optBoolean("is_suspended", false)
+                        if (isBannedNow && !isAdminSession()) {
+                            _bannedLogoutEvent.value = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                        }
+                    }
+                    scope.launch {
+                        fetchProfiles()
+                        if (isAdminSession()) fetchAdminDashboardStats()
+                    }
+                }
+
+                "follows" -> {
+                    val followerId = record?.optString("follower_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("follower_id").orEmpty() }
+                    val followingId = record?.optString("following_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("following_id").orEmpty() }
+                    if (followingId == myUid || followerId == myUid) {
+                        scope.launch {
+                            fetchFollowers(myUid)
+                            fetchFollowing(myUid)
+                        }
+                    }
+                    if (isAdminSession()) {
+                        scope.launch { fetchAdminDashboardStats() }
+                    }
+                }
+
+                "blocks" -> {
+                    val blockerId = record?.optString("blocker_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("blocker_id").orEmpty() }
+                    val blockedId = record?.optString("blocked_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("blocked_id").orEmpty() }
+                    if (blockerId == myUid || blockedId == myUid) {
+                        scope.launch {
+                            fetchBlocks(myUid)
+                            fetchFollowers(myUid)
+                            fetchFollowing(myUid)
+                        }
+                    }
+                    if (isAdminSession()) {
+                        scope.launch { fetchAdminDashboardStats() }
+                    }
+                }
+
+                "messages" -> {
+                    val chatId = record?.optString("chat_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("chat_id").orEmpty() }
+                    if (chatId.isNotBlank()) {
+                        _chatMessageUpdates.tryEmit(chatId)
+                    }
+                    if (eventType == "INSERT" && record != null) {
+                        val msg = parseMessage(record)
+                        if (msg.id.isNotBlank() && (msg.receiverUid == myUid || msg.senderUid == myUid)) {
+                            _incomingMessageEvents.tryEmit(msg)
+                        }
+                    }
+                    if (isAdminSession()) {
+                        scope.launch { fetchAdminDashboardStats() }
+                    }
+                }
+
+                "notifications" -> {
+                    val recipientId = record?.optString("recipient_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("recipient_id").orEmpty() }
+                    if (recipientId == myUid) {
+                        scope.launch { fetchNotifications(myUid) }
+                        if (eventType == "INSERT" && record != null && hasSyncedOnce) {
+                            val notif = parseNotification(record)
+                            if (notif.id.isNotBlank()) {
+                                _newNotificationEvents.tryEmit(notif)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PROFILES & UNIQUE @USERNAMES
+    // =========================================================================
+
+    private fun normalizeUsername(raw: String): String =
+        raw.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9._]"), "")
+
+    suspend fun upsertOwnProfile(
+        uid: String,
+        displayName: String = "",
+        username: String = "",
+        email: String = "",
+        photoUrl: String = ""
+    ): Result<Unit> {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return Result.success(Unit)
+        val now = System.currentTimeMillis()
+        val safeName = displayName.trim().ifBlank {
+            email.substringBefore("@").ifBlank { cleanUid.take(8) }
+        }.take(80)
+        val safeHandle = normalizeUsername(username)
+        val shortCode = "XF-${kotlin.math.abs(cleanUid.hashCode()) % 9000 + 1000}"
+
+        val existing = executeRest("profiles?id=eq.${enc(cleanUid)}&select=id,username,display_name,photo_url,bio")
+            .getOrNull()
+        val exists = existing != null && runCatching { JSONArray(existing).length() > 0 }.getOrDefault(false)
+
+        val body = JSONObject().apply {
+            if (!exists) {
+                put("id", cleanUid)
+                put("display_name", safeName)
+                put("username", safeHandle)
+                put("email", email.trim())
+                put("photo_url", photoUrl.trim())
+                put("short_code", shortCode)
+                put("created_at", now)
+                put("updated_at", now)
+            } else {
+                if (displayName.isNotBlank()) put("display_name", safeName)
+                if (email.isNotBlank()) put("email", email.trim())
+                if (photoUrl.isNotBlank()) put("photo_url", photoUrl.trim())
+                put("updated_at", now)
+            }
+        }
+
+        return if (!exists) {
+            executeRest(
+                pathAndQuery = "profiles",
+                method = "POST",
+                bodyJson = body.toString(),
+                prefer = "resolution=ignore-duplicates,return=minimal"
+            ).map { Unit }
+        } else {
+            executeRest(
+                pathAndQuery = "profiles?id=eq.${enc(cleanUid)}",
+                method = "PATCH",
+                bodyJson = body.toString(),
+                prefer = "return=minimal"
+            ).map { Unit }
+        }
+    }
+
+    suspend fun fetchProfiles(): Result<List<UserProfile>> {
+        val res = executeRest("profiles?select=*&order=updated_at.desc&limit=1000")
+        return res.mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseProfile(arr.getJSONObject(i)))
+                }
+            }
+            _profilesFlow.value = list
+            val myProfile = list.firstOrNull { it.uid == currentUserId }
+            if (myProfile?.isSuspended == true && !isAdminSession()) {
+                _bannedLogoutEvent.value = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+            }
+            list
+        }
+    }
+
+    suspend fun checkUsernameAvailable(rawUsername: String, myUid: String): Result<Boolean> {
+        val normalized = normalizeUsername(rawUsername)
+        if (normalized.length < 3) {
+            return Result.failure(IllegalArgumentException("Username must be at least 3 characters"))
+        }
+        return executeRest("profiles?username=ilike.${enc(normalized)}&select=id&limit=1").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            if (arr.length() == 0) true
+            else arr.getJSONObject(0).optString("id") == myUid
+        }
+    }
+
+    suspend fun updateFullProfile(
+        uid: String,
+        displayName: String,
+        rawUsername: String,
+        bio: String,
+        newPhotoUrl: String?
+    ): Result<Unit> {
+        val normalized = normalizeUsername(rawUsername)
+        val body = JSONObject().apply {
+            put("display_name", displayName.trim().take(60))
+            put("username", normalized)
+            put("bio", bio.trim().take(180))
+            put("updated_at", System.currentTimeMillis())
+            if (!newPhotoUrl.isNullOrBlank()) {
+                put("photo_url", newPhotoUrl.trim())
+            }
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(uid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchProfiles()
+        }
+    }
+
+    suspend fun saveFcmToken(uid: String, token: String): Result<Unit> {
+        val body = JSONObject().apply {
+            put("fcm_token", token)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(uid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { Unit }
+    }
+
+    suspend fun markFaceVerified(uid: String, verified: Boolean = true): Result<Unit> {
+        val body = JSONObject().apply {
+            put("face_verified", verified)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(uid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { Unit }
+    }
+
+    // =========================================================================
+    // FOLLOWS (FOLLOW / FOLLOW BACK / LIVE COUNTS)
+    // =========================================================================
+
+    suspend fun fetchFollowers(uid: String): Result<Set<String>> =
+        executeRest("follows?following_id=eq.${enc(uid)}&select=follower_id").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val set = buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.getJSONObject(i).optString("follower_id")
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+            if (uid == currentUserId) _followersFlow.value = set
+            set
+        }
+
+    suspend fun fetchFollowing(uid: String): Result<Set<String>> =
+        executeRest("follows?follower_id=eq.${enc(uid)}&select=following_id").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val set = buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.getJSONObject(i).optString("following_id")
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+            if (uid == currentUserId) _followingFlow.value = set
+            set
+        }
+
+    suspend fun toggleFollow(
+        myUid: String,
+        targetUid: String,
+        currentlyFollowing: Boolean
+    ): Result<Unit> {
+        if (targetUid.isBlank() || targetUid == myUid) {
+            return Result.failure(IllegalArgumentException("Invalid target user"))
+        }
+        return if (currentlyFollowing) {
+            executeRest(
+                pathAndQuery = "follows?follower_id=eq.${enc(myUid)}&following_id=eq.${enc(targetUid)}",
+                method = "DELETE",
+                prefer = "return=minimal"
+            ).map {
+                fetchFollowing(myUid)
+            }
+        } else {
+            val body = JSONObject().apply {
+                put("follower_id", myUid)
+                put("following_id", targetUid)
+                put("created_at", System.currentTimeMillis())
+            }
+            executeRest(
+                pathAndQuery = "follows",
+                method = "POST",
+                bodyJson = body.toString(),
+                prefer = "resolution=ignore-duplicates,return=minimal"
+            ).map {
+                fetchFollowing(myUid)
+            }
+        }
+    }
+
+    // =========================================================================
+    // INSTAGRAM-STYLE BLOCKS
+    // =========================================================================
+
+    suspend fun fetchBlocks(myUid: String): Result<Pair<Set<String>, Set<String>>> =
+        executeRest(
+            "blocks?or=(blocker_id.eq.${enc(myUid)},blocked_id.eq.${enc(myUid)})&select=blocker_id,blocked_id"
+        ).mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val iBlocked = mutableSetOf<String>()
+            val blockedMe = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val blocker = obj.optString("blocker_id")
+                val blocked = obj.optString("blocked_id")
+                if (blocker == myUid && blocked.isNotBlank()) iBlocked.add(blocked)
+                if (blocked == myUid && blocker.isNotBlank()) blockedMe.add(blocker)
+            }
+            _blockedByMeFlow.value = iBlocked
+            _blockedMeFlow.value = blockedMe
+            iBlocked to blockedMe
+        }
+
+    suspend fun toggleBlockUser(
+        myUid: String,
+        peerUid: String,
+        currentlyBlocked: Boolean
+    ): Result<Unit> {
+        return if (currentlyBlocked) {
+            executeRest(
+                pathAndQuery = "blocks?blocker_id=eq.${enc(myUid)}&blocked_id=eq.${enc(peerUid)}",
+                method = "DELETE",
+                prefer = "return=minimal"
+            ).map { fetchBlocks(myUid) }
+        } else {
+            val body = JSONObject().apply {
+                put("blocker_id", myUid)
+                put("blocked_id", peerUid)
+                put("created_at", System.currentTimeMillis())
+            }
+            executeRest(
+                pathAndQuery = "blocks",
+                method = "POST",
+                bodyJson = body.toString(),
+                prefer = "resolution=ignore-duplicates,return=minimal"
+            ).map {
+                // Trigger in Postgres removes mutual follows; refresh both sets immediately
+                fetchBlocks(myUid)
+                fetchFollowers(myUid)
+                fetchFollowing(myUid)
+            }
+        }
+    }
+
+    // =========================================================================
+    // REAL-TIME CHAT MESSAGES
+    // =========================================================================
+
+    fun observeMessages(chatId: String): Flow<List<ChatMessage>> = callbackFlow {
+        val initial = fetchMessages(chatId).getOrDefault(emptyList())
+        trySend(initial)
+
+        val job = scope.launch {
+            _chatMessageUpdates.collect { updatedChatId ->
+                if (updatedChatId == chatId) {
+                    val refreshed = fetchMessages(chatId).getOrNull()
+                    if (refreshed != null) trySend(refreshed)
+                }
+            }
+        }
+        awaitClose { job.cancel() }
+    }
+
+    suspend fun fetchMessages(chatId: String): Result<List<ChatMessage>> =
+        executeRest("messages?chat_id=eq.${enc(chatId)}&order=created_at.asc&limit=300").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseMessage(arr.getJSONObject(i)))
+                }
+            }
+        }
+
+    suspend fun sendMessageWithId(
+        chatId: String,
+        senderUid: String,
+        receiverUid: String,
+        msgId: String = UUID.randomUUID().toString(),
+        text: String,
+        imageUrl: String = "",
+        audioUrl: String = "",
+        audioDurationSec: Int = 0,
+        videoUrl: String = "",
+        replyToId: String = "",
+        replyToText: String = "",
+        pollQuestion: String = "",
+        pollOptions: List<String> = emptyList(),
+        selfDestructSeconds: Long = 0L,
+        createdAt: Long = System.currentTimeMillis()
+    ): Result<Unit> {
+        val expiresAt = if (selfDestructSeconds > 0L) createdAt + selfDestructSeconds * 1000L else 0L
+        val body = JSONObject().apply {
+            put("id", msgId)
+            put("chat_id", chatId)
+            put("sender_id", senderUid)
+            put("receiver_id", receiverUid)
+            put("text", text.trim())
+            put("image_url", imageUrl)
+            put("audio_url", audioUrl)
+            put("audio_duration_sec", audioDurationSec)
+            put("video_url", videoUrl)
+            put("reply_to_id", replyToId)
+            put("reply_to_text", replyToText.take(180))
+            put("poll_question", pollQuestion)
+            put("poll_options", JSONArray(pollOptions))
+            put("poll_votes", JSONObject())
+            put("reactions", JSONObject())
+            put("pinned", false)
+            put("created_at", createdAt)
+            put("expires_at", expiresAt)
+        }
+        return executeRest(
+            pathAndQuery = "messages",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=ignore-duplicates,return=minimal"
+        ).map {
+            _chatMessageUpdates.tryEmit(chatId)
+        }
+    }
+
+    suspend fun setMessageReaction(chatId: String, msgId: String, userId: String, emoji: String?): Result<Unit> {
+        val current = executeRest("messages?id=eq.${enc(msgId)}&select=reactions").getOrNull() ?: return Result.failure(IllegalStateException("Message not found"))
+        val reactionsObj = runCatching {
+            JSONArray(current).optJSONObject(0)?.optJSONObject("reactions") ?: JSONObject()
+        }.getOrDefault(JSONObject())
+        if (emoji.isNullOrBlank()) reactionsObj.remove(userId) else reactionsObj.put(userId, emoji)
+        return executeRest(
+            pathAndQuery = "messages?id=eq.${enc(msgId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("reactions", reactionsObj).toString(),
+            prefer = "return=minimal"
+        ).map { _chatMessageUpdates.tryEmit(chatId) }
+    }
+
+    suspend fun voteChatPoll(chatId: String, msgId: String, userId: String, optionIndex: Int): Result<Unit> {
+        val current = executeRest("messages?id=eq.${enc(msgId)}&select=poll_votes").getOrNull() ?: return Result.failure(IllegalStateException("Poll not found"))
+        val votesObj = runCatching {
+            JSONArray(current).optJSONObject(0)?.optJSONObject("poll_votes") ?: JSONObject()
+        }.getOrDefault(JSONObject())
+        votesObj.put(userId, optionIndex)
+        return executeRest(
+            pathAndQuery = "messages?id=eq.${enc(msgId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("poll_votes", votesObj).toString(),
+            prefer = "return=minimal"
+        ).map { _chatMessageUpdates.tryEmit(chatId) }
+    }
+
+    suspend fun setMessagePinned(chatId: String, msgId: String, pinned: Boolean): Result<Unit> =
+        executeRest(
+            pathAndQuery = "messages?id=eq.${enc(msgId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("pinned", pinned).toString(),
+            prefer = "return=minimal"
+        ).map { _chatMessageUpdates.tryEmit(chatId) }
+
+    suspend fun deleteMessage(chatId: String, msgId: String): Result<Unit> =
+        executeRest(
+            pathAndQuery = "messages?id=eq.${enc(msgId)}",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map { _chatMessageUpdates.tryEmit(chatId) }
+
+    suspend fun clearChatHistory(chatId: String): Result<Unit> =
+        executeRest(
+            pathAndQuery = "messages?chat_id=eq.${enc(chatId)}",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map { _chatMessageUpdates.tryEmit(chatId) }
+
+    // =========================================================================
+    // REAL-TIME FOLLOW NOTIFICATIONS
+    // =========================================================================
+
+    suspend fun fetchNotifications(recipientUid: String): Result<List<AppNotification>> =
+        executeRest(
+            "notifications?recipient_id=eq.${enc(recipientUid)}&order=created_at.desc&limit=50"
+        ).mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseNotification(arr.getJSONObject(i)))
+                }
+            }
+            if (recipientUid == currentUserId) _notificationsFlow.value = list
+            list
+        }
+
+    suspend fun markAllNotificationsRead(recipientUid: String): Result<Unit> =
+        executeRest(
+            pathAndQuery = "notifications?recipient_id=eq.${enc(recipientUid)}&is_read=eq.false",
+            method = "PATCH",
+            bodyJson = JSONObject().put("is_read", true).toString(),
+            prefer = "return=minimal"
+        ).map {
+            _notificationsFlow.value = _notificationsFlow.value.map { it.copy(isRead = true) }
+        }
+
+    // =========================================================================
+    // ADMIN DASHBOARD (STRICTLY RESTRICTED TO arshfaris23@gmail.com)
+    // =========================================================================
+
+    suspend fun fetchAdminDashboardStats(): Result<AdminDashboardSnapshot> {
+        if (!isAdminSession()) {
+            return Result.failure(IllegalStateException("Admin access restricted"))
+        }
+        _adminSnapshotFlow.value = _adminSnapshotFlow.value.copy(isLoading = true, error = null)
+
+        val profilesRes = executeRest("profiles?select=*&order=updated_at.desc&limit=1000")
+        if (profilesRes.isFailure) {
+            val errMsg = profilesRes.exceptionOrNull()?.localizedMessage ?: "Failed to load admin user directory"
+            _adminSnapshotFlow.value = _adminSnapshotFlow.value.copy(isLoading = false, error = errMsg)
+            return Result.failure(IllegalStateException(errMsg))
+        }
+
+        val profiles = runCatching {
+            val arr = JSONArray(profilesRes.getOrThrow())
+            buildList {
+                for (i in 0 until arr.length()) add(parseProfile(arr.getJSONObject(i)))
+            }
+        }.getOrDefault(emptyList())
+        if (profiles.isNotEmpty()) {
+            _profilesFlow.value = profiles
+        }
+
+        val messagesRaw = executeRest("messages?select=id,sender_id,receiver_id,created_at&limit=5000").getOrNull()
+        val followsRaw = executeRest("follows?select=follower_id,following_id&limit=5000").getOrNull()
+        val blocksRaw = executeRest("blocks?select=blocker_id,blocked_id,created_at&order=created_at.desc&limit=2000").getOrNull()
+
+        val sentCounts = mutableMapOf<String, Int>()
+        val receivedCounts = mutableMapOf<String, Int>()
+        val lastMsgTime = mutableMapOf<String, Long>()
+        var totalMessages = 0
+
+        if (!messagesRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(messagesRaw)
+                totalMessages = arr.length()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val sender = obj.optString("sender_id")
+                    val receiver = obj.optString("receiver_id")
+                    val createdAt = obj.optLong("created_at", 0L)
+                    if (sender.isNotBlank()) {
+                        sentCounts[sender] = (sentCounts[sender] ?: 0) + 1
+                        val prev = lastMsgTime[sender] ?: 0L
+                        if (createdAt > prev) lastMsgTime[sender] = createdAt
+                    }
+                    if (receiver.isNotBlank()) {
+                        receivedCounts[receiver] = (receivedCounts[receiver] ?: 0) + 1
+                    }
+                }
+            }
+        }
+
+        val followerCounts = mutableMapOf<String, Int>()
+        val followingCounts = mutableMapOf<String, Int>()
+        var totalFollows = 0
+
+        if (!followsRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(followsRaw)
+                totalFollows = arr.length()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val follower = obj.optString("follower_id")
+                    val following = obj.optString("following_id")
+                    if (follower.isNotBlank()) {
+                        followingCounts[follower] = (followingCounts[follower] ?: 0) + 1
+                    }
+                    if (following.isNotBlank()) {
+                        followerCounts[following] = (followerCounts[following] ?: 0) + 1
+                    }
+                }
+            }
+        }
+
+        val blockerCounts = mutableMapOf<String, Int>()
+        val blockedByCounts = mutableMapOf<String, Int>()
+        val blockPairs = mutableListOf<AdminBlockPair>()
+
+        if (!blocksRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(blocksRaw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val blocker = obj.optString("blocker_id")
+                    val blocked = obj.optString("blocked_id")
+                    val createdAt = obj.optLong("created_at", 0L)
+                    if (blocker.isNotBlank() && blocked.isNotBlank()) {
+                        blockerCounts[blocker] = (blockerCounts[blocker] ?: 0) + 1
+                        blockedByCounts[blocked] = (blockedByCounts[blocked] ?: 0) + 1
+                        blockPairs += AdminBlockPair(
+                            blockerUid = blocker,
+                            blockedUid = blocked,
+                            createdAt = createdAt
+                        )
+                    }
+                }
+            }
+        }
+
+        val allUids = buildSet {
+            profiles.forEach { add(it.uid) }
+            addAll(sentCounts.keys)
+            addAll(followerCounts.keys)
+            addAll(followingCounts.keys)
+            addAll(blockerCounts.keys)
+            addAll(blockedByCounts.keys)
+        }
+        val activityMap = allUids.associateWith { uid ->
+            AdminUserActivity(
+                uid = uid,
+                sentMessagesCount = sentCounts[uid] ?: 0,
+                receivedMessagesCount = receivedCounts[uid] ?: 0,
+                followersCount = followerCounts[uid] ?: 0,
+                followingCount = followingCounts[uid] ?: 0,
+                blockedUsersCount = blockerCounts[uid] ?: 0,
+                blockedByCount = blockedByCounts[uid] ?: 0,
+                lastMessageAt = lastMsgTime[uid] ?: 0L
+            )
+        }
+
+        val bannedCount = profiles.count { it.isSuspended }
+        val snapshot = AdminDashboardSnapshot(
+            totalUsers = profiles.size,
+            activeUsers = (profiles.size - bannedCount).coerceAtLeast(0),
+            bannedUsers = bannedCount,
+            totalMessages = totalMessages,
+            totalFollows = totalFollows,
+            totalBlocks = blockPairs.size,
+            userActivity = activityMap,
+            blockPairs = blockPairs.sortedByDescending { it.createdAt },
+            isLoading = false,
+            lastSyncedAt = System.currentTimeMillis(),
+            error = null
+        )
+        _adminSnapshotFlow.value = snapshot
+        return Result.success(snapshot)
+    }
+
+    suspend fun setUserBanned(targetUid: String, banned: Boolean): Result<Unit> {
+        if (!isAdminSession()) {
+            return Result.failure(IllegalStateException("Only Admin (arshfaris23@gmail.com) can ban or unban users"))
+        }
+        val body = JSONObject().apply {
+            put("is_banned", banned)
+            put("is_suspended", banned)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchProfiles()
+            fetchAdminDashboardStats()
+        }
+    }
+
+    // =========================================================================
+    // JSON PARSERS
+    // =========================================================================
+
+    private fun parseProfile(obj: JSONObject): UserProfile {
+        val rawHandle = obj.optString("username").trim().removePrefix("@")
+        val uid = obj.optString("id")
+        val resolvedName = obj.optString("display_name")
+            .ifBlank { obj.optString("full_name") }
+            .ifBlank { rawHandle.ifBlank { uid.take(8) } }
+        val resolvedPhoto = obj.optString("photo_url")
+            .ifBlank { obj.optString("avatar_url") }
+        val isBanned = obj.optBoolean("is_banned", false) || obj.optBoolean("is_suspended", false)
+        return UserProfile(
+            uid = uid,
+            displayName = resolvedName,
+            handle = if (rawHandle.isNotBlank()) "@$rawHandle" else "",
+            email = obj.optString("email"),
+            photoUrl = resolvedPhoto,
+            bio = obj.optString("bio"),
+            shortCode = obj.optString("short_code").ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
+            accountType = obj.optString("account_type", "Personal"),
+            isSuspended = isBanned,
+            usernameChangeMonth = obj.optString("username_change_month"),
+            usernameChangeCountInMonth = obj.optInt("username_change_count", 0),
+            extraUsernameCredits = obj.optInt("extra_username_credits", 0),
+            supabaseUserId = uid,
+            faceVerified = obj.optBoolean("face_verified", false),
+            createdAt = obj.optLong("created_at", 0L),
+            updatedAt = obj.optLong("updated_at", 0L)
+        )
+    }
+
+    private fun parseMessage(obj: JSONObject): ChatMessage {
+        val optionsArr = obj.optJSONArray("poll_options")
+        val options = buildList {
+            if (optionsArr != null) {
+                for (i in 0 until optionsArr.length()) {
+                    val v = optionsArr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }
+        val votesObj = obj.optJSONObject("poll_votes")
+        val votes = buildMap {
+            if (votesObj != null) {
+                votesObj.keys().forEach { k -> put(k, votesObj.optInt(k, 0)) }
+            }
+        }
+        val reactObj = obj.optJSONObject("reactions")
+        val reactions = buildMap {
+            if (reactObj != null) {
+                reactObj.keys().forEach { k -> put(k, reactObj.optString(k)) }
+            }
+        }
+        return ChatMessage(
+            id = obj.optString("id"),
+            senderUid = obj.optString("sender_id"),
+            receiverUid = obj.optString("receiver_id"),
+            text = obj.optString("text"),
+            imageUrl = obj.optString("image_url"),
+            audioUrl = obj.optString("audio_url"),
+            audioDurationSec = obj.optInt("audio_duration_sec", 0),
+            videoUrl = obj.optString("video_url"),
+            replyToId = obj.optString("reply_to_id"),
+            replyToText = obj.optString("reply_to_text"),
+            pollQuestion = obj.optString("poll_question"),
+            pollOptions = options,
+            pollVotes = votes,
+            reactions = reactions,
+            pinned = obj.optBoolean("pinned", false),
+            createdAt = obj.optLong("created_at", 0L),
+            expiresAt = obj.optLong("expires_at", 0L)
+        )
+    }
+
+    private fun parseNotification(obj: JSONObject): AppNotification = AppNotification(
+        id = obj.optString("id"),
+        recipientUid = obj.optString("recipient_id"),
+        actorUid = obj.optString("actor_id"),
+        actorName = obj.optString("actor_name"),
+        actorHandle = obj.optString("actor_handle"),
+        actorPhotoUrl = obj.optString("actor_photo_url"),
+        type = obj.optString("type", "follow"),
+        title = obj.optString("title"),
+        body = obj.optString("body"),
+        isRead = obj.optBoolean("is_read", false),
+        createdAt = obj.optLong("created_at", 0L)
+    )
+}

@@ -52,8 +52,10 @@ android {
     buildConfigField("String", "ADMOB_APP_ID", "\"$safeAdMobAppId\"")
     buildConfigField("String", "STARTIO_APP_ID", "\"$safeStartIoAppId\"")
 
-    // Safe Firebase fallback config (env/.env first, then app/google-services.json)
-    val gsText = file("google-services.json").takeIf { it.exists() }?.readText().orEmpty()
+    // Safe Firebase fallback config (env/.env first, then app/google-services.json or root google-services.json)
+    val gsFile = file("google-services.json").takeIf { it.exists() }
+      ?: rootProject.file("google-services.json").takeIf { it.exists() }
+    val gsText = gsFile?.readText().orEmpty()
     fun gsExtract(pattern: String): String =
       Regex(pattern).find(gsText)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
@@ -61,10 +63,17 @@ android {
       ?.trim().takeUnless { it.isNullOrBlank() }
       ?: gsExtract(""""project_id"\s*:\s*"([^"]+)"""")
         .ifBlank { "gen-lang-client-0112873527" }
-    val fbDatabaseUrl = (System.getenv("FIREBASE_DATABASE_URL") ?: dotEnvProps.getProperty("FIREBASE_DATABASE_URL"))
+    val rawFbDatabaseUrl = (System.getenv("FIREBASE_DATABASE_URL") ?: dotEnvProps.getProperty("FIREBASE_DATABASE_URL"))
       ?.trim().takeUnless { it.isNullOrBlank() }
       ?: gsExtract(""""firebase_url"\s*:\s*"([^"]+)"""")
-        .ifBlank { "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app" }
+    val fbDatabaseUrl = if (
+      rawFbDatabaseUrl.startsWith("https://") &&
+      !rawFbDatabaseUrl.trimEnd('/').equals("https://firebasedatabase.app", ignoreCase = true)
+    ) {
+      rawFbDatabaseUrl
+    } else {
+      "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
+    }
     val fbAppId = (System.getenv("FIREBASE_APP_ID") ?: dotEnvProps.getProperty("FIREBASE_APP_ID"))
       ?.trim().takeUnless { it.isNullOrBlank() }
       ?: gsExtract(""""mobilesdk_app_id"\s*:\s*"([^"]+)"""")
@@ -74,6 +83,13 @@ android {
     val fbStorageBucket = (System.getenv("FIREBASE_STORAGE_BUCKET") ?: dotEnvProps.getProperty("FIREBASE_STORAGE_BUCKET"))
       ?.trim().takeUnless { it.isNullOrBlank() }
       ?: gsExtract(""""storage_bucket"\s*:\s*"([^"]+)"""")
+
+    if (fbAppId.isBlank() || fbApiKey.isBlank()) {
+      logger.warn(
+        "WARNING: Missing Firebase app ID or API key. Add app/google-services.json " +
+          "or set FIREBASE_APP_ID and FIREBASE_API_KEY in .env / CI secrets."
+      )
+    }
 
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$fbProjectId\"")
     buildConfigField("String", "FIREBASE_DATABASE_URL", "\"$fbDatabaseUrl\"")

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -39,8 +40,12 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AssistChip
@@ -515,22 +520,56 @@ fun AdminControlCenterDialog(
     viewModel: XfloxViewModel,
     onDismiss: () -> Unit
 ) {
+    val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
+    if (!isAdminUser) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshAdminDashboard()
+    }
+
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
+    val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
+    val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
+    val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
     val threads by viewModel.allSupportThreads.collectAsStateWithLifecycle()
     val tickets by viewModel.allAdminTickets.collectAsStateWithLifecycle()
     val updatePolicy by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
 
-    var activeTab by remember { mutableStateOf(0) } // 0 = Users, 1 = Support Inbox, 2 = App Update
+    var activeTab by remember { mutableStateOf(0) } // 0 = Users & Bans, 1 = Activity & Blocks, 2 = Support, 3 = Force Update
+    var userStatusFilter by remember { mutableStateOf(0) } // 0 = All, 1 = Active, 2 = Banned
     var search by remember { mutableStateOf("") }
     var activeReplyThreadUid by remember { mutableStateOf<String?>(null) }
     var activeReplyTitle by remember { mutableStateOf<String?>(null) }
 
-    val filteredUsers = remember(allUsers, search) {
+    val userByUid = remember(allUsers) { allUsers.associateBy { it.uid } }
+
+    val totalUsersCount = if (adminSnapshot.totalUsers > 0) adminSnapshot.totalUsers else allUsers.size
+    val bannedUsersCount = if (adminSnapshot.totalUsers > 0) adminSnapshot.bannedUsers else allUsers.count { it.isSuspended }
+    val activeUsersCount = (totalUsersCount - bannedUsersCount).coerceAtLeast(0)
+
+    val filteredUsers = remember(allUsers, search, userStatusFilter) {
         allUsers.filter { u ->
-            search.isBlank() ||
+            val matchesStatus = when (userStatusFilter) {
+                1 -> !u.isSuspended
+                2 -> u.isSuspended
+                else -> true
+            }
+            val matchesSearch = search.isBlank() ||
                 u.displayName.contains(search, ignoreCase = true) ||
                 u.handle.contains(search, ignoreCase = true) ||
-                u.email.contains(search, ignoreCase = true)
+                u.email.contains(search, ignoreCase = true) ||
+                u.uid.contains(search, ignoreCase = true)
+            matchesStatus && matchesSearch
+        }
+    }
+
+    val rankedActivityUsers = remember(allUsers, adminSnapshot.userActivity) {
+        allUsers.sortedByDescending { u ->
+            val act = adminSnapshot.userActivity[u.uid]
+            (act?.sentMessagesCount ?: 0) * 2 + (act?.followersCount ?: 0) + (act?.blockedUsersCount ?: 0)
         }
     }
 
@@ -543,9 +582,10 @@ fun AdminControlCenterDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .safeDrawingPadding()
-                    .padding(16.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -553,62 +593,199 @@ fun AdminControlCenterDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NeonGold)
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NeonGold.copy(alpha = 0.16f))
+                                .border(1.dp, NeonGold.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NeonGold)
+                        }
                         Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Admin Dashboard",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (isRealtimeConnected) NeonMint.copy(alpha = 0.16f)
+                                            else NeonGold.copy(alpha = 0.16f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isRealtimeConnected) NeonMint.copy(alpha = 0.6f) else NeonGold.copy(alpha = 0.5f),
+                                            RoundedCornerShape(50)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isRealtimeConnected) "LIVE" else "SYNC",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isRealtimeConnected) NeonMint else NeonGold
+                                    )
+                                }
+                            }
                             Text(
-                                text = "Admin Control Center",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "${allUsers.size} Users • ${threads.size} Live Chats • ${tickets.size} Tickets",
+                                text = "${com.arshfaris.xflox.config.AppConfig.ADMIN_EMAIL} • Supabase Control",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = NeonGold
+                                color = NeonCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close Admin Panel", tint = TextPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { viewModel.refreshAdminDashboard() },
+                            modifier = Modifier.testTag("admin_refresh_button")
+                        ) {
+                            if (adminSnapshot.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = NeonCyan
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Admin Stats", tint = NeonCyan)
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("admin_close_button")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close Admin Dashboard", tint = TextPrimary)
+                        }
                     }
                 }
 
+                // Real-time KPI Grid (Total, Active, Banned, Messages, Follows, Blocks)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminKpiCard(
+                            label = "Total Users",
+                            value = totalUsersCount.toString(),
+                            accent = NeonCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Active Users",
+                            value = activeUsersCount.toString(),
+                            accent = NeonMint,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Banned",
+                            value = bannedUsersCount.toString(),
+                            accent = NeonDanger,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminKpiCard(
+                            label = "Messages",
+                            value = adminSnapshot.totalMessages.toString(),
+                            accent = NeonMagenta,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Follows",
+                            value = adminSnapshot.totalFollows.toString(),
+                            accent = NeonGold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Blocks",
+                            value = adminSnapshot.totalBlocks.toString(),
+                            accent = NeonOrange,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (!adminSnapshot.error.isNullOrBlank()) {
+                    Text(
+                        text = adminSnapshot.error.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonDanger
+                    )
+                }
+
+                // Tabs
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
                             selected = activeTab == 0,
                             onClick = { activeTab = 0 },
-                            label = { Text("User Directory") },
+                            label = { Text("Users & Bans ($totalUsersCount)") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = NeonMagenta.copy(alpha = 0.25f),
                                 selectedLabelColor = Color.White
                             ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_users")
                         )
                     }
                     item {
                         FilterChip(
                             selected = activeTab == 1,
                             onClick = { activeTab = 1 },
-                            label = { Text("Support (${threads.size})") },
+                            label = { Text("Activity & Blocks") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = NeonCyan.copy(alpha = 0.25f),
                                 selectedLabelColor = NeonCyan
                             ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_activity")
                         )
                     }
                     item {
                         FilterChip(
                             selected = activeTab == 2,
                             onClick = { activeTab = 2 },
+                            label = { Text("Support (${threads.size})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonMint.copy(alpha = 0.22f),
+                                selectedLabelColor = NeonMint
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_support")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = activeTab == 3,
+                            onClick = { activeTab = 3 },
                             label = { Text("Force Update") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = NeonGold.copy(alpha = 0.25f),
                                 selectedLabelColor = NeonGold
                             ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_update")
                         )
                     }
                 }
@@ -617,90 +794,232 @@ fun AdminControlCenterDialog(
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search @username or email", color = TextSecondary) },
+                        placeholder = { Text("Search name, @username, or email", color = TextSecondary) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_user_search_input"),
                         shape = RoundedCornerShape(16.dp),
                         colors = dialogFieldColors()
                     )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = userStatusFilter == 0,
+                                onClick = { userStatusFilter = 0 },
+                                label = { Text("All ($totalUsersCount)") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = userStatusFilter == 1,
+                                onClick = { userStatusFilter = 1 },
+                                label = { Text("Active ($activeUsersCount)") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = userStatusFilter == 2,
+                                onClick = { userStatusFilter = 2 },
+                                label = { Text("Banned ($bannedUsersCount)") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filteredUsers, key = { it.uid }) { user ->
-                            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        if (filteredUsers.isEmpty()) {
+                            item {
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "No matching users found in Supabase.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredUsers, key = { it.uid }) { user ->
+                                val activity = adminSnapshot.userActivity[user.uid]
+                                val isOwnerAdmin = com.arshfaris.xflox.config.AppConfig.isAdminEmail(user.email) ||
+                                    user.uid == viewModel.currentUserId
+                                val isUpdatingBan = user.uid in banUpdatingUids
+
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        UserAvatar(photoUrl = user.photoUrl, displayName = user.displayName, size = 44.dp)
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = user.displayName.ifBlank { user.handle },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = TextPrimary
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            UserAvatar(photoUrl = user.photoUrl, displayName = user.displayName, size = 46.dp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = user.displayName.ifBlank { user.handle },
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${user.handle.ifBlank { user.shortCode }} • ${user.email.ifBlank { "UID ${user.uid.take(8)}" }}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = NeonCyan,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        when {
+                                                            isOwnerAdmin -> NeonGold.copy(alpha = 0.16f)
+                                                            user.isSuspended -> NeonDanger.copy(alpha = 0.18f)
+                                                            else -> NeonMint.copy(alpha = 0.16f)
+                                                        }
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        when {
+                                                            isOwnerAdmin -> NeonGold.copy(alpha = 0.6f)
+                                                            user.isSuspended -> NeonDanger.copy(alpha = 0.7f)
+                                                            else -> NeonMint.copy(alpha = 0.55f)
+                                                        },
+                                                        RoundedCornerShape(50)
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        isOwnerAdmin -> "ADMIN"
+                                                        user.isSuspended -> "BANNED"
+                                                        else -> "ACTIVE"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = when {
+                                                        isOwnerAdmin -> NeonGold
+                                                        user.isSuspended -> NeonDanger
+                                                        else -> NeonMint
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        // Per-user real-time activity summary
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AdminMiniStatPill(
+                                                label = "Msgs",
+                                                value = (activity?.sentMessagesCount ?: 0).toString(),
+                                                accent = NeonMagenta,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            Text(
-                                                text = "${user.handle.ifBlank { user.shortCode }} • ${user.email.ifBlank { "No email" }}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = NeonCyan,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                            AdminMiniStatPill(
+                                                label = "Followers",
+                                                value = (activity?.followersCount ?: 0).toString(),
+                                                accent = NeonCyan,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AdminMiniStatPill(
+                                                label = "Following",
+                                                value = (activity?.followingCount ?: 0).toString(),
+                                                accent = NeonGold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AdminMiniStatPill(
+                                                label = "Blocked",
+                                                value = (activity?.blockedUsersCount ?: 0).toString(),
+                                                accent = NeonOrange,
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        Text(
-                                            text = if (user.isSuspended) "SUSPENDED" else "ACTIVE",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (user.isSuspended) NeonDanger else NeonMint
-                                        )
-                                    }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                viewModel.toggleUserSuspended(user.uid, !user.isSuspended)
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (user.isSuspended) NeonMint else NeonDanger
-                                            )
-                                        ) {
-                                            Icon(
-                                                imageVector = if (user.isSuspended) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
-                                                contentDescription = null,
-                                                tint = if (user.isSuspended) NeonMint else NeonDanger
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (user.isSuspended) "Unsuspend" else "Suspend",
-                                                color = if (user.isSuspended) NeonMint else NeonDanger
-                                            )
-                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (isOwnerAdmin) {
+                                                OutlinedButton(
+                                                    enabled = false,
+                                                    onClick = {},
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.5f))
+                                                ) {
+                                                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = NeonGold)
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Protected Admin", color = NeonGold)
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    enabled = !isUpdatingBan,
+                                                    onClick = {
+                                                        viewModel.toggleUserSuspended(user.uid, !user.isSuspended)
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("admin_ban_button_${user.uid}"),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (user.isSuspended) NeonMint else NeonDanger
+                                                    )
+                                                ) {
+                                                    if (isUpdatingBan) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(16.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = if (user.isSuspended) NeonMint else NeonDanger
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = "Updating...",
+                                                            color = if (user.isSuspended) NeonMint else NeonDanger
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = if (user.isSuspended) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                                                            contentDescription = null,
+                                                            tint = if (user.isSuspended) NeonMint else NeonDanger
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = if (user.isSuspended) "Unban" else "Ban",
+                                                            color = if (user.isSuspended) NeonMint else NeonDanger,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
 
-                                        OutlinedButton(
-                                            onClick = {
-                                                activeReplyThreadUid = user.uid
-                                                activeReplyTitle = "Support • ${user.handle.ifBlank { user.displayName }}"
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp),
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
-                                        ) {
-                                            Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = NeonCyan)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Reply", color = NeonCyan)
+                                            OutlinedButton(
+                                                onClick = {
+                                                    activeReplyThreadUid = user.uid
+                                                    activeReplyTitle = "Support • ${user.handle.ifBlank { user.displayName }}"
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
+                                            ) {
+                                                Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = NeonCyan)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Support", color = NeonCyan)
+                                            }
                                         }
                                     }
                                 }
@@ -708,6 +1027,194 @@ fun AdminControlCenterDialog(
                         }
                     }
                 } else if (activeTab == 1) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Forum, contentDescription = null, tint = NeonMagenta)
+                                Text(
+                                    text = "USER ACTIVITY & ENGAGEMENT",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = NeonMagenta
+                                )
+                            }
+                        }
+
+                        items(rankedActivityUsers, key = { "activity_${it.uid}" }) { user ->
+                            val act = adminSnapshot.userActivity[user.uid]
+                            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        UserAvatar(photoUrl = user.photoUrl, displayName = user.displayName, size = 38.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = user.displayName.ifBlank { user.handle },
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${user.handle.ifBlank { user.shortCode }} • ${user.email.ifBlank { user.uid.take(8) }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (user.isSuspended) {
+                                            Text(
+                                                text = "BANNED",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = NeonDanger
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AdminMiniStatPill(
+                                            label = "Sent",
+                                            value = (act?.sentMessagesCount ?: 0).toString(),
+                                            accent = NeonMagenta,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMiniStatPill(
+                                            label = "Recv",
+                                            value = (act?.receivedMessagesCount ?: 0).toString(),
+                                            accent = NeonCyan,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMiniStatPill(
+                                            label = "Followers",
+                                            value = (act?.followersCount ?: 0).toString(),
+                                            accent = NeonMint,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMiniStatPill(
+                                            label = "Following",
+                                            value = (act?.followingCount ?: 0).toString(),
+                                            accent = NeonGold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if ((act?.blockedUsersCount ?: 0) > 0 || (act?.blockedByCount ?: 0) > 0) {
+                                        Text(
+                                            text = "Blocked ${act?.blockedUsersCount ?: 0} users • Blocked by ${act?.blockedByCount ?: 0} users",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NeonOrange
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Block, contentDescription = null, tint = NeonOrange)
+                                Text(
+                                    text = "WHO BLOCKED WHOM (${adminSnapshot.blockPairs.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = NeonOrange
+                                )
+                            }
+                        }
+
+                        if (adminSnapshot.blockPairs.isEmpty()) {
+                            item {
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "No block records found in Supabase.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                adminSnapshot.blockPairs,
+                                key = { "blk_${it.blockerUid}_${it.blockedUid}" }
+                            ) { pair ->
+                                val blocker = userByUid[pair.blockerUid]
+                                val blocked = userByUid[pair.blockedUid]
+                                val blockerLabel = blocker?.let {
+                                    "${it.displayName} (${it.handle.ifBlank { it.email }})"
+                                } ?: pair.blockerUid.take(12)
+                                val blockedLabel = blocked?.let {
+                                    "${it.displayName} (${it.handle.ifBlank { it.email }})"
+                                } ?: pair.blockedUid.take(12)
+
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Block, contentDescription = null, tint = NeonDanger)
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = blockerLabel,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = NeonCyan,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                    contentDescription = "blocked",
+                                                    tint = NeonDanger,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = blockedLabel,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = NeonDanger,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                            }
+                                            if (pair.createdAt > 0L) {
+                                                Text(
+                                                    text = "Blocked at ${
+                                                        android.text.format.DateFormat.format("dd MMM, hh:mm a", pair.createdAt)
+                                                    }",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (activeTab == 2) {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1030,13 +1537,13 @@ fun SuspendedAccountScreen(
                     }
                     GradientHeaderTitle(text = "Suspended")
                     Text(
-                        text = "Your X Flox Account is Suspended",
+                        text = com.arshfaris.xflox.data.SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = NeonDanger,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Access to Reels, Discover, and social chats is currently locked. Tap below to message X Flox Admin Support or submit a screenshot appeal.",
+                        text = "Access to Reels, Discover, and social chats is currently locked. Tap below to message X Flox Admin Support or sign out.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
@@ -1091,5 +1598,75 @@ fun SuspendedAccountScreen(
             titleOverride = "Account Suspension Appeal",
             onDismiss = { showSupportChat = false }
         )
+    }
+}
+
+@Composable
+private fun AdminKpiCard(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(GlassSurface.copy(alpha = 0.72f))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminMiniStatPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(accent.copy(alpha = 0.1f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
