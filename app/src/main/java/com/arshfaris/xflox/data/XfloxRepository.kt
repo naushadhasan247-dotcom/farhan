@@ -64,18 +64,55 @@ class XfloxRepository(
         return "XF-$hash"
     }
 
+    // Never let an email address become a public name or username.
+    private fun looksLikeEmail(value: String, email: String = ""): Boolean {
+        val v = value.trim().removePrefix("@").lowercase()
+        if (v.isBlank()) return false
+        val fullEmail = email.trim().lowercase()
+        return v.contains("@") || v.endsWith("gmail.com") || v.endsWith("gmailcom") ||
+            (fullEmail.isNotBlank() && v == normalizeUsername(fullEmail))
+    }
+
+    private fun defaultUsername(): String =
+        "user_" + UUID.randomUUID().toString().replace("-", "").take(8)
+
+    // Firebase keys cannot contain ".", so the username index stores "," instead.
+    private fun usernameKey(username: String): String = username.replace('.', ',')
+
+    /** Fixes an existing profile: replaces an email-based username and adds a missing XF ID. */
+    private suspend fun repairPublicIdentity(
+        snapshot: DataSnapshot,
+        uid: String,
+        preferredUsername: String,
+        email: String
+    ) {
+        val updates = mutableMapOf<String, Any?>()
+        if (snapshot.child("shortCode").getValue(String::class.java).isNullOrBlank()) {
+            updates["users/$uid/shortCode"] = shortCodeFor(uid)
+        }
+        val handle = snapshot.child("handle").getValue(String::class.java).orEmpty()
+        if (handle.isBlank() || looksLikeEmail(handle, email)) {
+            var next = normalizeUsername(preferredUsername)
+            if (next.length < 3 || looksLikeEmail(preferredUsername, email)) next = defaultUsername()
+            val owner = database.getReference("usernames").child(usernameKey(next)).get().await()
+                .getValue(String::class.java)
+            if (owner != null && owner != uid) next = defaultUsername()
+            updates["users/$uid/handle"] = "@$next"
+            updates["usernames/${usernameKey(next)}"] = uid
+        }
+        if (updates.isNotEmpty()) database.reference.updateChildren(updates).await()
+    }
+
     suspend fun ensureCurrentUserProfile(user: FirebaseUser): Result<Unit> = try {
         val ref = database.getReference("users").child(user.uid)
         val snapshot = ref.get().await()
         val now = System.currentTimeMillis()
         if (!snapshot.exists()) {
-            val rawName = user.displayName?.takeIf { it.isNotBlank() }
-                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                ?: user.uid.take(8)
-            val handle = "@" + rawName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14).ifBlank {
-                "user${user.uid.take(5)}"
-            }
-            val cleanNormalized = handle.removePrefix("@")
+            val rawName = user.displayName
+                ?.takeIf { it.isNotBlank() && !looksLikeEmail(it, user.email.orEmpty()) }
+                ?: "User"
+            val cleanNormalized = defaultUsername()
+            val handle = "@$cleanNormalized"
             val profile = UserProfile(
                 uid = user.uid,
                 displayName = rawName,
@@ -96,10 +133,11 @@ class XfloxRepository(
             val updates = mutableMapOf<String, Any>(
                 "updatedAt" to now
             )
-            if (user.photoUrl != null) {
+            if (user.photoUrl != null && snapshot.child("photoUrl").getValue(String::class.java).isNullOrBlank()) {
                 updates["photoUrl"] = user.photoUrl.toString()
             }
             ref.updateChildren(updates).await()
+            runCatching { repairPublicIdentity(snapshot, user.uid, "", user.email.orEmpty()) }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -125,15 +163,11 @@ class XfloxRepository(
         val ref = database.getReference("users").child(cleanUid)
         val snapshot = ref.get().await()
         val now = System.currentTimeMillis()
-        val rawName = displayName.trim().takeIf { it.isNotBlank() }
-            ?: email.substringBefore("@").takeIf { it.isNotBlank() }
-            ?: cleanUid.take(8)
-        val rawHandleBase = username.trim().removePrefix("@").lowercase()
-            .replace(Regex("[^a-z0-9._]"), "")
-            .ifBlank {
-                rawName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14)
-                    .ifBlank { "user${cleanUid.take(5)}" }
-            }
+        val safeDisplayName = displayName.trim().takeUnless { looksLikeEmail(it, email) }.orEmpty()
+        val rawName = safeDisplayName.ifBlank { "User" }
+        val rawHandleBase = normalizeUsername(username)
+            .takeIf { it.length >= 3 && !looksLikeEmail(username, email) }
+            ?: defaultUsername()
         if (!snapshot.exists()) {
             val profile = UserProfile(
                 uid = cleanUid,
@@ -148,7 +182,7 @@ class XfloxRepository(
                 updatedAt = now
             )
             ref.setValue(profile).await()
-            val usernameRef = database.getReference("usernames").child(rawHandleBase)
+            val usernameRef = database.getReference("usernames").child(usernameKey(rawHandleBase))
             runCatching {
                 if (!usernameRef.get().await().exists()) {
                     usernameRef.setValue(cleanUid).await()
@@ -159,10 +193,15 @@ class XfloxRepository(
                 "supabaseUserId" to cleanUid,
                 "updatedAt" to now
             )
-            if (displayName.isNotBlank()) updates["displayName"] = displayName.trim().take(80)
+            if (safeDisplayName.isNotBlank() && snapshot.child("displayName").getValue(String::class.java).isNullOrBlank()) {
+                updates["displayName"] = safeDisplayName.take(80)
+            }
             if (email.isNotBlank()) updates["email"] = email.trim()
-            if (photoUrl.isNotBlank()) updates["photoUrl"] = photoUrl.trim()
+            if (photoUrl.isNotBlank() && snapshot.child("photoUrl").getValue(String::class.java).isNullOrBlank()) {
+                updates["photoUrl"] = photoUrl.trim()
+            }
             ref.updateChildren(updates).await()
+            runCatching { repairPublicIdentity(snapshot, cleanUid, username, email) }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -226,7 +265,7 @@ class XfloxRepository(
         if (normalized.length < 3) {
             return Result.failure(IllegalArgumentException("Username must be at least 3 characters"))
         }
-        val owner = database.getReference("usernames").child(normalized).get().await()
+        val owner = database.getReference("usernames").child(usernameKey(normalized)).get().await()
             .getValue(String::class.java)
         Result.success(owner == null || owner == myUid)
     } catch (e: CancellationException) {
@@ -250,6 +289,7 @@ class XfloxRepository(
         val cleanBio = bio.trim().take(180)
         val newNormalized = normalizeUsername(rawUsername)
         require(newNormalized.length >= 3) { "Username must be at least 3 characters (letters, numbers, . or _)" }
+        require(!looksLikeEmail(rawUsername)) { "Username cannot be an email address" }
 
         val userRef = database.getReference("users").child(uid)
         val currentProfile = userRef.get().await().getValue(UserProfile::class.java) ?: UserProfile(uid = uid)
@@ -257,7 +297,7 @@ class XfloxRepository(
         val isUsernameChanged = oldNormalized.isNotBlank() && newNormalized != oldNormalized
 
         if (newNormalized != oldNormalized) {
-            val owner = database.getReference("usernames").child(newNormalized).get().await()
+            val owner = database.getReference("usernames").child(usernameKey(newNormalized)).get().await()
                 .getValue(String::class.java)
             if (owner != null && owner != uid) {
                 return Result.failure(IllegalStateException("@$newNormalized is already taken"))
@@ -269,7 +309,7 @@ class XfloxRepository(
             "users/$uid/handle" to "@$newNormalized",
             "users/$uid/bio" to cleanBio,
             "users/$uid/updatedAt" to System.currentTimeMillis(),
-            "usernames/$newNormalized" to uid
+            "usernames/${usernameKey(newNormalized)}" to uid
         )
         if (isUsernameChanged) {
             val (nextMonth, nextCount, nextCredits) =
@@ -282,7 +322,7 @@ class XfloxRepository(
             updates["users/$uid/photoUrl"] = newPhotoUrl
         }
         if (oldNormalized.isNotBlank() && oldNormalized != newNormalized) {
-            updates["usernames/$oldNormalized"] = null
+            updates["usernames/${usernameKey(oldNormalized)}"] = null
         }
         database.reference.updateChildren(updates).await()
         Result.success(Unit)

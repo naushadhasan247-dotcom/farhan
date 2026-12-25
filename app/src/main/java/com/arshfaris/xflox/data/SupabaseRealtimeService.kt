@@ -496,6 +496,17 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun normalizeUsername(raw: String): String =
         raw.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9._]"), "")
 
+    private fun looksLikeEmail(value: String, email: String = ""): Boolean {
+        val v = value.trim().removePrefix("@").lowercase()
+        if (v.isBlank()) return false
+        val fullEmail = email.trim().lowercase()
+        return v.contains("@") || v.endsWith("gmail.com") || v.endsWith("gmailcom") ||
+            (fullEmail.isNotBlank() && v == normalizeUsername(fullEmail))
+    }
+
+    // Android's optString returns the word "null" for empty database values.
+    private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+
     suspend fun upsertOwnProfile(
         uid: String,
         displayName: String = "",
@@ -506,20 +517,24 @@ class SupabaseRealtimeService(private val context: Context) {
         val cleanUid = uid.trim()
         if (cleanUid.isBlank()) return Result.success(Unit)
         val now = System.currentTimeMillis()
-        val safeName = displayName.trim().ifBlank {
-            email.substringBefore("@").ifBlank { cleanUid.take(8) }
-        }.take(80)
+        val safeName = displayName.trim()
+            .takeUnless { looksLikeEmail(it, email) }.orEmpty()
+            .take(80)
         val safeHandle = normalizeUsername(username)
+            .takeIf { it.length >= 3 && !looksLikeEmail(username, email) }
+            ?: ("user_" + UUID.randomUUID().toString().replace("-", "").take(8))
         val shortCode = "XF-${kotlin.math.abs(cleanUid.hashCode()) % 9000 + 1000}"
 
         val existing = executeRest("profiles?id=eq.${enc(cleanUid)}&select=id,username,display_name,photo_url,bio")
             .getOrNull()
         val exists = existing != null && runCatching { JSONArray(existing).length() > 0 }.getOrDefault(false)
 
+        val row = if (exists) JSONArray(existing).optJSONObject(0) else null
+
         val body = JSONObject().apply {
             if (!exists) {
                 put("id", cleanUid)
-                put("display_name", safeName)
+                put("display_name", safeName.ifBlank { "User" })
                 put("username", safeHandle)
                 put("email", email.trim())
                 put("photo_url", photoUrl.trim())
@@ -527,9 +542,12 @@ class SupabaseRealtimeService(private val context: Context) {
                 put("created_at", now)
                 put("updated_at", now)
             } else {
-                if (displayName.isNotBlank()) put("display_name", safeName)
+                // Fill only what is missing, so the user's own edits are not overwritten on app start.
+                if (safeName.isNotBlank() && row?.text("display_name").isNullOrBlank()) put("display_name", safeName)
                 if (email.isNotBlank()) put("email", email.trim())
-                if (photoUrl.isNotBlank()) put("photo_url", photoUrl.trim())
+                if (photoUrl.isNotBlank() && row?.text("photo_url").isNullOrBlank()) put("photo_url", photoUrl.trim())
+                val oldHandle = row?.text("username").orEmpty()
+                if (row != null && (oldHandle.isBlank() || looksLikeEmail(oldHandle, email))) put("username", safeHandle)
                 put("updated_at", now)
             }
         }
@@ -593,6 +611,9 @@ class SupabaseRealtimeService(private val context: Context) {
             return Result.failure(IllegalStateException("Please sign in to update profile"))
         }
         val normalized = normalizeUsername(rawUsername)
+        if (looksLikeEmail(rawUsername)) {
+            return Result.failure(IllegalArgumentException("Username cannot be an email address"))
+        }
         val cleanName = displayName.trim().take(60)
         val cleanBio = bio.trim().take(180)
         val now = System.currentTimeMillis()
@@ -1174,26 +1195,26 @@ class SupabaseRealtimeService(private val context: Context) {
     // =========================================================================
 
     private fun parseProfile(obj: JSONObject): UserProfile {
-        val rawHandle = obj.optString("username").trim().removePrefix("@")
-        val uid = obj.optString("id")
-        val resolvedName = obj.optString("display_name")
-            .ifBlank { obj.optString("full_name") }
+        val rawHandle = obj.text("username").trim().removePrefix("@")
+        val uid = obj.text("id")
+        val resolvedName = obj.text("display_name")
+            .ifBlank { obj.text("full_name") }
             .ifBlank { rawHandle.ifBlank { uid.take(8) } }
-        val resolvedPhoto = obj.optString("photo_url")
-            .ifBlank { obj.optString("avatar_url") }
+        val resolvedPhoto = obj.text("photo_url")
+            .ifBlank { obj.text("avatar_url") }
         val isBanned = obj.optBoolean("is_banned", false) || obj.optBoolean("is_suspended", false)
         return UserProfile(
             uid = uid,
             displayName = resolvedName,
             handle = if (rawHandle.isNotBlank()) "@$rawHandle" else "",
-            email = obj.optString("email"),
+            email = obj.text("email"),
             photoUrl = resolvedPhoto,
-            bio = obj.optString("bio"),
-            shortCode = obj.optString("short_code").ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
-            accountType = obj.optString("account_type", "Personal"),
+            bio = obj.text("bio"),
+            shortCode = obj.text("short_code").ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
+            accountType = obj.text("account_type").ifBlank { "Personal" },
             isSuspended = isBanned,
             followersCount = obj.optLong("followers_count", 0L).coerceAtLeast(0L),
-            usernameChangeMonth = obj.optString("username_change_month"),
+            usernameChangeMonth = obj.text("username_change_month"),
             usernameChangeCountInMonth = obj.optInt("username_change_count", 0),
             extraUsernameCredits = obj.optInt("extra_username_credits", 0),
             supabaseUserId = uid,
