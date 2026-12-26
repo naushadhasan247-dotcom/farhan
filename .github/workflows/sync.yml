@@ -14,7 +14,7 @@ jobs:
 
       - name: Pull latest code from xflox-temp
         run: |
-          git remote add temp https://x-access-token:${{ secrets.GITHUB_TOKEN }}@https://github.com
+          git remote add temp https://github.com
           git fetch temp
           git checkout temp/main -- .
           git config user.name "github-actions"
