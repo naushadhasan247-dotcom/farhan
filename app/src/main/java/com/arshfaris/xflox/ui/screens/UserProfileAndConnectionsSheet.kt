@@ -196,7 +196,7 @@ fun FollowersFollowingSheet(
                 usersByUid[uid] ?: UserProfile(
                     uid = uid,
                     displayName = uid.take(10),
-                    handle = "@${uid.take(8).lowercase()}"
+                    handle = ""
                 )
             }
             .filter { user ->
@@ -318,7 +318,7 @@ fun FollowersFollowingSheet(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search name or @username", color = TextSecondary) },
+                            placeholder = { Text("Search name or username", color = TextSecondary) },
                             leadingIcon = {
                                 Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan)
                             },
@@ -425,10 +425,10 @@ fun FollowersFollowingSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (user.email.isNotBlank()) {
+                                            if (user.faceVerified) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Verified,
-                                                    contentDescription = null,
+                                                    contentDescription = "Verified",
                                                     tint = Color(0xFF38BDF8),
                                                     modifier = Modifier.size(14.dp)
                                                 )
@@ -439,7 +439,7 @@ fun FollowersFollowingSheet(
                                             followerCountsMap = followerCountsMap
                                         )
                                         Text(
-                                            text = "${user.handle.ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFollowers)} followers",
+                                            text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFollowers)} followers",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonCyan,
                                             maxLines = 1,
@@ -534,7 +534,7 @@ fun OtherUserProfileDialog(
         allUsers.firstOrNull { it.uid == targetUid } ?: UserProfile(
             uid = targetUid,
             displayName = targetUid.take(10),
-            handle = "@${targetUid.take(8).lowercase()}"
+            handle = ""
         )
     }
 
@@ -602,7 +602,7 @@ fun OtherUserProfileDialog(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = user.handle.ifBlank { user.displayName.ifBlank { "xflox_user" } },
+                            text = user.handle.trim().removePrefix("@").ifBlank { user.displayName.ifBlank { user.shortCode } },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = TextPrimary,
                             maxLines = 1,

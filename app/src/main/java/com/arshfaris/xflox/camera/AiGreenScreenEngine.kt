@@ -38,9 +38,11 @@ enum class GreenScreenMode(
 ) {
     OFF("Off"),
     BLUR("Blur"),
+    DUBAI_BURJ("Dubai", isBuiltIn = true),
+    LUSH_GARDEN("Garden", isBuiltIn = true),
+    TRAVEL_BEACH("Beach", isBuiltIn = true),
     STUDIO_NEON("Neon Studio", isBuiltIn = true),
     STUDIO_SUNSET("Sunset", isBuiltIn = true),
-    TRAVEL_BEACH("Beach", isBuiltIn = true),
     TRAVEL_CITY("City Night", isBuiltIn = true),
     CUSTOM_PHOTO("Gallery")
 }
@@ -69,6 +71,9 @@ class AiGreenScreenEngine(
     @Volatile
     private var lastComposited: Bitmap? = null
 
+    @Volatile
+    private var appContext: Context? = null
+
     private val builtInCache = mutableMapOf<GreenScreenMode, Bitmap>()
     private var segmenter: Segmenter? = null
 
@@ -80,7 +85,11 @@ class AiGreenScreenEngine(
     private var cachedWidth = 0
     private var cachedHeight = 0
 
-    fun analysisTargetSize(): Size = if (isLowRamDevice) Size(360, 480) else Size(480, 640)
+    fun attachContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    fun analysisTargetSize(): Size = if (isLowRamDevice) Size(480, 640) else Size(720, 960)
 
     fun setMode(mode: GreenScreenMode) {
         currentMode = mode
@@ -296,7 +305,26 @@ class AiGreenScreenEngine(
         if (existing != null && !existing.isRecycled && existing.width == w && existing.height == h) {
             return existing
         }
-        val bmp = generateBuiltInBackgroundBitmap(mode, w, h)
+        val drawableRes = when (mode) {
+            GreenScreenMode.DUBAI_BURJ -> com.arshfaris.xflox.R.drawable.bg_virtual_dubai_burj_1798229950329
+            GreenScreenMode.LUSH_GARDEN -> com.arshfaris.xflox.R.drawable.bg_virtual_lush_garden_1798229952592
+            GreenScreenMode.TRAVEL_BEACH -> com.arshfaris.xflox.R.drawable.bg_virtual_tropical_beach_1798229951832
+            else -> 0
+        }
+        val decodedFromDrawable = if (drawableRes != 0 && appContext != null) {
+            runCatching {
+                val raw = BitmapFactory.decodeResource(appContext!!.resources, drawableRes) ?: return@runCatching null
+                val out = Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                val srcRect = computeCenterCropRect(raw.width, raw.height, w, h)
+                c.drawBitmap(raw, srcRect, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+                raw.recycle()
+                out
+            }.getOrNull()
+        } else {
+            null
+        }
+        val bmp = decodedFromDrawable ?: generateBuiltInBackgroundBitmap(mode, w, h)
         builtInCache[mode] = bmp
         return bmp
     }
@@ -318,11 +346,11 @@ class AiGreenScreenEngine(
          * Pure pixel alpha-blending with soft edge feathering (unit-test friendly).
          */
         fun blendForegroundBackground(fgColor: Int, bgColor: Int, confidence: Float): Int {
-            // Smoothstep feathering around person edge for natural hair/shoulder cutouts
+            // Smoothstep feathering around person edge for natural hair/face/shoulder preservation
             val alpha = when {
-                confidence <= 0.25f -> 0f
-                confidence >= 0.78f -> 1f
-                else -> (confidence - 0.25f) / 0.53f
+                confidence <= 0.22f -> 0f
+                confidence >= 0.72f -> 1f
+                else -> (confidence - 0.22f) / 0.50f
             }
             if (alpha <= 0.001f) return bgColor
             if (alpha >= 0.999f) return fgColor
@@ -454,6 +482,28 @@ class AiGreenScreenEngine(
                     // Sun glow
                     paint.shader = RadialGradient(wf * 0.72f, hf * 0.24f, wf * 0.30f, Color.argb(245, 255, 250, 200), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     canvas.drawCircle(wf * 0.72f, hf * 0.24f, wf * 0.30f, paint)
+                }
+                GreenScreenMode.DUBAI_BURJ -> {
+                    paint.shader = LinearGradient(
+                        0f, 0f, 0f, hf,
+                        intArrayOf(Color.rgb(12, 34, 68), Color.rgb(66, 98, 134), Color.rgb(225, 166, 108)),
+                        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, wf, hf, paint)
+                    paint.shader = null
+                    val towerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(210, 232, 252) }
+                    canvas.drawRect(wf * 0.485f, hf * 0.10f, wf * 0.515f, hf * 0.85f, towerPaint)
+                    canvas.drawRect(wf * 0.46f, hf * 0.42f, wf * 0.54f, hf * 0.85f, towerPaint)
+                }
+                GreenScreenMode.LUSH_GARDEN -> {
+                    paint.shader = LinearGradient(
+                        0f, 0f, wf, hf,
+                        intArrayOf(Color.rgb(26, 96, 48), Color.rgb(42, 138, 66), Color.rgb(16, 62, 32)),
+                        null, Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, wf, hf, paint)
+                    paint.shader = RadialGradient(wf * 0.35f, hf * 0.25f, wf * 0.45f, Color.argb(120, 250, 240, 150), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    canvas.drawCircle(wf * 0.35f, hf * 0.25f, wf * 0.45f, paint)
                 }
                 else -> {
                     // TRAVEL_CITY Night Skyline

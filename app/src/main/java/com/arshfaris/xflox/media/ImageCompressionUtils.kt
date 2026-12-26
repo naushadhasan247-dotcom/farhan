@@ -32,8 +32,10 @@ object ImageCompressionUtils {
 
     private val downloadClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -70,12 +72,58 @@ object ImageCompressionUtils {
         targetMaxBytes = targetMaxBytes
     )
 
+    /**
+     * Compresses an image [uri] into a resized, EXIF-oriented temporary JPEG file in cache
+     * so cloud uploads (Cloudinary / Supabase / Firebase) stay fast and reliable on all devices.
+     */
+    suspend fun compressImageToTempJpegFile(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int = 1280,
+        targetMaxBytes: Int = 850 * 1024
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        val bytesRes = compressImageToJpegBytes(
+            context = context,
+            uri = uri,
+            maxDimPx = maxDimPx,
+            targetMaxBytes = targetMaxBytes
+        )
+        val jpegBytes = bytesRes.getOrElse { return@withContext Result.failure(it) }
+        try {
+            val outFile = File(context.cacheDir, "xflox_chat_upload_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { out ->
+                out.write(jpegBytes)
+                out.flush()
+            }
+            Result.success(Uri.fromFile(outFile))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(IllegalStateException(t.localizedMessage ?: "Failed to save compressed photo"))
+        }
+    }
+
     private suspend fun compressImageToBase64DataUri(
         context: Context,
         uri: Uri,
         maxDimPx: Int,
         targetMaxBytes: Int
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<String> = compressImageToJpegBytes(
+        context = context,
+        uri = uri,
+        maxDimPx = maxDimPx,
+        targetMaxBytes = targetMaxBytes
+    ).map { jpegBytes ->
+        val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        "data:image/jpeg;base64,$base64"
+    }
+
+    private suspend fun compressImageToJpegBytes(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int,
+        targetMaxBytes: Int
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
         try {
             val resolver = context.contentResolver
 
@@ -164,8 +212,7 @@ object ImageCompressionUtils {
                 return@withContext Result.failure(IllegalStateException("Image compression produced empty data"))
             }
 
-            val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-            Result.success("data:image/jpeg;base64,$base64")
+            Result.success(jpegBytes)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {

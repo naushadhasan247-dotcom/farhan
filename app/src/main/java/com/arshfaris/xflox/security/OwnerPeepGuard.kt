@@ -782,7 +782,7 @@ fun OwnerFaceMatcherGuard(
                             val upright = imageProxyToUprightBitmap(imageProxy) ?: return@setAnalyzer
                             val result = try {
                                 latestOnSharedFrame?.invoke(upright)
-                                OwnerFaceDescriptorExtractor.analyzeFrame(upright)
+                                OwnerMlKitFaceDetector.analyzeFrameBlocking(upright)
                             } finally {
                                 upright.recycle()
                             }
@@ -1052,7 +1052,7 @@ fun OwnerFaceRegistrationDialog(
 
                                             val upright = imageProxyToUprightBitmap(imageProxy) ?: return@setAnalyzer
                                             val result = try {
-                                                OwnerFaceDescriptorExtractor.analyzeFrame(upright)
+                                                OwnerMlKitFaceDetector.analyzeFrameBlocking(upright)
                                             } finally {
                                                 upright.recycle()
                                             }

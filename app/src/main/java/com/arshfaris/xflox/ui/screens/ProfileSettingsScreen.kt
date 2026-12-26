@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SwipeRight
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
@@ -101,6 +103,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,6 +178,7 @@ fun ProfileSettingsScreen(
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val secretMediaVaultState by viewModel.secretMediaVaultState.collectAsStateWithLifecycle()
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
+    val myApps by viewModel.myApps.collectAsStateWithLifecycle()
 
     val myPosts = remember(feedPosts, profile.uid) {
         feedPosts.filter { it.authorUid == profile.uid }
@@ -195,7 +199,19 @@ fun ProfileSettingsScreen(
     var showVipAlertsSheet by remember { mutableStateOf(false) }
     var vipPickerTarget by remember { mutableStateOf<com.arshfaris.xflox.model.UserProfile?>(null) }
     var showVaultSettings by remember { mutableStateOf(false) }
+    var showSecurityShield by remember { mutableStateOf(false) }
     var showSecretMediaVault by remember { mutableStateOf(false) }
+    val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context) }
+    val securitySessionStore = remember(context) { com.arshfaris.xflox.data.SupabaseSessionStore(context) }
+    var currentAccessToken by remember { mutableStateOf("") }
+    LaunchedEffect(showSecurityShield) {
+        if (showSecurityShield) {
+            currentAccessToken = securitySessionStore.loadSession()?.accessToken.orEmpty()
+        }
+    }
+    val securityShieldState by remember(securityManager, viewModel.currentUserId) {
+        securityManager.observeSecurityShield(viewModel.currentUserId)
+    }.collectAsStateWithLifecycle(initialValue = com.arshfaris.xflox.security.SecurityShieldState())
     var showAppDisguiseDialog by remember { mutableStateOf(false) }
     var showBackupPassphraseDialog by remember { mutableStateOf(false) }
     var isExportBackupFlow by remember { mutableStateOf(true) }
@@ -267,6 +283,7 @@ fun ProfileSettingsScreen(
     }
     var showXaiAssistant by remember { mutableStateOf(false) }
     var showLiveSupportChat by remember { mutableStateOf(false) }
+    var showMyAppsStore by remember { mutableStateOf(false) }
     var showAdminPanel by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf<ActiveSettingsSheet?>(null) }
     var connectionsSheetMode by remember { mutableStateOf<ConnectionsSheetMode?>(null) }
@@ -299,7 +316,8 @@ fun ProfileSettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             if (!showAllSettings) {
@@ -312,7 +330,7 @@ fun ProfileSettingsScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Profile Top Bar: [+] | @handle ⌄ | [Settings Gear]
+                // Profile Top Bar: [+] | username ⌄ | [Settings Gear]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -348,7 +366,7 @@ fun ProfileSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = profile.handle.ifBlank { profile.displayName.ifBlank { "xflox_user" } },
+                            text = profile.handle.trim().removePrefix("@").ifBlank { profile.displayName.ifBlank { profile.shortCode } },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = TextPrimary,
                             maxLines = 1,
@@ -682,6 +700,54 @@ fun ProfileSettingsScreen(
                     }
                 }
 
+                // My Apps • App Store Quick Card
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showMyAppsStore = true }
+                        .testTag("profile_my_apps_button"),
+                    cornerRadius = 16.dp,
+                    borderBrush = Brush.horizontalGradient(
+                        listOf(NeonCyan.copy(alpha = 0.6f), NeonMagenta.copy(alpha = 0.55f))
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Cyber3DNeonBadge(
+                            icon = Icons.Rounded.Storefront,
+                            accent = NeonCyan
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "My Apps • App Store",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (myApps.isEmpty()) {
+                                    "Creator apps & instant APK installer"
+                                } else {
+                                    "${myApps.size} app${if (myApps.size == 1) "" else "s"} available • Tap to browse"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open My Apps Store",
+                            tint = NeonCyan
+                        )
+                    }
+                }
+
                 // Posts / Reels / Saved Switcher Tabs
                 Row(
                     modifier = Modifier
@@ -956,7 +1022,7 @@ fun ProfileSettingsScreen(
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "${profile.handle.ifBlank { "@xflox" }} • ${profile.shortCode}",
+                                    text = "${profile.handle.trim().removePrefix("@").ifBlank { profile.displayName }} • ${profile.shortCode}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NeonCyan
                                 )
@@ -973,7 +1039,7 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-            // Secret Admin Dashboard (strictly visible ONLY to AppConfig.ADMIN_EMAIL: arshfaris23@gmail.com)
+            // Admin Dashboard (dynamically visible when DB isAdmin == true or ADMIN_EMAILS secret matches)
             if (isAdminUser && matchesQuery("Admin Dashboard Control Center", "Ban unban users activity blocks support")) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1030,6 +1096,30 @@ fun ProfileSettingsScreen(
             )
             if (showOwnerShieldRow || showChatVaultRow || showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow) {
                 SettingsSectionCard(title = "PRIVACY & SECURITY", accent = NeonCyan) {
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Security,
+                        title = "Security Shield (Anti-Hack)",
+                        subtitle = buildString {
+                            if (securityShieldState.isAccountFrozen) {
+                                append("ACCOUNT FROZEN")
+                            } else {
+                                append("${securityShieldState.trustedDevices.size} trusted devices")
+                                if (securityShieldState.pendingApprovals.isNotEmpty()) {
+                                    append(" • ${securityShieldState.pendingApprovals.size} approval pending")
+                                } else {
+                                    append(" • Audit log & Panic Lock")
+                                }
+                            }
+                        },
+                        accent = when {
+                            securityShieldState.isAccountFrozen -> NeonDanger
+                            securityShieldState.pendingApprovals.isNotEmpty() -> NeonOrange
+                            else -> NeonMint
+                        },
+                        testTag = "settings_security_shield",
+                        onClick = { showSecurityShield = true }
+                    )
+                    SettingsRowDivider()
                     if (showOwnerShieldRow) {
                         val activeGuards = buildList {
                             add("Face Match")
@@ -1710,6 +1800,7 @@ fun ProfileSettingsScreen(
                 matchesQuery("Orders & Payments"),
                 matchesQuery("Help & Support"),
                 matchesQuery("XAI Support Assistant", "Gemini AI"),
+                matchesQuery("My Apps • App Store", "Creator Apps Download APK"),
                 matchesQuery("Privacy Center"),
                 matchesQuery("Account Status"),
                 matchesQuery("About X Flox"),
@@ -1770,6 +1861,17 @@ fun ProfileSettingsScreen(
                             accent = NeonCyan,
                             testTag = "xai_assistant_button",
                             onClick = { showXaiAssistant = true }
+                        )
+                        SettingsRowDivider()
+                    }
+                    if (matchesQuery("My Apps • App Store", "Creator Apps Download APK")) {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Storefront,
+                            title = "My Apps • App Store",
+                            subtitle = if (myApps.isEmpty()) "Browse & install creator apps" else "${myApps.size} creator app${if (myApps.size == 1) "" else "s"} ready",
+                            accent = NeonMagenta,
+                            testTag = "settings_my_apps_button",
+                            onClick = { showMyAppsStore = true }
                         )
                         SettingsRowDivider()
                     }
@@ -1844,6 +1946,18 @@ fun ProfileSettingsScreen(
     }
     if (showStoryCreator) {
         StoryCreatorDialog(viewModel = viewModel, onDismiss = { showStoryCreator = false })
+    }
+    if (showSecurityShield) {
+        SecurityShieldDashboardDialog(
+            userId = viewModel.currentUserId,
+            accessToken = currentAccessToken,
+            onPanicLocked = { notice ->
+                showSecurityShield = false
+                viewModel.postStatusMessage(notice)
+                onSignOut()
+            },
+            onDismiss = { showSecurityShield = false }
+        )
     }
     if (showVaultSettings) {
         ChatLockVaultSettingsDialog(
@@ -1921,6 +2035,12 @@ fun ProfileSettingsScreen(
             viewModel = viewModel,
             threadUid = viewModel.currentUserId,
             onDismiss = { showLiveSupportChat = false }
+        )
+    }
+    if (showMyAppsStore) {
+        MyAppsStoreDialog(
+            viewModel = viewModel,
+            onDismiss = { showMyAppsStore = false }
         )
     }
     if (showAdminPanel && isAdminUser) {

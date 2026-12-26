@@ -96,6 +96,19 @@ android {
     buildConfigField("String", "FIREBASE_APP_ID", "\"$fbAppId\"")
     buildConfigField("String", "FIREBASE_API_KEY", "\"$fbApiKey\"")
     buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"$fbStorageBucket\"")
+
+    fun escapeBuildConfigString(raw: String): String =
+      raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "")
+
+    val geminiApiKey = (System.getenv("GEMINI_API_KEY") ?: dotEnvProps.getProperty("GEMINI_API_KEY"))
+      ?.trim().orEmpty()
+    val geminiApiKey2 = (System.getenv("GEMINI_API_KEY_2") ?: dotEnvProps.getProperty("GEMINI_API_KEY_2"))
+      ?.trim().orEmpty()
+    val adminEmails = (System.getenv("ADMIN_EMAILS") ?: dotEnvProps.getProperty("ADMIN_EMAILS"))
+      ?.trim().orEmpty()
+    buildConfigField("String", "GEMINI_API_KEY", "\"${escapeBuildConfigString(geminiApiKey)}\"")
+    buildConfigField("String", "GEMINI_API_KEY_2", "\"${escapeBuildConfigString(geminiApiKey2)}\"")
+    buildConfigField("String", "ADMIN_EMAILS", "\"${escapeBuildConfigString(adminEmails)}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -169,6 +182,9 @@ secrets {
   ignoreList.add("FIREBASE_APP_ID")
   ignoreList.add("FIREBASE_API_KEY")
   ignoreList.add("FIREBASE_STORAGE_BUCKET")
+  ignoreList.add("GEMINI_API_KEY")
+  ignoreList.add("GEMINI_API_KEY_2")
+  ignoreList.add("ADMIN_EMAILS")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

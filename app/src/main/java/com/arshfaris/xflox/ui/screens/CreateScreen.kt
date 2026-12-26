@@ -141,6 +141,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -318,6 +320,8 @@ fun CreateScreen(
             mainExecutor.execute {
                 greenScreenFrame = composited
             }
+        }.apply {
+            attachContext(context)
         }
     }
 
@@ -452,6 +456,31 @@ fun CreateScreen(
         }
     }
 
+    // Re-check camera & mic permissions whenever returning from Android system Settings.
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val camGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                val micGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (camGranted != hasCameraPermission) {
+                    hasCameraPermission = camGranted
+                    if (camGranted) {
+                        cameraRetryNonce += 1
+                    }
+                }
+                hasMicPermission = micGranted
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Recording duration ticker
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -533,8 +562,9 @@ fun CreateScreen(
                             CameraSelector.DEFAULT_FRONT_CAMERA
                         }
                         val selector = when {
-                            provider.hasCamera(preferredSelector) -> preferredSelector
-                            provider.hasCamera(alternateSelector) -> alternateSelector
+                            runCatching { provider.hasCamera(preferredSelector) }.getOrDefault(false) -> preferredSelector
+                            runCatching { provider.hasCamera(alternateSelector) }.getOrDefault(false) -> alternateSelector
+                            provider.availableCameraInfos.isNotEmpty() -> provider.availableCameraInfos.first().cameraSelector
                             else -> {
                                 Log.w(CREATE_TAG, "No camera hardware available on device")
                                 cameraBindFailed = true
@@ -556,7 +586,13 @@ fun CreateScreen(
                                     else faceArEngine.analysisTargetSize()
                                 )
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                .setOutputImageFormat(
+                                    if (needsGreenScreenAnalyzer) {
+                                        ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888
+                                    } else {
+                                        ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
+                                    }
+                                )
                                 .build()
                                 .apply {
                                     when {
@@ -606,7 +642,7 @@ fun CreateScreen(
                             val vidUseCase = VideoCapture.withOutput(recorder)
                             imageCapture = null
                             videoCapture = vidUseCase
-                            if (analysisUseCase != null) {
+                            val withAnalysis = if (analysisUseCase != null) {
                                 runCatching {
                                     provider.bindToLifecycle(
                                         lifecycleOwner,
@@ -615,12 +651,15 @@ fun CreateScreen(
                                         vidUseCase,
                                         analysisUseCase
                                     )
-                                }.getOrElse {
-                                    provider.unbindAll()
-                                    provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, vidUseCase)
-                                }
-                            } else {
+                                }.getOrNull()
+                            } else null
+                            withAnalysis ?: runCatching {
+                                provider.unbindAll()
                                 provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, vidUseCase)
+                            }.getOrElse {
+                                videoCapture = null
+                                provider.unbindAll()
+                                provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase)
                             }
                         } else {
                             val imgUseCase = ImageCapture.Builder()
@@ -629,7 +668,7 @@ fun CreateScreen(
                                 .build()
                             videoCapture = null
                             imageCapture = imgUseCase
-                            if (analysisUseCase != null) {
+                            val withAnalysis = if (analysisUseCase != null) {
                                 runCatching {
                                     provider.bindToLifecycle(
                                         lifecycleOwner,
@@ -638,19 +677,33 @@ fun CreateScreen(
                                         imgUseCase,
                                         analysisUseCase
                                     )
-                                }.getOrElse {
-                                    provider.unbindAll()
-                                    provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, imgUseCase)
-                                }
-                            } else {
+                                }.getOrNull()
+                            } else null
+                            withAnalysis ?: runCatching {
+                                provider.unbindAll()
                                 provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, imgUseCase)
+                            }.getOrElse {
+                                imageCapture = null
+                                provider.unbindAll()
+                                provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase)
                             }
                         }
 
+                        var didRetryRecoverableError = false
                         activeCameraRef = camera
                         val observer = Observer<CameraState> { state ->
                             val err = state.error ?: return@Observer
                             if (isDisposed) return@Observer
+                            if (err.type == CameraState.ErrorType.RECOVERABLE && !didRetryRecoverableError) {
+                                didRetryRecoverableError = true
+                                Log.w(CREATE_TAG, "Recoverable camera error (${err.code}); retrying bind once", err.cause)
+                                previewView.postDelayed({
+                                    if (!isDisposed) {
+                                        cameraRetryNonce += 1
+                                    }
+                                }, 350L)
+                                return@Observer
+                            }
                             Log.w(CREATE_TAG, "Camera state error (${err.code}); switching to fallback", err.cause)
                             runCatching {
                                 activePreviewUseCase?.surfaceProvider = null
@@ -725,9 +778,14 @@ fun CreateScreen(
         }
     }
 
-    // Detect SMPTE color bars and flat yellow/green emulator VirtualScene test blocks
+    // Detect SMPTE color bars and flat yellow/green emulator VirtualScene test blocks (emulator only)
     LaunchedEffect(cameraBound, useFrontCamera, isVideoMode, capturedUri, cameraRetryNonce) {
         if (!cameraBound || cameraBindFailed || !hasCameraPermission || capturedUri != null) {
+            return@LaunchedEffect
+        }
+        if (!isEmulatorEnv) {
+            syntheticColorBarsDetected = false
+            frameVerifiedReal = true
             return@LaunchedEffect
         }
         var confirmedRealCount = 0

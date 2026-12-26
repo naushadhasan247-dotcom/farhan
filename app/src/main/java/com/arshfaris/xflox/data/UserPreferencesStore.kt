@@ -66,6 +66,9 @@ class UserPreferencesStore(private val context: Context) {
         val FACE_VERIFIED = booleanPreferencesKey("face_verified")
         val FACE_VERIFIED_AT_MS = longPreferencesKey("face_verified_at_ms")
         val FACE_SNAPSHOT_PATH = stringPreferencesKey("face_snapshot_path")
+        val STEALTH_PRIVATE_CHATS_ENABLED = booleanPreferencesKey("stealth_private_chats_enabled")
+        val FLAT_TABLE_AUTO_HIDE_ENABLED = booleanPreferencesKey("flat_table_auto_hide_enabled")
+        val WRIST_FLICK_PRIVATE_REVEAL_ENABLED = booleanPreferencesKey("wrist_flick_private_reveal_enabled")
     }
 
     val preferences: Flow<UserAppPreferences> = context.xfloxDataStore.data
@@ -114,7 +117,10 @@ class UserPreferencesStore(private val context: Context) {
                 lastBackupMessageCount = prefs[Keys.LAST_BACKUP_MESSAGE_COUNT] ?: 0,
                 faceVerified = prefs[Keys.FACE_VERIFIED] ?: false,
                 faceVerifiedAtMs = prefs[Keys.FACE_VERIFIED_AT_MS] ?: 0L,
-                faceSnapshotPath = prefs[Keys.FACE_SNAPSHOT_PATH].orEmpty()
+                faceSnapshotPath = prefs[Keys.FACE_SNAPSHOT_PATH].orEmpty(),
+                stealthPrivateChatsEnabled = prefs[Keys.STEALTH_PRIVATE_CHATS_ENABLED] ?: true,
+                flatTableAutoHideEnabled = prefs[Keys.FLAT_TABLE_AUTO_HIDE_ENABLED] ?: true,
+                wristFlickPrivateRevealEnabled = prefs[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] ?: true
             )
         }
 
@@ -442,6 +448,62 @@ class UserPreferencesStore(private val context: Context) {
             it[Keys.FACE_VERIFIED] = verified
             it[Keys.FACE_VERIFIED_AT_MS] = if (verified) timestampMs else 0L
             it[Keys.FACE_SNAPSHOT_PATH] = if (verified) snapshotPath else ""
+        }
+    }
+
+    suspend fun setStealthPrivateChatsEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.STEALTH_PRIVATE_CHATS_ENABLED] = enabled }
+    }
+
+    suspend fun setFlatTableAutoHideEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.FLAT_TABLE_AUTO_HIDE_ENABLED] = enabled }
+    }
+
+    suspend fun setWristFlickPrivateRevealEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] = enabled }
+    }
+
+    fun observeXaiQuota(uid: String): Flow<com.arshfaris.xflox.model.XaiUsageQuota> {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val photoUsedKey = intPreferencesKey("xai_photo_used_$safeUid")
+        val photoExtraKey = intPreferencesKey("xai_photo_extra_$safeUid")
+        val videoUsedKey = intPreferencesKey("xai_video_used_$safeUid")
+        val videoExtraKey = intPreferencesKey("xai_video_extra_$safeUid")
+        return context.xfloxDataStore.data
+            .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+            .map { prefs ->
+                com.arshfaris.xflox.model.XaiUsageQuota(
+                    freePhotosUsed = prefs[photoUsedKey] ?: 0,
+                    freePhotoLimit = 5,
+                    extraPhotoCredits = prefs[photoExtraKey] ?: 0,
+                    freeVideosUsed = prefs[videoUsedKey] ?: 0,
+                    freeVideoLimit = 2,
+                    extraVideoCredits = prefs[videoExtraKey] ?: 0
+                )
+            }
+    }
+
+    suspend fun consumeXaiMediaUsage(uid: String, isVideo: Boolean) {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val usedKey = intPreferencesKey(if (isVideo) "xai_video_used_$safeUid" else "xai_photo_used_$safeUid")
+        val extraKey = intPreferencesKey(if (isVideo) "xai_video_extra_$safeUid" else "xai_photo_extra_$safeUid")
+        val limit = if (isVideo) 2 else 5
+        context.xfloxDataStore.edit { prefs ->
+            val used = prefs[usedKey] ?: 0
+            val extra = prefs[extraKey] ?: 0
+            if (used < limit) {
+                prefs[usedKey] = used + 1
+            } else if (extra > 0) {
+                prefs[extraKey] = extra - 1
+            }
+        }
+    }
+
+    suspend fun grantXaiAdReward(uid: String, isVideo: Boolean) {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val extraKey = intPreferencesKey(if (isVideo) "xai_video_extra_$safeUid" else "xai_photo_extra_$safeUid")
+        context.xfloxDataStore.edit { prefs ->
+            prefs[extraKey] = (prefs[extraKey] ?: 0) + 1
         }
     }
 }

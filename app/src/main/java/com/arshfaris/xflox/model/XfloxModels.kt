@@ -44,6 +44,7 @@ data class UserProfile(
     val shortCode: String = "",
     val accountType: String = "Personal",
     val isSuspended: Boolean = false,
+    val isAdmin: Boolean = false,
     val followersCount: Long = 0L,
     val usernameChangeMonth: String = "",
     val usernameChangeCountInMonth: Int = 0,
@@ -53,6 +54,11 @@ data class UserProfile(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
+
+fun String.cleanDisplayUsername(): String = trim().removePrefix("@")
+
+val UserProfile.cleanHandle: String
+    get() = handle.cleanDisplayUsername()
 
 data class UsernameQuotaStatus(
     val monthKey: String,
@@ -158,6 +164,9 @@ data class ReelItem(
     val musicTitle: String = "",
     val musicArtist: String = "",
     val musicUrl: String = "",
+    val musicStartMs: Long = 0L,
+    val musicDurationMs: Long = 30_000L,
+    val musicArtworkUrl: String = "",
     val likes: Map<String, Boolean> = emptyMap(),
     val createdAt: Long = 0L
 )
@@ -208,6 +217,10 @@ data class StoryItem(
     val musicTitle: String = "",
     val musicArtist: String = "",
     val musicUrl: String = "",
+    val musicStartMs: Long = 0L,
+    val musicDurationMs: Long = 30_000L,
+    val musicArtworkUrl: String = "",
+    val viewers: Map<String, Long> = emptyMap(),
     val createdAt: Long = 0L,
     val expiresAt: Long = 0L
 )
@@ -281,7 +294,43 @@ data class XaiChatMessage(
     val id: String,
     val isFromUser: Boolean,
     val text: String,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val attachmentUri: String = "",
+    val attachmentIsVideo: Boolean = false,
+    val generatedImagePath: String = "",
+    val generatedVideoPath: String = ""
+)
+
+data class XaiUsageQuota(
+    val freePhotosUsed: Int = 0,
+    val freePhotoLimit: Int = 5,
+    val extraPhotoCredits: Int = 0,
+    val freeVideosUsed: Int = 0,
+    val freeVideoLimit: Int = 2,
+    val extraVideoCredits: Int = 0
+) {
+    val freePhotosRemaining: Int get() = (freePhotoLimit - freePhotosUsed).coerceAtLeast(0)
+    val freeVideosRemaining: Int get() = (freeVideoLimit - freeVideosUsed).coerceAtLeast(0)
+    val canGeneratePhoto: Boolean get() = freePhotosRemaining > 0 || extraPhotoCredits > 0
+    val canGenerateVideo: Boolean get() = freeVideosRemaining > 0 || extraVideoCredits > 0
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MyAppListing(
+    val id: String = "",
+    val name: String = "",
+    val tagline: String = "",
+    val description: String = "",
+    val versionName: String = "1.0",
+    val fileSizeLabel: String = "",
+    val category: String = "App",
+    val ratingLabel: String = "5.0",
+    val iconUrl: String = "",
+    val screenshotUrls: List<String> = emptyList(),
+    val apkUrl: String = "",
+    val packageName: String = "",
+    val updatedAt: Long = 0L
 )
 
 data class UserAppPreferences(
@@ -327,7 +376,10 @@ data class UserAppPreferences(
     val lastBackupMessageCount: Int = 0,
     val faceVerified: Boolean = false,
     val faceVerifiedAtMs: Long = 0L,
-    val faceSnapshotPath: String = ""
+    val faceSnapshotPath: String = "",
+    val stealthPrivateChatsEnabled: Boolean = true,
+    val flatTableAutoHideEnabled: Boolean = true,
+    val wristFlickPrivateRevealEnabled: Boolean = true
 )
 
 enum class FollowStatus {

@@ -171,7 +171,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Refresh
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import com.arshfaris.xflox.ui.components.ChatVideoThumbnail
+import com.arshfaris.xflox.ui.components.isRenderableMediaUrl
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -340,6 +345,45 @@ fun ChatScreen(
         return
     }
 
+    // While inside a Private Chat with stealth mode active, auto-hide & return immediately
+    // if the phone is laid flat on a table, tilted sharply away, or the app pauses.
+    if (isThisChatLocked && prefs.stealthPrivateChatsEnabled) {
+        val gripStore = remember(context) { com.arshfaris.xflox.security.OwnerGripGestureStore(context) }
+        val gripRevision by com.arshfaris.xflox.security.OwnerGripGestureStore.revision.collectAsStateWithLifecycle()
+        val savedGrip = remember(gripStore, gripRevision) { gripStore.loadProfile() }
+        val hasStealthArmed = com.arshfaris.xflox.security.OwnerStealthVisibilityEvaluator.isStealthArmed(
+            stealthEnabled = prefs.stealthPrivateChatsEnabled,
+            hasFaceTemplate = savedOwnerTemplate != null,
+            hasGripProfile = savedGrip != null
+        )
+        if (hasStealthArmed) {
+            DisposableEffect(lifecycleOwner, isThisChatLocked) {
+                val obs = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                        viewModel.lockVaultSession()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            com.arshfaris.xflox.security.OwnerGripMotionMonitor(
+                enabled = isVaultUnlocked,
+                profile = savedGrip,
+                wristFlickEnabled = false,
+                onMotionChanged = { snapshot ->
+                    val shouldHide = snapshot.hasSensorReading && (
+                        (prefs.flatTableAutoHideEnabled && snapshot.isFlatOnTable) ||
+                            snapshot.isUnauthorizedTilt
+                        )
+                    if (shouldHide) {
+                        viewModel.lockVaultSession()
+                        onBack()
+                    }
+                }
+            )
+        }
+    }
+
     val followStatus = when {
         isSelfChat -> FollowStatus.MUTUAL
         peerUid in following && peerUid in followers -> FollowStatus.MUTUAL
@@ -353,18 +397,7 @@ fun ChatScreen(
 
     // Toggle FLAG_SECURE on Activity window when Anti-Screenshot or Owner-Only Shield is enabled
     val shouldSecureWindow = mySettings.antiScreenshot || prefs.ownerChatShieldEnabled
-    DisposableEffect(activity, shouldSecureWindow) {
-        if (activity != null) {
-            if (shouldSecureWindow) {
-                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
-                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = shouldSecureWindow)
 
     // Reset visibility & stop face matching immediately whenever app pauses or goes into Recents
     DisposableEffect(lifecycleOwner, prefs.ownerChatShieldEnabled, prefs.antiPeepAutoHideOnPause, savedOwnerTemplate) {
@@ -1378,7 +1411,7 @@ fun ChatScreen(
                             )
                             if (peer.handle.isNotBlank()) {
                                 Text(
-                                    text = peer.handle,
+                                    text = peer.handle.trim().removePrefix("@"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = NeonCyan.copy(alpha = 0.85f)
                                 )
@@ -1438,17 +1471,20 @@ fun ChatScreen(
                                 viewModel.toggleMessageReaction(peerUid, msg, emoji)
                             },
                             onOpenMedia = { url, isVideo ->
-                                val senderTitle = if (msg.senderUid == viewModel.currentUserId) {
-                                    "You"
-                                } else {
-                                    peer.displayName.ifBlank { "Chat Media" }
+                                val cleanUrl = url.trim()
+                                if (isRenderableMediaUrl(cleanUrl)) {
+                                    val senderTitle = if (msg.senderUid == viewModel.currentUserId) {
+                                        "You"
+                                    } else {
+                                        peer.displayName.ifBlank { "Chat Media" }
+                                    }
+                                    activeMediaViewer = MediaViewerPayload(
+                                        url = cleanUrl,
+                                        isVideo = isVideo,
+                                        title = senderTitle,
+                                        subtitle = msg.text
+                                    )
                                 }
-                                activeMediaViewer = MediaViewerPayload(
-                                    url = url,
-                                    isVideo = isVideo,
-                                    title = senderTitle,
-                                    subtitle = msg.text
-                                )
                             }
                         )
                     }
@@ -2588,12 +2624,23 @@ private fun ChatMessageBubble(
                     )
                 }
             }
-            if (message.imageUrl.isNotBlank()) {
+            if (isRenderableMediaUrl(message.imageUrl)) {
+                var retryNonce by remember(message.id, message.imageUrl) { mutableIntStateOf(0) }
+                val photoModel = remember(message.imageUrl, retryNonce) {
+                    if (retryNonce == 0 || message.imageUrl.startsWith("data:", ignoreCase = true)) {
+                        message.imageUrl.trim()
+                    } else {
+                        val sep = if (message.imageUrl.contains('?')) '&' else '?'
+                        "${message.imageUrl.trim()}${sep}xflox_retry=$retryNonce"
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E1629))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                         .combinedClickable(
                             onClick = { onOpenMedia(message.imageUrl, false) },
                             onDoubleClick = onDoubleTap,
@@ -2601,21 +2648,80 @@ private fun ChatMessageBubble(
                         )
                         .testTag("chat_photo_bubble_${message.id}")
                 ) {
-                    AsyncImage(
-                        model = message.imageUrl,
+                    SubcomposeAsyncImage(
+                        model = photoModel,
                         contentDescription = "Photo message — tap to zoom",
                         contentScale = ContentScale.Crop,
+                        loading = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF0E1A30), Color(0xFF1A1033))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = NeonCyan,
+                                    strokeWidth = 2.2.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        },
+                        error = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF141B2D))
+                                    .clickable { retryNonce += 1 }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BrokenImage,
+                                    contentDescription = "Photo failed to load",
+                                    tint = NeonMagenta,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Couldn't load photo",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Retry loading photo",
+                                        tint = NeonCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Tap to retry",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NeonCyan
+                                    )
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
             }
-            if (message.videoUrl.isNotBlank()) {
+            if (isRenderableMediaUrl(message.videoUrl)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(132.dp)
+                        .height(176.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color(0xFF0A1020))
                         .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                         .combinedClickable(
                             onClick = { onOpenMedia(message.videoUrl, true) },
@@ -2624,6 +2730,16 @@ private fun ChatMessageBubble(
                         )
                         .testTag("chat_video_bubble_${message.id}")
                 ) {
+                    ChatVideoThumbnail(
+                        videoUrl = message.videoUrl,
+                        contentDescription = "Video message thumbnail",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.34f))
+                    )
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.Center,
@@ -2631,24 +2747,31 @@ private fun ChatMessageBubble(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(50.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(NeonCyan, NeonMagenta))),
+                                .background(Brush.linearGradient(listOf(NeonCyan, NeonMagenta)))
+                                .border(1.2.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Play video message",
                                 tint = Color.White,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Video message • Tap to play",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.58f)
+                        ) {
+                            Text(
+                                text = "Video • Tap to play",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }

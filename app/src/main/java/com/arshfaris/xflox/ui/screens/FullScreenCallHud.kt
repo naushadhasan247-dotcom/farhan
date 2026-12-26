@@ -39,19 +39,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Icon
@@ -62,7 +56,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -105,6 +98,7 @@ internal fun FullScreenCallHud(
     peerName: String,
     peerPhotoUrl: String,
     elapsedSeconds: Long,
+    isConnected: Boolean = false,
     statusLabel: String,
     isSpeakerOn: Boolean,
     isMuted: Boolean,
@@ -131,6 +125,8 @@ internal fun FullScreenCallHud(
     onToggleDualCamera: (() -> Unit)? = null,
     onOpenChat: (() -> Unit)?,
     onEndCall: () -> Unit,
+    selectedVirtualBg: com.arshfaris.xflox.camera.GreenScreenMode = com.arshfaris.xflox.camera.GreenScreenMode.OFF,
+    onSelectVirtualBg: ((com.arshfaris.xflox.camera.GreenScreenMode, android.net.Uri?) -> Unit)? = null,
     fullBleedVideoBackground: (@Composable BoxScope.() -> Unit)?,
     localVideoPip: (@Composable BoxScope.() -> Unit)?
 ) {
@@ -142,14 +138,25 @@ internal fun FullScreenCallHud(
     val voiceEffects = remember { AgoraVoiceChangerPreset.entries }
     var localVoiceEffect by remember { mutableStateOf(activeVoiceChanger) }
     val currentVoiceEffect = if (onCycleVoiceChanger != null) activeVoiceChanger else localVoiceEffect
-    var isRecordingCall by remember { mutableStateOf(false) }
     var showArFiltersBar by remember { mutableStateOf(false) }
     val arFilters = remember { CameraFilterPreset.entries }
     var selectedArFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
-    val translatorLanguages = remember { listOf("EN", "HI", "ES", "AR", "FR") }
-    var translatorLangIdx by remember { mutableIntStateOf(0) }
-    val moodSentimentPct = remember(elapsedSeconds) {
-        86 + ((elapsedSeconds % 5L).toInt() * 2)
+    val virtualBgOptions = remember {
+        listOf(
+            com.arshfaris.xflox.camera.GreenScreenMode.OFF,
+            com.arshfaris.xflox.camera.GreenScreenMode.BLUR,
+            com.arshfaris.xflox.camera.GreenScreenMode.DUBAI_BURJ,
+            com.arshfaris.xflox.camera.GreenScreenMode.LUSH_GARDEN,
+            com.arshfaris.xflox.camera.GreenScreenMode.TRAVEL_BEACH,
+            com.arshfaris.xflox.camera.GreenScreenMode.CUSTOM_PHOTO
+        )
+    }
+    val customBgPhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSelectVirtualBg?.invoke(com.arshfaris.xflox.camera.GreenScreenMode.CUSTOM_PHOTO, uri)
+        }
     }
 
     val hasFullScreenVideo = fullBleedVideoBackground != null
@@ -233,9 +240,9 @@ internal fun FullScreenCallHud(
                 peerName = peerName,
                 peerPhotoUrl = peerPhotoUrl,
                 formattedTimer = formattedTimer,
+                isConnected = isConnected,
                 statusLabel = statusLabel,
                 isMuted = isMuted,
-                isRecordingCall = isRecordingCall,
                 palette = palette,
                 pulseScale = pulseScale,
                 sweepAngle = sweepAngle,
@@ -312,9 +319,9 @@ internal fun FullScreenCallHud(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isRecordingCall -> Color(0xFFFF2A52)
                                         isMuted -> Color(0xFFF59E0B)
-                                        else -> Color(0xFF4ADE80)
+                                        isConnected -> Color(0xFF4ADE80)
+                                        else -> NeonCyan
                                     }
                                 )
                         )
@@ -325,7 +332,11 @@ internal fun FullScreenCallHud(
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = "${peerName.ifBlank { "Xflox Call" }} • $formattedTimer",
+                            text = if (isConnected) {
+                                "${peerName.ifBlank { "Call" }} • $formattedTimer"
+                            } else {
+                                "${peerName.ifBlank { "Call" }} • $statusLabel"
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -406,95 +417,117 @@ internal fun FullScreenCallHud(
                     }
                 }
 
-                // Expanded AR Filter Strip
+                // Expanded Backgrounds & Filters Drawer
                 AnimatedVisibility(
                     visible = showArFiltersBar,
                     enter = fadeIn() + slideInVertically { it / 2 },
                     exit = fadeOut() + slideOutVertically { it / 2 }
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xB80A1020),
-                        modifier = Modifier
-                            .border(
-                                1.dp,
-                                Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.8f), NeonMagenta.copy(alpha = 0.8f))),
-                                RoundedCornerShape(999.dp)
-                            )
-                            .testTag("call_ar_filters_bar")
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            arFilters.forEach { filter ->
-                                val active = filter == selectedArFilter
-                                Surface(
-                                    onClick = { selectedArFilter = filter },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) filter.glowAccent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.08f),
-                                    modifier = Modifier.border(
+                        if (onSelectVirtualBg != null && isVideoOn) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xC4081122),
+                                modifier = Modifier
+                                    .border(
                                         1.dp,
-                                        if (active) filter.glowAccent else Color.White.copy(alpha = 0.18f),
+                                        Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.85f), Color(0xFF10B981))),
                                         RoundedCornerShape(999.dp)
                                     )
+                                    .testTag("call_virtual_backgrounds_bar")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (filter == CameraFilterPreset.ORIGINAL) "None" else filter.displayName,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (active) Color.White else TextSecondary,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                    virtualBgOptions.forEach { bgMode ->
+                                        val active = bgMode == selectedVirtualBg
+                                        Surface(
+                                            onClick = {
+                                                if (bgMode == com.arshfaris.xflox.camera.GreenScreenMode.CUSTOM_PHOTO) {
+                                                    customBgPhotoLauncher.launch(
+                                                        androidx.activity.result.PickVisualMediaRequest(
+                                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                        )
+                                                    )
+                                                } else {
+                                                    onSelectVirtualBg.invoke(bgMode, null)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (active) NeonCyan.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                                            modifier = Modifier
+                                                .border(
+                                                    1.dp,
+                                                    if (active) NeonCyan else Color.White.copy(alpha = 0.18f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .testTag("call_bg_${bgMode.name.lowercase()}")
+                                        ) {
+                                            Text(
+                                                text = if (bgMode == com.arshfaris.xflox.camera.GreenScreenMode.OFF) "Real BG" else bgMode.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (active) Color.White else TextSecondary,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xB80A1020),
+                            modifier = Modifier
+                                .border(
+                                    1.dp,
+                                    Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.8f), NeonMagenta.copy(alpha = 0.8f))),
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .testTag("call_ar_filters_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                arFilters.forEach { filter ->
+                                    val active = filter == selectedArFilter
+                                    Surface(
+                                        onClick = { selectedArFilter = filter },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (active) filter.glowAccent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.08f),
+                                        modifier = Modifier.border(
+                                            1.dp,
+                                            if (active) filter.glowAccent else Color.White.copy(alpha = 0.18f),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (filter == CameraFilterPreset.ORIGINAL) "No Filter" else filter.displayName,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (active) Color.White else TextSecondary,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // AI Live Translator Floating Frosted Badge
-                Surface(
-                    onClick = { translatorLangIdx = (translatorLangIdx + 1) % translatorLanguages.size },
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0x9A0A1224),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.horizontalGradient(
-                                listOf(NeonCyan.copy(alpha = 0.72f), NeonViolet.copy(alpha = 0.68f))
-                            ),
-                            shape = RoundedCornerShape(999.dp)
-                        )
-                        .testTag("call_ai_translator_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Translate,
-                            contentDescription = "AI Live Translator",
-                            tint = NeonCyan,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "AI Live Translator: ${translatorLanguages[translatorLangIdx]}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            ),
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Utility Pills Row: Voice FX • Record • Front/Rear Flip • AR Filter
+                // Utility Pills Row: Voice FX • Front/Rear Flip • Backgrounds & Filters
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -520,21 +553,6 @@ internal fun FullScreenCallHud(
                             testTag = "call_voice_fx_button"
                         )
                     }
-                    FrostedUtilityPill(
-                        icon = Icons.Rounded.FiberManualRecord,
-                        label = if (isRecordingCall) "LIVE REC" else "Record",
-                        isActive = isRecordingCall,
-                        accentColor = Color(0xFFFF2A52),
-                        onClick = {
-                            isRecordingCall = !isRecordingCall
-                            Toast.makeText(
-                                context,
-                                if (isRecordingCall) "Call recording started" else "Recording saved",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        testTag = "call_record_button"
-                    )
                     if (showSwitchCamera && onSwitchCamera != null) {
                         FrostedUtilityPill(
                             icon = Icons.Rounded.Cameraswitch,
@@ -555,10 +573,17 @@ internal fun FullScreenCallHud(
                             testTag = "call_dual_camera_button"
                         )
                     }
+                    val hasBgOrFilter = selectedArFilter != CameraFilterPreset.ORIGINAL ||
+                        selectedVirtualBg != com.arshfaris.xflox.camera.GreenScreenMode.OFF
+                    val pillLabel = when {
+                        selectedVirtualBg != com.arshfaris.xflox.camera.GreenScreenMode.OFF -> "BG: ${selectedVirtualBg.label}"
+                        selectedArFilter != CameraFilterPreset.ORIGINAL -> selectedArFilter.displayName
+                        else -> "Backgrounds & Filters"
+                    }
                     FrostedUtilityPill(
                         icon = Icons.Rounded.Add,
-                        label = if (selectedArFilter == CameraFilterPreset.ORIGINAL) "AR Filter" else selectedArFilter.displayName,
-                        isActive = showArFiltersBar || selectedArFilter != CameraFilterPreset.ORIGINAL,
+                        label = pillLabel,
+                        isActive = showArFiltersBar || hasBgOrFilter,
                         accentColor = NeonMagenta,
                         onClick = { showArFiltersBar = !showArFiltersBar },
                         testTag = "call_ar_filters_button"
@@ -775,14 +800,6 @@ private fun TopRightFloatingPipCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                Text(
-                    text = if (isFrontCamera) "FRONT CAM" else "REAR CAM",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = NeonCyan
-                )
             }
         }
 
@@ -837,9 +854,9 @@ private fun AudioOnlyCallStage(
     peerName: String,
     peerPhotoUrl: String,
     formattedTimer: String,
+    isConnected: Boolean,
     statusLabel: String,
     isMuted: Boolean,
-    isRecordingCall: Boolean,
     palette: XfloxAppTheme,
     pulseScale: Float,
     sweepAngle: Float,
@@ -953,30 +970,18 @@ private fun AudioOnlyCallStage(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = peerName.ifBlank { "Xflox User" },
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Icon(
-                imageVector = Icons.Rounded.Verified,
-                contentDescription = "Verified",
-                tint = palette.primaryAccent,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        Text(
+            text = peerName.ifBlank { "Call" },
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
 
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = if (isRecordingCall) "REC • $formattedTimer • $statusLabel"
-            else "$formattedTimer • $statusLabel",
+            text = if (isConnected) "$statusLabel • $formattedTimer" else statusLabel,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = Color(0xFFCBD5E1),
             textAlign = TextAlign.Center
@@ -1009,7 +1014,7 @@ private fun AudioOnlyCallStage(
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
-                    text = "Turn On Live Camera",
+                    text = "Turn On Camera",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White
                 )

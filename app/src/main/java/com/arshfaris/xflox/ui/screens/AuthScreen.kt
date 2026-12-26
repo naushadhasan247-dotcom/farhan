@@ -95,6 +95,15 @@ fun AuthScreen(
     val supabaseAuth = remember { SupabaseAuthService() }
     val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
+    val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context.applicationContext) }
+
+    // Anti-Spyware Screen Protection: block screenshots & screen recording on Login, OTP & Reset screens
+    com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
+
+    var pendingApprovalSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var pendingApprovalRequestId by remember { mutableStateOf<String?>(null) }
+    var pendingApprovalPrimaryName by remember { mutableStateOf("") }
+    var pendingApprovalDevice by remember { mutableStateOf<com.arshfaris.xflox.security.DeviceFingerprintInfo?>(null) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isBiometricScanning by remember { mutableStateOf(false) }
@@ -186,19 +195,53 @@ fun AuthScreen(
                 showCreateAccountDialog = false
                 infoMessage = event.message
                 errorMessage = null
-                runCatching { sessionStore.saveSession(event.session) }
-                runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
                 SupabaseAuthService.consumeAuthStateEvent()
-                onSupabaseAuthSuccess(event.session)
+                scope.launch {
+                    when (val check = securityManager.evaluateDeviceLogin(event.session)) {
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
+                            runCatching { sessionStore.saveSession(event.session) }
+                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                            onSupabaseAuthSuccess(event.session)
+                        }
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
+                            runCatching { supabaseAuth.signOut(event.session.accessToken) }
+                            infoMessage = null
+                            errorMessage = check.message
+                        }
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
+                            pendingApprovalSession = event.session
+                            pendingApprovalRequestId = check.requestId
+                            pendingApprovalPrimaryName = check.primaryDeviceName
+                            pendingApprovalDevice = check.thisDevice
+                        }
+                    }
+                }
             }
             is SupabaseAuthStateEvent.SignedIn -> {
                 isLoading = false
                 infoMessage = event.message
                 errorMessage = null
-                runCatching { sessionStore.saveSession(event.session) }
-                runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
                 SupabaseAuthService.consumeAuthStateEvent()
-                onSupabaseAuthSuccess(event.session)
+                scope.launch {
+                    when (val check = securityManager.evaluateDeviceLogin(event.session)) {
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
+                            runCatching { sessionStore.saveSession(event.session) }
+                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                            onSupabaseAuthSuccess(event.session)
+                        }
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
+                            runCatching { supabaseAuth.signOut(event.session.accessToken) }
+                            infoMessage = null
+                            errorMessage = check.message
+                        }
+                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
+                            pendingApprovalSession = event.session
+                            pendingApprovalRequestId = check.requestId
+                            pendingApprovalPrimaryName = check.primaryDeviceName
+                            pendingApprovalDevice = check.thisDevice
+                        }
+                    }
+                }
             }
             is SupabaseAuthStateEvent.SignedOut -> {
                 isLoading = false
@@ -232,18 +275,51 @@ fun AuthScreen(
             errorMessage = null
             infoMessage = null
             scope.launch {
+                val lockKey = emailInput.trim().lowercase()
+                if (lockKey.isNotBlank()) {
+                    val lockState = securityManager.getLockState(lockKey)
+                    val now = System.currentTimeMillis()
+                    if (com.arshfaris.xflox.security.BruteForceEvaluator.isLocked(lockState, now)) {
+                        isLoading = false
+                        val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
+                            com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(lockState, now)
+                        )
+                        errorMessage = "Too many failed attempts. Login locked for $rem."
+                        return@launch
+                    }
+                }
                 supabaseAuth.signInWithPassword(emailInput, passwordInput).fold(
                     onSuccess = { outcome ->
-                        isLoading = false
+                        if (lockKey.isNotBlank()) {
+                            runCatching { securityManager.clearFailedAttempts(lockKey) }
+                        }
                         when (outcome) {
                             is AuthLoginOutcome.Supabase -> {
-                                scope.launch {
-                                    runCatching { sessionStore.saveSession(outcome.session) }
-                                    runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
+                                when (val check = securityManager.evaluateDeviceLogin(outcome.session)) {
+                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
+                                        isLoading = false
+                                        runCatching { sessionStore.saveSession(outcome.session) }
+                                        runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
+                                        onSupabaseAuthSuccess(outcome.session)
+                                    }
+                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
+                                        isLoading = false
+                                        runCatching { supabaseAuth.signOut(outcome.session.accessToken) }
+                                        errorMessage = check.message
+                                    }
+                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
+                                        isLoading = false
+                                        pendingApprovalSession = outcome.session
+                                        pendingApprovalRequestId = check.requestId
+                                        pendingApprovalPrimaryName = check.primaryDeviceName
+                                        pendingApprovalDevice = check.thisDevice
+                                    }
                                 }
-                                onSupabaseAuthSuccess(outcome.session)
                             }
-                            is AuthLoginOutcome.FirebaseVerified -> onGoogleAuthSuccess()
+                            is AuthLoginOutcome.FirebaseVerified -> {
+                                isLoading = false
+                                onGoogleAuthSuccess()
+                            }
                         }
                     },
                     onFailure = { err ->
@@ -255,7 +331,24 @@ fun AuthScreen(
                             verifyOtpError = null
                             resendCooldownSec = 0
                         } else {
-                            errorMessage = err.localizedMessage ?: "Login failed. Please try again."
+                            if (lockKey.isNotBlank()) {
+                                val (nextLock, justLocked) = securityManager.recordFailedAttempt(lockKey, "Password")
+                                if (justLocked) {
+                                    val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
+                                        com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(
+                                            nextLock,
+                                            System.currentTimeMillis()
+                                        )
+                                    )
+                                    errorMessage = "Account temporarily locked for $rem after 5 failed attempts."
+                                } else {
+                                    val left = (com.arshfaris.xflox.security.BruteForceEvaluator.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(0)
+                                    val base = err.localizedMessage ?: "Login failed. Please try again."
+                                    errorMessage = "$base ($left attempt${if (left == 1) "" else "s"} left before 30m lock)"
+                                }
+                            } else {
+                                errorMessage = err.localizedMessage ?: "Login failed. Please try again."
+                            }
                         }
                     }
                 )
@@ -356,7 +449,7 @@ fun AuthScreen(
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { usernameInput = it.replace(" ", "").lowercase() },
-                        label = { Text("@username") },
+                        label = { Text("username") },
                         singleLine = true,
                         enabled = !isSignUpSubmitting,
                         colors = authDialogFieldColors(),
@@ -527,11 +620,23 @@ fun AuthScreen(
             isVerifyingOtp = true
             verifyOtpError = null
             scope.launch {
+                val otpLockKey = "otp:${verifyEmailTarget.trim().lowercase()}"
+                val lockState = securityManager.getLockState(otpLockKey)
+                val now = System.currentTimeMillis()
+                if (com.arshfaris.xflox.security.BruteForceEvaluator.isLocked(lockState, now)) {
+                    isVerifyingOtp = false
+                    val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
+                        com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(lockState, now)
+                    )
+                    verifyOtpError = "Too many failed OTP attempts. Locked for $rem."
+                    return@launch
+                }
                 supabaseAuth.verifyEmailOtp(email = verifyEmailTarget, token = clean).fold(
                     onSuccess = { verifiedSession ->
                         isVerifyingOtp = false
                         pendingVerifyEmail = null
                         otpCodeInput = ""
+                        runCatching { securityManager.clearFailedAttempts(otpLockKey) }
                         if (onRequireFaceVerification != null) {
                             onRequireFaceVerification(verifiedSession)
                         } else {
@@ -540,8 +645,17 @@ fun AuthScreen(
                     },
                     onFailure = { err ->
                         isVerifyingOtp = false
-                        verifyOtpError = err.localizedMessage
-                            ?: "Invalid or expired 6-digit code. Please check your inbox or resend."
+                        val (nextLock, justLocked) = securityManager.recordFailedAttempt(otpLockKey, "OTP")
+                        verifyOtpError = if (justLocked) {
+                            val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
+                                com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(nextLock, System.currentTimeMillis())
+                            )
+                            "Too many wrong codes. OTP verification locked for $rem."
+                        } else {
+                            val left = (com.arshfaris.xflox.security.BruteForceEvaluator.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(0)
+                            val base = err.localizedMessage ?: "Invalid or expired 6-digit code."
+                            "$base ($left attempt${if (left == 1) "" else "s"} left)"
+                        }
                     }
                 )
             }
@@ -563,6 +677,7 @@ fun AuthScreen(
                 )
             },
             text = {
+                com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -786,6 +901,7 @@ fun AuthScreen(
             containerColor = GlassSurfaceElevated,
             title = { Text("Reset Password", color = TextPrimary) },
             text = {
+                com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Enter your registered email address. We'll send a direct link to set a new password.",
@@ -893,6 +1009,7 @@ fun AuthScreen(
             containerColor = GlassSurfaceElevated,
             title = { Text("Set New Password", color = TextPrimary) },
             text = {
+                com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1022,6 +1139,48 @@ fun AuthScreen(
                 ) {
                     Text("Cancel", color = TextSecondary)
                 }
+            }
+        )
+    }
+
+    val heldSession = pendingApprovalSession
+    val heldReqId = pendingApprovalRequestId
+    val heldDevice = pendingApprovalDevice
+    if (heldSession != null && heldReqId != null && heldDevice != null) {
+        NewDeviceApprovalPendingDialog(
+            primaryDeviceName = pendingApprovalPrimaryName,
+            thisDevice = heldDevice,
+            userId = heldSession.userId,
+            requestId = heldReqId,
+            onApproved = {
+                pendingApprovalSession = null
+                pendingApprovalRequestId = null
+                pendingApprovalDevice = null
+                scope.launch {
+                    securityManager.recordSessionLoginTimestamp(heldSession.userId)
+                    runCatching { sessionStore.saveSession(heldSession) }
+                    runCatching { supabaseAuth.syncUserProfileToSupabase(heldSession) }
+                    onSupabaseAuthSuccess(heldSession)
+                }
+            },
+            onDenied = { notice ->
+                pendingApprovalSession = null
+                pendingApprovalRequestId = null
+                pendingApprovalDevice = null
+                scope.launch {
+                    runCatching { supabaseAuth.signOut(heldSession.accessToken) }
+                }
+                errorMessage = notice
+            },
+            onCancel = {
+                pendingApprovalSession = null
+                pendingApprovalRequestId = null
+                pendingApprovalDevice = null
+                scope.launch {
+                    runCatching { securityManager.cancelApprovalRequest(heldSession.userId, heldReqId) }
+                    runCatching { supabaseAuth.signOut(heldSession.accessToken) }
+                }
+                infoMessage = "New device sign-in cancelled."
             }
         )
     }

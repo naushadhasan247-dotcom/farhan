@@ -1,8 +1,10 @@
 package com.arshfaris.xflox
 
 import com.arshfaris.xflox.ai.XaiSupportService
+import com.arshfaris.xflox.camera.GreenScreenMode
 import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.SelfDestructOption
+import com.arshfaris.xflox.model.XaiUsageQuota
 import com.arshfaris.xflox.model.computeChatId
 import com.arshfaris.xflox.ui.components.ReelsVoiceAction
 import com.arshfaris.xflox.ui.components.parseReelsVoiceCommand
@@ -60,19 +62,10 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun xaiOwnerAndLocationRepliesMatchRequiredIdentity() {
-        val ownerReply = XaiSupportService.matchCreatorOwnerReply("ऐप का मालिक कौन है? तुम्हें किसने बनाया है?")
-        assertNotNull(ownerReply)
-        assertTrue(ownerReply!!.contains("फ़ाज़िल अर्श फ़ारिस"))
-
-        val locationReply = XaiSupportService.matchCreatorOwnerReply("उनका गांव और घर कहाँ है?")
-        assertNotNull(locationReply)
-        assertTrue(locationReply!!.contains("इंडिया"))
-        assertTrue(locationReply.contains("झारखंड"))
-        assertTrue(locationReply.contains("मुंबई"))
-        assertTrue(locationReply.contains("महाराष्ट्र"))
-
-        assertNull(XaiSupportService.matchCreatorOwnerReply("How do I change my chat wallpaper?"))
+    fun appConfigTreatsPlaceholderKeysAsUnconfigured() {
+        assertFalse(com.arshfaris.xflox.config.AppConfig.isAdminEmail("regular@gmail.com"))
+        assertFalse(com.arshfaris.xflox.config.AppConfig.isAdminEmail(""))
+        assertFalse(com.arshfaris.xflox.config.AppConfig.isAdminEmail(null))
     }
 
     @Test
@@ -111,6 +104,90 @@ class ExampleUnitTest {
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         assertEquals(CameraFrameQuality.REAL_SCENE, realScene)
+    }
+
+    @Test
+    fun xaiEnforcesOwnerIdentityAndOriginRules() {
+        assertEquals(
+            "Fazil Arsh Faris",
+            XaiSupportService.matchOwnerIdentityReply("Who is the owner of this app?")
+        )
+        assertEquals(
+            "Fazil Arsh Faris",
+            XaiSupportService.matchOwnerIdentityReply("Who built this AI assistant?")
+        )
+        assertEquals(
+            "He is from both Jharkhand and Mumbai, India.",
+            XaiSupportService.matchOwnerIdentityReply("Where is he from?")
+        )
+        assertNull(XaiSupportService.matchOwnerIdentityReply("How do I write a Kotlin coroutine?"))
+    }
+
+    @Test
+    fun xaiQuotaEnforcesFivePhotosAndTwoVideosBeforeAdReward() {
+        val fresh = XaiUsageQuota()
+        assertEquals(5, fresh.freePhotosRemaining)
+        assertEquals(2, fresh.freeVideosRemaining)
+        assertTrue(fresh.canGeneratePhoto)
+        assertTrue(fresh.canGenerateVideo)
+
+        val exhausted = XaiUsageQuota(freePhotosUsed = 5, freeVideosUsed = 2)
+        assertEquals(0, exhausted.freePhotosRemaining)
+        assertEquals(0, exhausted.freeVideosRemaining)
+        assertFalse(exhausted.canGeneratePhoto)
+        assertFalse(exhausted.canGenerateVideo)
+
+        val unlockedByAd = exhausted.copy(extraPhotoCredits = 1, extraVideoCredits = 1)
+        assertTrue(unlockedByAd.canGeneratePhoto)
+        assertTrue(unlockedByAd.canGenerateVideo)
+    }
+
+    @Test
+    fun virtualBackgroundPresetsIncludeDubaiGardenAndBeach() {
+        assertTrue(GreenScreenMode.DUBAI_BURJ.isBuiltIn)
+        assertTrue(GreenScreenMode.LUSH_GARDEN.isBuiltIn)
+        assertTrue(GreenScreenMode.TRAVEL_BEACH.isBuiltIn)
+        assertFalse(GreenScreenMode.OFF.isBuiltIn)
+    }
+
+    @Test
+    fun geminiModelFallbackChainFollowsExactPriorityOrder() {
+        assertEquals(
+            listOf(
+                "gemini-helium",
+                "gemini-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite"
+            ),
+            XaiSupportService.GEMINI_CHAT_MODEL_CHAIN
+        )
+        assertTrue(XaiSupportService.isModelFallbackHttpStatus(429, "Quota exceeded"))
+        assertTrue(XaiSupportService.isModelFallbackHttpStatus(503, "Service unavailable"))
+        assertTrue(XaiSupportService.isModelFallbackHttpStatus(504, "Gateway timeout"))
+        assertTrue(XaiSupportService.isKeyRejectedHttpError(400, "API key not valid. Please pass a valid API key."))
+        assertFalse(XaiSupportService.isModelFallbackHttpStatus(400, "API key not valid. Please pass a valid API key."))
+    }
+
+    @Test
+    fun appConfigResolvesPrimaryAndBackupGeminiKeysInOrder() {
+        val primary = "AIzaSyPrimaryKeyExample1234567890"
+        val backup = "AIzaSyBackupKeyExample0987654321"
+        assertEquals(
+            listOf(primary, backup),
+            com.arshfaris.xflox.config.AppConfig.resolveGeminiApiKeys(primary, backup)
+        )
+        assertEquals(
+            listOf(primary),
+            com.arshfaris.xflox.config.AppConfig.resolveGeminiApiKeys(primary, "")
+        )
+        assertEquals(
+            listOf(primary),
+            com.arshfaris.xflox.config.AppConfig.resolveGeminiApiKeys(primary, "GEMINI_API_KEY_2_DEFAULT_VALUE")
+        )
+        assertEquals(
+            listOf(backup),
+            com.arshfaris.xflox.config.AppConfig.resolveGeminiApiKeys("", backup)
+        )
     }
 }
 

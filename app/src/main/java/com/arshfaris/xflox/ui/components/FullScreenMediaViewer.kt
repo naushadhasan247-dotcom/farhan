@@ -76,7 +76,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import coil.compose.AsyncImage
+import androidx.compose.runtime.mutableIntStateOf
+import coil.compose.SubcomposeAsyncImage
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
 import com.arshfaris.xflox.media.ImageCompressionUtils
 import com.arshfaris.xflox.ui.theme.NeonCyan
@@ -158,13 +159,49 @@ private fun FullScreenMediaViewerContent(
         }
     }
 
+    val cleanMediaUrl = remember(media.url) { media.url.trim() }
+    val hasValidUrl = remember(cleanMediaUrl) { isRenderableMediaUrl(cleanMediaUrl) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.97f))
             .testTag("fullscreen_media_viewer")
     ) {
-        if (!media.isVideo) {
+        if (!hasValidUrl) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xE6101526),
+                border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = "Unavailable media",
+                        tint = NeonDanger,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Text(
+                        text = if (media.isVideo) "Video link is unavailable" else "Photo link is unavailable",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                    ) {
+                        Text("Close", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else if (!media.isVideo) {
             // Zoomable & Pannable Photo Lightbox
             var targetScale by remember(media.url) { mutableFloatStateOf(1f) }
             val animatedScale by animateFloatAsState(
@@ -187,11 +224,20 @@ private fun FullScreenMediaViewerContent(
                 )
             }
 
+            var photoRetryNonce by remember(cleanMediaUrl) { mutableIntStateOf(0) }
+            val photoModel = remember(cleanMediaUrl, photoRetryNonce) {
+                if (photoRetryNonce == 0 || cleanMediaUrl.startsWith("data:", ignoreCase = true)) {
+                    cleanMediaUrl
+                } else {
+                    val sep = if (cleanMediaUrl.contains('?')) '&' else '?'
+                    "$cleanMediaUrl${sep}xflox_retry=$photoRetryNonce"
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { viewportSize = it }
-                    .pointerInput(media.url) {
+                    .pointerInput(cleanMediaUrl) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val newScale = (targetScale * zoom).coerceIn(1f, 5f)
                             targetScale = newScale
@@ -202,7 +248,7 @@ private fun FullScreenMediaViewerContent(
                             }
                         }
                     }
-                    .pointerInput(media.url) {
+                    .pointerInput(cleanMediaUrl) {
                         detectTapGestures(
                             onTap = {
                                 showOverlayChrome = !showOverlayChrome
@@ -227,10 +273,49 @@ private fun FullScreenMediaViewerContent(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = media.url,
+                SubcomposeAsyncImage(
+                    model = photoModel,
                     contentDescription = media.title.ifBlank { "Full screen photo" },
                     contentScale = ContentScale.Fit,
+                    loading = {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = NeonCyan)
+                        }
+                    },
+                    error = {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0xE6101526),
+                                border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.7f)),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = "Photo load error",
+                                        tint = NeonDanger,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = "Unable to load photo",
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Button(
+                                        onClick = { photoRetryNonce += 1 },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                                    ) {
+                                        Text("Retry", color = Color.Black, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -243,10 +328,10 @@ private fun FullScreenMediaViewerContent(
             }
         } else {
             // In-App ExoPlayer Video Viewer with Full Native Controls
-            val exoPlayer = remember(media.url) {
+            val exoPlayer = remember(cleanMediaUrl) {
                 DevicePerformanceOptimizer.buildExoPlayer(context).apply {
                     repeatMode = Player.REPEAT_MODE_OFF
-                    setMediaItem(MediaItem.fromUri(media.url))
+                    setMediaItem(MediaItem.fromUri(cleanMediaUrl))
                     prepare()
                     playWhenReady = true
                 }
@@ -336,7 +421,7 @@ private fun FullScreenMediaViewerContent(
                             onClick = {
                                 videoError = null
                                 isBuffering = true
-                                exoPlayer.setMediaItem(MediaItem.fromUri(media.url))
+                                exoPlayer.setMediaItem(MediaItem.fromUri(cleanMediaUrl))
                                 exoPlayer.prepare()
                                 exoPlayer.playWhenReady = true
                             },
@@ -463,7 +548,7 @@ private fun FullScreenMediaViewerContent(
         }
 
         // Photo Lightbox Top & Bottom HUD Chrome (toggled cleanly by single tap)
-        if (!media.isVideo) {
+        if (hasValidUrl && !media.isVideo) {
             AnimatedVisibility(
                 visible = showOverlayChrome,
                 enter = fadeIn(tween(160)),

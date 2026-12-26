@@ -10,11 +10,16 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.BorderStroke
@@ -174,6 +179,9 @@ fun ChatListScreen(
     val listFaceStore = remember(context) { com.arshfaris.xflox.security.OwnerFaceTemplateStore(context) }
     val listFaceRevision by com.arshfaris.xflox.security.OwnerFaceTemplateStore.revision.collectAsStateWithLifecycle()
     val listSavedTemplate = remember(listFaceStore, listFaceRevision) { listFaceStore.loadTemplate() }
+    val listGripStore = remember(context) { com.arshfaris.xflox.security.OwnerGripGestureStore(context) }
+    val listGripRevision by com.arshfaris.xflox.security.OwnerGripGestureStore.revision.collectAsStateWithLifecycle()
+    val listSavedGripProfile = remember(listGripStore, listGripRevision) { listGripStore.loadProfile() }
     val listLifecycleOwner = LocalLifecycleOwner.current
     val listTouchPickupEvaluator = remember { com.arshfaris.xflox.security.OwnerPickupTouchEvaluator() }
 
@@ -181,28 +189,55 @@ fun ChatListScreen(
         prefs.ownerAutoLockOnTouchAndNotification &&
         listSavedTemplate != null
 
-    var listShieldReason by remember(listAutoGuardEnabled, listSavedTemplate) {
+    val isStealthPrivateModeArmed = com.arshfaris.xflox.security.OwnerStealthVisibilityEvaluator.isStealthArmed(
+        stealthEnabled = prefs.stealthPrivateChatsEnabled,
+        hasFaceTemplate = listSavedTemplate != null,
+        hasGripProfile = listSavedGripProfile != null
+    )
+
+    var listShieldReason by remember(listAutoGuardEnabled, isStealthPrivateModeArmed, listSavedTemplate) {
         mutableStateOf(
-            if (listAutoGuardEnabled) com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
-            else com.arshfaris.xflox.security.PeepThreatReason.NONE
+            if (listAutoGuardEnabled || (isStealthPrivateModeArmed && listSavedTemplate != null)) {
+                com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
+            } else {
+                com.arshfaris.xflox.security.PeepThreatReason.NONE
+            }
         )
     }
 
+    var motionSnapshot by remember { mutableStateOf(com.arshfaris.xflox.security.OwnerMotionSnapshot()) }
+    var wristFlickUnlocked by remember { mutableStateOf(false) }
+    var isScreenPaused by remember { mutableStateOf(false) }
+
     LaunchedEffect(ownerReverifyNonce) {
-        if (ownerReverifyNonce > 0 && listAutoGuardEnabled) {
+        if (ownerReverifyNonce > 0 && (listAutoGuardEnabled || isStealthPrivateModeArmed)) {
             listTouchPickupEvaluator.markNeedsVerification()
+            wristFlickUnlocked = false
             listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
         }
     }
 
-    DisposableEffect(listLifecycleOwner, listAutoGuardEnabled, prefs.antiPeepAutoHideOnPause) {
-        if (!listAutoGuardEnabled || !prefs.antiPeepAutoHideOnPause) {
-            return@DisposableEffect onDispose {}
-        }
+    DisposableEffect(listLifecycleOwner, listAutoGuardEnabled, isStealthPrivateModeArmed, prefs.antiPeepAutoHideOnPause) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                listTouchPickupEvaluator.markNeedsVerification()
-                listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isScreenPaused = false
+                    if (isStealthPrivateModeArmed) {
+                        wristFlickUnlocked = false
+                        if (listSavedTemplate != null) {
+                            listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isScreenPaused = true
+                    wristFlickUnlocked = false
+                    if ((listAutoGuardEnabled && prefs.antiPeepAutoHideOnPause) || isStealthPrivateModeArmed) {
+                        listTouchPickupEvaluator.markNeedsVerification()
+                        listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
+                    }
+                }
+                else -> Unit
             }
         }
         listLifecycleOwner.lifecycle.addObserver(observer)
@@ -210,15 +245,39 @@ fun ChatListScreen(
     }
 
     val isSmartPowerSave = com.arshfaris.xflox.security.LocalSmartPowerSaveActive.current
+    val silentFaceCheckActive = (listAutoGuardEnabled || (isStealthPrivateModeArmed && listSavedTemplate != null)) && !isSmartPowerSave
     com.arshfaris.xflox.security.OwnerFaceMatcherGuard(
-        enabled = listAutoGuardEnabled && !isSmartPowerSave,
+        enabled = silentFaceCheckActive,
         template = listSavedTemplate,
         isCallActive = activeCall != null,
         onMatchStateChanged = { reason ->
             if (reason == com.arshfaris.xflox.security.PeepThreatReason.NONE) {
                 listTouchPickupEvaluator.markOwnerVerified(android.os.SystemClock.elapsedRealtime())
+            } else if (
+                reason == com.arshfaris.xflox.security.PeepThreatReason.UNKNOWN_FACE ||
+                reason == com.arshfaris.xflox.security.PeepThreatReason.MULTIPLE_FACES ||
+                reason == com.arshfaris.xflox.security.PeepThreatReason.SIDE_TILT
+            ) {
+                wristFlickUnlocked = false
             }
             listShieldReason = reason
+        }
+    )
+
+    com.arshfaris.xflox.security.OwnerGripMotionMonitor(
+        enabled = isStealthPrivateModeArmed && !isSmartPowerSave,
+        profile = listSavedGripProfile,
+        wristFlickEnabled = prefs.wristFlickPrivateRevealEnabled,
+        onMotionChanged = { snapshot ->
+            motionSnapshot = snapshot
+            if ((prefs.flatTableAutoHideEnabled && snapshot.isFlatOnTable) || snapshot.isUnauthorizedTilt) {
+                wristFlickUnlocked = false
+            }
+        },
+        onWristFlick = {
+            if (!motionSnapshot.isFlatOnTable && !motionSnapshot.isUnauthorizedTilt) {
+                wristFlickUnlocked = true
+            }
         }
     )
 
@@ -228,6 +287,7 @@ fun ChatListScreen(
             listShieldReason == com.arshfaris.xflox.security.PeepThreatReason.NONE,
         onThreat = { reason ->
             listTouchPickupEvaluator.markNeedsVerification()
+            wristFlickUnlocked = false
             listShieldReason = reason
         }
     )
@@ -241,6 +301,28 @@ fun ChatListScreen(
             listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.VERIFYING_OWNER
         }
     )
+
+    val isPrivateChatsStealthRevealed = isStealthPrivateModeArmed &&
+        com.arshfaris.xflox.security.OwnerStealthVisibilityEvaluator.shouldRevealPrivateChats(
+            com.arshfaris.xflox.security.OwnerStealthSignals(
+                stealthEnabled = prefs.stealthPrivateChatsEnabled,
+                hasFaceTemplate = listSavedTemplate != null,
+                hasGripProfile = listSavedGripProfile != null,
+                flatTableAutoHideEnabled = prefs.flatTableAutoHideEnabled,
+                isFlatOnTable = motionSnapshot.isFlatOnTable,
+                gripMatched = motionSnapshot.gripMatched,
+                isUnauthorizedTilt = motionSnapshot.isUnauthorizedTilt,
+                faceReason = listShieldReason,
+                wristFlickUnlocked = wristFlickUnlocked,
+                isPausedOrBackgrounded = isScreenPaused
+            )
+        )
+
+    LaunchedEffect(isStealthPrivateModeArmed, isPrivateChatsStealthRevealed) {
+        if (isStealthPrivateModeArmed && !isPrivateChatsStealthRevealed && isVaultUnlocked) {
+            viewModel.lockVaultSession()
+        }
+    }
 
     val isChatListShieldHidden = listAutoGuardEnabled &&
         listShieldReason != com.arshfaris.xflox.security.PeepThreatReason.NONE
@@ -275,6 +357,10 @@ fun ChatListScreen(
             pendingCallTarget = peer to isVideo
             callPermissionLauncher.launch(needed.toTypedArray())
         }
+    }
+
+    LaunchedEffect(searchQuery) {
+        viewModel.refreshUserSearch(searchQuery)
     }
 
     val basePeers = remember(users, followers, following, showMutualOnly, searchQuery, viewModel.currentUserId) {
@@ -324,7 +410,7 @@ fun ChatListScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 114.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Sleek Frosted Cyber Messages Header with 3D Neon Orbs
@@ -350,7 +436,7 @@ fun ChatListScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = currentUser.handle.ifBlank { "Messages" },
+                            text = currentUser.handle.trim().removePrefix("@").ifBlank { "Messages" },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = TextPrimary,
                             maxLines = 1,
@@ -391,7 +477,7 @@ fun ChatListScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            "Search friend name, @username, or XF-ID...",
+                            "Search friend name, username, or XF-ID...",
                             color = Color(0xFF94A8C7),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -439,7 +525,14 @@ fun ChatListScreen(
                     FilterChip(
                         selected = !showMutualOnly,
                         onClick = { showMutualOnly = false },
-                        label = { Text("All People (${basePeers.size})") },
+                        label = {
+                            val visibleCount = if (isStealthPrivateModeArmed && !isPrivateChatsStealthRevealed) {
+                                peers.size
+                            } else {
+                                basePeers.size
+                            }
+                            Text("All People ($visibleCount)")
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ChatCyberMagenta.copy(alpha = 0.24f),
                             selectedLabelColor = Color.White
@@ -577,7 +670,86 @@ fun ChatListScreen(
                 }
             }
 
-            if (lockedPeers.isNotEmpty() || isDecoyVaultMode) {
+            val showPrivateVaultSection = when {
+                isStealthPrivateModeArmed -> lockedPeers.isNotEmpty() && isPrivateChatsStealthRevealed
+                else -> lockedPeers.isNotEmpty() || isDecoyVaultMode
+            }
+            if (isStealthPrivateModeArmed) {
+                item(key = "stealth_private_chats_section") {
+                    AnimatedVisibility(
+                        visible = showPrivateVaultSection,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .testTag("stealth_private_chats_card"),
+                            borderBrush = Brush.horizontalGradient(
+                                listOf(NeonMint.copy(alpha = 0.85f), ChatCyberCyan.copy(alpha = 0.80f), NeonViolet.copy(alpha = 0.65f))
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(NeonMint.copy(alpha = 0.20f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LockOpen,
+                                            contentDescription = "Private Chats Revealed",
+                                            tint = NeonMint
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Private Chats (${lockedPeers.size})",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "Owner recognized • Auto-hides when away",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = NeonMint
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            wristFlickUnlocked = false
+                                            listShieldReason = com.arshfaris.xflox.security.PeepThreatReason.OWNER_AWAY
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, ChatCyberCyan.copy(alpha = 0.6f)),
+                                        modifier = Modifier.testTag("stealth_private_chats_hide_button")
+                                    ) {
+                                        Text("Hide", color = ChatCyberCyan)
+                                    }
+                                }
+                                lockedPeers.forEach { lockedPeer ->
+                                    LockedPeerRow(
+                                        peer = lockedPeer,
+                                        onOpen = {
+                                            viewModel.unlockVaultFromStealthOwnerCheck()
+                                            onOpenChat(lockedPeer.uid)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (showPrivateVaultSection) {
                 val displayedVaultCount = if (isDecoyVaultMode) DefaultDecoyThreads.size else lockedPeers.size
                 item(key = "locked_chats_vault_section") {
                     GlassCard(
@@ -680,7 +852,7 @@ fun ChatListScreen(
                             text = when {
                                 searchQuery.isNotBlank() -> "No user found for \"$searchQuery\""
                                 showMutualOnly -> "No mutual friends yet"
-                                else -> "Search friends by name, @username, or XF-ID above"
+                                else -> "Search friends by name, username, or XF-ID above"
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = TextSecondary,
@@ -771,7 +943,7 @@ fun ChatListScreen(
                                                 isMutual -> "Unlocked • Chat & HD Calls ready"
                                                 status == FollowStatus.FOLLOW_BACK -> "Follow back to unlock calls"
                                                 status == FollowStatus.FOLLOWING -> "Waiting for follow back"
-                                                else -> "${peer.handle.ifBlank { peer.shortCode }} • Follow each other"
+                                                else -> "${peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode }} • Follow each other"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = when {
@@ -968,7 +1140,6 @@ internal fun LocalCallPreviewOverlay(
     var useFrontCamera by remember { mutableStateOf(true) }
     var isDualCamera by remember { mutableStateOf(false) }
     var isScreenSharing by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember { mutableLongStateOf(0L) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -1011,26 +1182,17 @@ internal fun LocalCallPreviewOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            delay(1000L)
-            elapsedSeconds += 1L
-        }
-    }
-
     val showSwitch = videoEnabled
 
     FrostedNeonCallStage(
         peerName = userName,
         peerPhotoUrl = userPhotoUrl,
-        elapsedSeconds = elapsedSeconds,
+        elapsedSeconds = 0L,
+        isConnected = false,
         statusLabel = when {
             isScreenSharing -> "Sharing Screen"
-            micMuted -> "Mic Muted"
-            videoEnabled && isDualCamera -> "Dual Cam • Front & Rear"
             videoEnabled && !hasCameraPermission -> "Camera Permission Needed"
-            videoEnabled -> "${if (useFrontCamera) "Front" else "Rear"} Cam • Live"
-            else -> "HD Voice Call"
+            else -> "Calling"
         },
         isSpeakerOn = speakerOn,
         isMuted = micMuted,
@@ -1160,7 +1322,7 @@ private fun LockedPeerRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = peer.handle.ifBlank { peer.shortCode },
+                text = peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode },
                 style = MaterialTheme.typography.labelSmall,
                 color = ChatCyberCyan
             )
@@ -1185,7 +1347,7 @@ private val DefaultDecoyThreads = listOf(
     DecoyVaultChatThread(
         id = "decoy_orders",
         title = "Order Updates",
-        handle = "@delivery_desk",
+        handle = "delivery_desk",
         messages = listOf(
             false to "Package #XF-4821 has shipped and arrives tomorrow afternoon.",
             true to "Thanks, please leave it at the front reception.",
@@ -1195,7 +1357,7 @@ private val DefaultDecoyThreads = listOf(
     DecoyVaultChatThread(
         id = "decoy_study",
         title = "Study Notes",
-        handle = "@study_archive",
+        handle = "study_archive",
         messages = listOf(
             false to "Uploaded Chapter 6 summary slides and practice quiz.",
             true to "Got it, reviewing the formulas tonight."
@@ -1204,7 +1366,7 @@ private val DefaultDecoyThreads = listOf(
     DecoyVaultChatThread(
         id = "decoy_gym",
         title = "Gym Tracker",
-        handle = "@fitness_log",
+        handle = "fitness_log",
         messages = listOf(
             false to "Leg day checklist: squats 4x8, RDL 3x10, 20m incline walk.",
             true to "Completed 4 sets, logging recovery shake."

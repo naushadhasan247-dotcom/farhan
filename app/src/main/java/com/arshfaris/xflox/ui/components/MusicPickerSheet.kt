@@ -120,6 +120,9 @@ fun MusicPickerDialog(
     var localAttachment by remember {
         mutableStateOf(currentMusic?.takeIf { it.isLocalFile })
     }
+    var stagedMusic by remember {
+        mutableStateOf(currentMusic)
+    }
 
     // Single reusable memory-bounded ExoPlayer for online/local preview audition
     val previewPlayer = remember(context) {
@@ -127,7 +130,7 @@ fun MusicPickerDialog(
             repeatMode = Player.REPEAT_MODE_ONE
         }
     }
-    var previewingUrl by remember { mutableStateOf<String?>(null) }
+    var previewingKey by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(previewPlayer) {
         onDispose {
@@ -136,13 +139,33 @@ fun MusicPickerDialog(
         }
     }
 
-    fun toggleAudition(urlOrUri: String) {
-        if (previewingUrl == urlOrUri) {
+    fun playClippedAudition(attachment: MusicAttachment, forceRestart: Boolean = false) {
+        val key = "${attachment.audioUrlOrUri}#${attachment.startMs}+${attachment.clipDurationMs}"
+        if (!forceRestart && previewingKey == key) {
             previewPlayer.playWhenReady = false
             previewPlayer.pause()
-            previewingUrl = null
+            previewingKey = null
         } else {
-            previewingUrl = urlOrUri
+            previewingKey = key
+            previewPlayer.setMediaItem(
+                OnlineMusicService.buildClippedMediaItem(
+                    url = attachment.audioUrlOrUri,
+                    startMs = attachment.startMs,
+                    clipDurationMs = attachment.clipDurationMs
+                )
+            )
+            previewPlayer.prepare()
+            previewPlayer.playWhenReady = true
+        }
+    }
+
+    fun toggleAudition(urlOrUri: String) {
+        if (previewingKey == urlOrUri) {
+            previewPlayer.playWhenReady = false
+            previewPlayer.pause()
+            previewingKey = null
+        } else {
+            previewingKey = urlOrUri
             previewPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(urlOrUri)))
             previewPlayer.prepare()
             previewPlayer.playWhenReady = true
@@ -185,6 +208,7 @@ fun MusicPickerDialog(
             }
             val resolved = OnlineMusicService.resolveLocalAudioInfo(context, uri)
             localAttachment = resolved
+            stagedMusic = resolved
             selectedTab = 1
         }
     }
@@ -458,12 +482,16 @@ fun MusicPickerDialog(
                                 contentPadding = PaddingValues(bottom = 12.dp)
                             ) {
                                 items(tracks, key = { it.id }) { track ->
-                                    val isPlaying = previewingUrl == track.previewUrl
-                                    val isSelected = currentMusic?.audioUrlOrUri == track.previewUrl
+                                    val isPlaying = previewingKey?.startsWith(track.previewUrl) == true
+                                    val isSelected = stagedMusic?.audioUrlOrUri == track.previewUrl
                                     Surface(
                                         onClick = {
-                                            onSelectMusic(track.toAttachment())
-                                            onDismiss()
+                                            val attachment = track.toAttachment(
+                                                startMs = if (isSelected) stagedMusic?.startMs ?: 0L else 0L,
+                                                clipDurationMs = if (isSelected) stagedMusic?.clipDurationMs ?: 30_000L else 30_000L
+                                            )
+                                            stagedMusic = attachment
+                                            playClippedAudition(attachment, forceRestart = true)
                                         },
                                         shape = RoundedCornerShape(16.dp),
                                         color = if (isSelected) NeonCyan.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
@@ -597,89 +625,58 @@ fun MusicPickerDialog(
 
                             val picked = localAttachment
                             if (picked != null) {
-                                val isPlayingLocal = previewingUrl == picked.audioUrlOrUri
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = Color.White.copy(alpha = 0.06f),
-                                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.55f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        IconButton(
-                                            onClick = { toggleAudition(picked.audioUrlOrUri) },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(NeonMint.copy(alpha = 0.22f))
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPlayingLocal) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = if (isPlayingLocal) "Pause" else "Play",
-                                                tint = NeonMint
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = picked.title,
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = listOfNotNull(
-                                                    picked.artist,
-                                                    picked.durationLabel.takeIf { it.isNotBlank() }
-                                                ).joinToString(" • "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = NeonCyan
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        onSelectMusic(picked)
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .testTag("attach_local_music_button"),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Use This Song",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "Loaded: ${picked.title} (${picked.durationLabel.ifBlank { "audio" }})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = NeonMint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else {
                                 Text(
-                                    text = "Tap above to browse songs, voice clips, or soundtrack files stored on your device.",
+                                    text = "Tap above to browse MP3, M4A, AAC or WAV songs stored on your device.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     fontSize = 13.sp
                                 )
                             }
                         }
+                    }
+
+                    // Shared 15–30s Song Trimmer Card for both Online & Local songs
+                    val activeTrim = stagedMusic
+                    if (activeTrim != null) {
+                        val trimKey = "${activeTrim.audioUrlOrUri}#${activeTrim.startMs}+${activeTrim.clipDurationMs}"
+                        SongTrimmerCard(
+                            track = activeTrim,
+                            isPlaying = previewingKey == trimKey,
+                            onTogglePreview = { playClippedAudition(activeTrim) },
+                            onChangeClipDuration = { newDur ->
+                                val (clampedStart, clampedClip) = OnlineMusicService.clampTrimWindow(
+                                    startMs = activeTrim.startMs,
+                                    clipDurationMs = newDur,
+                                    rawDurationMs = activeTrim.rawDurationMs
+                                )
+                                val updated = activeTrim.copy(startMs = clampedStart, clipDurationMs = clampedClip)
+                                stagedMusic = updated
+                                if (updated.isLocalFile) localAttachment = updated
+                                playClippedAudition(updated, forceRestart = true)
+                            },
+                            onChangeStartMs = { newStart ->
+                                val (clampedStart, clampedClip) = OnlineMusicService.clampTrimWindow(
+                                    startMs = newStart,
+                                    clipDurationMs = activeTrim.clipDurationMs,
+                                    rawDurationMs = activeTrim.rawDurationMs
+                                )
+                                val updated = activeTrim.copy(startMs = clampedStart, clipDurationMs = clampedClip)
+                                stagedMusic = updated
+                                if (updated.isLocalFile) localAttachment = updated
+                            },
+                            onConfirmAttach = {
+                                onSelectMusic(activeTrim)
+                                onDismiss()
+                            }
+                        )
                     }
                 }
             }

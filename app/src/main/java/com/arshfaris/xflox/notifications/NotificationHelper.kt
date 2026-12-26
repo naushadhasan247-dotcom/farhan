@@ -408,9 +408,9 @@ object NotificationHelper {
         }
         val body = when {
             redactForOwner -> "New follower alert • Owner check required"
-            isFollowBack && cleanHandle.isNotBlank() -> "@$cleanHandle • Mutual follow! Chat & call unlocked"
+            isFollowBack && cleanHandle.isNotBlank() -> "$cleanHandle • Mutual follow! Chat & call unlocked"
             isFollowBack -> "Mutual follow! Chat & call unlocked"
-            cleanHandle.isNotBlank() -> "@$cleanHandle • Tap to view profile & follow back"
+            cleanHandle.isNotBlank() -> "$cleanHandle • Tap to view profile & follow back"
             else -> "Tap to view profile & follow back"
         }
 

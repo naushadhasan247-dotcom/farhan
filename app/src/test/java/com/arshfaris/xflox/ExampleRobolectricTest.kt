@@ -95,10 +95,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun appConfigRetainsKeysAndAdminEmailOutsideUi() {
-        assertEquals("arshfaris23@gmail.com", AppConfig.ADMIN_EMAIL)
-        assertTrue(AppConfig.isAdminEmail("arshfaris23@gmail.com"))
+    fun appConfigRetainsKeysAndNoHardcodedAdminEmail() {
         assertFalse(AppConfig.isAdminEmail("regular@gmail.com"))
+        assertFalse(AppConfig.isAdminEmail(""))
+        assertFalse(AppConfig.isAdminEmail(null))
         assertTrue(AppConfig.ADMOB_APP_ID.isNotBlank())
         assertTrue(AppConfig.UNITY_GAME_ID.isNotBlank())
         assertTrue(AppConfig.STARTIO_APP_ID.isNotBlank())
@@ -222,7 +222,9 @@ class ExampleRobolectricTest {
         assertTrue(names.contains("Juno"))
         assertTrue(names.contains("Vintage 1998"))
         assertTrue(names.contains("Noir Pro"))
-        assertEquals(9, CameraFilterPreset.entries.size)
+        assertTrue(names.contains("Classic B&W"))
+        assertTrue(names.contains("Golden Hour"))
+        assertEquals(11, CameraFilterPreset.entries.size)
 
         CameraFilterPreset.entries.forEach { preset ->
             assertEquals(20, preset.matrixValues.size)
@@ -1124,5 +1126,33 @@ class ExampleRobolectricTest {
         )
         assertEquals(sbUid, comment.supabaseUserId)
         assertEquals("reel_1", comment.reelId)
+    }
+
+    @Test
+    fun parseMyAppsJsonPayloadParsesDynamicAppListings() {
+        val sampleJson = """
+            {
+              "apps": [
+                {
+                  "id": "xflox_pro",
+                  "name": "X Flox Studio",
+                  "tagline": "Pro Creator Editor",
+                  "version_name": "2.1.0",
+                  "file_size": "28.4 MB",
+                  "category": "Video",
+                  "rating_label": "4.9",
+                  "apk_url": "https://example.com/studio.apk",
+                  "package_name": "com.arshfaris.studio",
+                  "screenshot_urls": ["https://example.com/s1.jpg", "https://example.com/s2.jpg"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.arshfaris.xflox.data.XfloxRepository.parseMyAppsJsonPayload(sampleJson)
+        assertEquals(1, parsed.size)
+        assertEquals("X Flox Studio", parsed.first().name)
+        assertEquals("2.1.0", parsed.first().versionName)
+        assertEquals("https://example.com/studio.apk", parsed.first().apkUrl)
+        assertEquals(2, parsed.first().screenshotUrls.size)
     }
 }

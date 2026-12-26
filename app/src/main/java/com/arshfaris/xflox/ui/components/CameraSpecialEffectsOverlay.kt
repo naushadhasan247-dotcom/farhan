@@ -414,6 +414,8 @@ fun GreenScreenPickerRow(
             val accent = when (mode) {
                 GreenScreenMode.OFF -> Color.White.copy(alpha = 0.55f)
                 GreenScreenMode.BLUR -> NeonCyan
+                GreenScreenMode.DUBAI_BURJ -> Color(0xFFF59E0B)
+                GreenScreenMode.LUSH_GARDEN -> Color(0xFF22C55E)
                 GreenScreenMode.STUDIO_NEON -> NeonMagenta
                 GreenScreenMode.STUDIO_SUNSET -> Color(0xFFFF9844)
                 GreenScreenMode.TRAVEL_BEACH -> Color(0xFF00D4B9)

@@ -124,6 +124,14 @@ class AgoraCallManager(private val context: Context) {
             engine.enableAudio()
             if (isVideo) {
                 engine.enableVideo()
+                engine.setVideoEncoderConfiguration(
+                    VideoEncoderConfiguration(
+                        VideoEncoderConfiguration.VideoDimensions(1920, 1080),
+                        VideoEncoderConfiguration.FRAME_RATE.FRAME_RATE_FPS_30,
+                        VideoEncoderConfiguration.STANDARD_BITRATE,
+                        VideoEncoderConfiguration.ORIENTATION_MODE.ORIENTATION_MODE_ADAPTIVE
+                    )
+                )
                 engine.startPreview()
             } else {
                 engine.disableVideo()
@@ -239,20 +247,33 @@ class AgoraCallManager(private val context: Context) {
         _state.update { it.copy(isScreenSharing = enabled) }
     }
 
+    fun setCameraPausedForVirtualBg(paused: Boolean) {
+        val engine = rtcEngine ?: return
+        runCatching {
+            if (paused) {
+                engine.stopPreview()
+                engine.enableLocalVideo(false)
+            } else if (!_state.value.isCameraOff) {
+                engine.enableLocalVideo(true)
+                engine.startPreview()
+            }
+        }
+    }
+
     fun setLowBitrateMode(enabled: Boolean) {
         runCatching {
             val engine = rtcEngine
             if (engine != null) {
                 val cfg = if (enabled) {
                     VideoEncoderConfiguration(
-                        VideoEncoderConfiguration.VideoDimensions(480, 360),
+                        VideoEncoderConfiguration.VideoDimensions(640, 480),
                         VideoEncoderConfiguration.FRAME_RATE.FRAME_RATE_FPS_15,
-                        320,
+                        420,
                         VideoEncoderConfiguration.ORIENTATION_MODE.ORIENTATION_MODE_ADAPTIVE
                     )
                 } else {
                     VideoEncoderConfiguration(
-                        VideoEncoderConfiguration.VideoDimensions(1280, 720),
+                        VideoEncoderConfiguration.VideoDimensions(1920, 1080),
                         VideoEncoderConfiguration.FRAME_RATE.FRAME_RATE_FPS_30,
                         VideoEncoderConfiguration.STANDARD_BITRATE,
                         VideoEncoderConfiguration.ORIENTATION_MODE.ORIENTATION_MODE_ADAPTIVE

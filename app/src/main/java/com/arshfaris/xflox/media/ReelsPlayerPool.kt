@@ -47,13 +47,33 @@ class PooledReelPlayer internal constructor(
         trackSelector.parameters = params
     }
 
-    fun prepareMedia(url: String, volume: Float, forcePrepare: Boolean = false) {
+    fun prepareMedia(
+        url: String,
+        volume: Float,
+        forcePrepare: Boolean = false,
+        startMs: Long = 0L,
+        clipDurationMs: Long = 0L
+    ) {
         lastUsedAtMs = System.currentTimeMillis()
-        if (boundUrl != url || forcePrepare) {
-            boundUrl = url
+        val cacheKey = if (startMs > 0L || clipDurationMs > 0L) {
+            "$url#$startMs+$clipDurationMs"
+        } else {
+            url
+        }
+        if (boundUrl != cacheKey || forcePrepare) {
+            boundUrl = cacheKey
             player.stop()
             player.clearMediaItems()
-            player.setMediaItem(MediaItem.fromUri(url))
+            val item = if (startMs > 0L || clipDurationMs > 0L) {
+                com.arshfaris.xflox.data.OnlineMusicService.buildClippedMediaItem(
+                    url = url,
+                    startMs = startMs,
+                    clipDurationMs = clipDurationMs
+                )
+            } else {
+                MediaItem.fromUri(url)
+            }
+            player.setMediaItem(item)
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.volume = volume
             player.prepare()

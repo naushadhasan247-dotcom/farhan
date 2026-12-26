@@ -279,18 +279,27 @@ object AdManager {
         onReward: (String) -> Unit,
         onStatus: (String) -> Unit
     ) {
-        if (!AppConfig.isAdsConfiguredFor(network)) {
-            onStatus("Unavailable right now")
+        val networkReady = when (network) {
+            AdNetworkType.ADMOB -> AppConfig.isAdMobRewardedConfigured() || AppConfig.isAdMobConfigured()
+            else -> AppConfig.isAdsConfiguredFor(network)
+        }
+        if (!networkReady) {
+            onStatus("AdMob Rewarded ad is unavailable right now")
             return
         }
         when (network) {
             AdNetworkType.ADMOB -> {
                 ensureAdMobInitialized(activity)
-                onStatus("Loading...")
+                onStatus("Loading AdMob Rewarded Ad...")
                 try {
+                    val unitId = AppConfig.ADMOB_REWARDED_ID
+                    if (!Regex("^ca-app-pub-\\d{16}/\\d{10}$").matches(unitId)) {
+                        onStatus("Rewarded Ad unit is not configured")
+                        return
+                    }
                     RewardedAd.load(
                         activity,
-                        AppConfig.ADMOB_REWARDED_ID,
+                        unitId,
                         AdRequest.Builder().build(),
                         object : RewardedAdLoadCallback() {
                             override fun onAdLoaded(ad: RewardedAd) {

@@ -231,6 +231,48 @@ enum class CameraFilterPreset(
         vignetteAlpha = 0.34f,
         previewSwatchTop = Color(0xFFF1F5F9),
         previewSwatchBottom = Color(0xFF090D16)
+    ),
+
+    CLASSIC_BW(
+        displayName = "Classic B&W",
+        category = FilterCategory.CINEMA_RETRO,
+        // Timeless silver-gelatin monochrome with rich midtones and subtle film grain
+        matrixValues = floatArrayOf(
+            0.33f, 0.59f, 0.11f, 0f, -4f,
+            0.33f, 0.59f, 0.11f, 0f, -4f,
+            0.33f, 0.59f, 0.11f, 0f, -4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF1F2937),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFFCBD5E1),
+        vignetteAlpha = 0.22f,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFE2E8F0),
+        previewSwatchBottom = Color(0xFF1E293B)
+    ),
+
+    GOLDEN_HOUR(
+        displayName = "Golden Hour",
+        category = FilterCategory.AESTHETIC,
+        // Warm amber sunset radiance with glowing skin lift and honey highlights
+        matrixValues = floatArrayOf(
+            1.26f, 0.12f, 0.02f, 0f, 20f,
+            0.06f, 1.12f, 0.02f, 0f, 12f,
+            -0.02f, 0.02f, 0.76f, 0f, -10f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFFB300),
+        overlayAlpha = 0.10f,
+        glowAccent = Color(0xFFFFC107),
+        vignetteAlpha = 0.14f,
+        leakColor = Color(0xFFFF8F00),
+        leakAlpha = 0.26f,
+        bloomColor = Color(0xFFFFECB3),
+        bloomAlpha = 0.22f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFFEF08A),
+        previewSwatchBottom = Color(0xFFD97706)
     );
 
     fun scaledMatrixValues(intensity: Float = 1f): FloatArray {

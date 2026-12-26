@@ -2,9 +2,12 @@ package com.arshfaris.xflox.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.view.Surface
 import android.view.SurfaceView
@@ -16,8 +19,12 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.LinearEasing
@@ -28,9 +35,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -41,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,20 +88,28 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arshfaris.xflox.camera.AiGreenScreenEngine
+import com.arshfaris.xflox.camera.GreenScreenMode
 import com.arshfaris.xflox.model.CallSession
 import com.arshfaris.xflox.rtc.AgoraCallManager
 import com.arshfaris.xflox.rtc.AgoraVoiceChangerPreset
@@ -106,30 +124,100 @@ import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.NeonOrange
 import com.arshfaris.xflox.ui.theme.NeonViolet
 import com.arshfaris.xflox.ui.theme.TextPrimary
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 internal fun isRobolectricCallTestRuntime(): Boolean =
     Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+internal fun resolveRealCallStatusLabel(
+    callStatus: String,
+    hasRemotePeer: Boolean,
+    isJoined: Boolean,
+    isScreenSharing: Boolean,
+    isVideoActive: Boolean,
+    hasCameraPermission: Boolean
+): String {
+    val normalized = callStatus.trim().lowercase()
+    return when {
+        normalized == "ended" || normalized == "declined" || normalized == "missed" || normalized == "cancelled" -> "Ended"
+        isScreenSharing && hasRemotePeer -> "Sharing Screen"
+        hasRemotePeer -> "Connected"
+        isVideoActive && !hasCameraPermission -> "Camera Permission Needed"
+        normalized == "ringing" || isJoined -> "Ringing"
+        else -> "Calling"
+    }
+}
 
 @Composable
 internal fun LiveCallCameraPreviewSurface(
     isFrontCamera: Boolean,
     hasCameraPermission: Boolean,
     onRequestCameraPermission: () -> Unit,
+    virtualBackgroundMode: GreenScreenMode = GreenScreenMode.OFF,
+    customBackgroundUri: Uri? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isTestRuntime = remember { isRobolectricCallTestRuntime() }
+    val isLowRamDevice = remember(context) {
+        runCatching {
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        }.getOrDefault(false)
+    }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     var bindFailed by remember(isFrontCamera, hasCameraPermission) { mutableStateOf(false) }
     var retryNonce by remember { mutableStateOf(0) }
     var errorMessage by remember(isFrontCamera, hasCameraPermission, retryNonce) { mutableStateOf<String?>(null) }
+    var virtualBgFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var previewContainerSize by remember { mutableStateOf(IntSize.Zero) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+
+    val aiGreenScreenEngine = remember(isLowRamDevice) {
+        AiGreenScreenEngine(isLowRamDevice = isLowRamDevice) { composited ->
+            mainExecutor.execute {
+                virtualBgFrame = composited
+            }
+        }.apply {
+            attachContext(context)
+        }
+    }
+
+    LaunchedEffect(virtualBackgroundMode, customBackgroundUri) {
+        if (virtualBackgroundMode == GreenScreenMode.CUSTOM_PHOTO && customBackgroundUri != null) {
+            withContext(Dispatchers.IO) {
+                aiGreenScreenEngine.loadCustomBackgroundFromUri(context, customBackgroundUri)
+            }
+        }
+        aiGreenScreenEngine.setMode(virtualBackgroundMode)
+        if (virtualBackgroundMode == GreenScreenMode.OFF) {
+            virtualBgFrame = null
+        }
+    }
+
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(1300L)
+            focusTapOffset = null
+        }
+    }
+
+    DisposableEffect(aiGreenScreenEngine) {
+        onDispose {
+            aiGreenScreenEngine.close()
+        }
+    }
 
     if (!hasCameraPermission) {
         Box(
@@ -238,16 +326,67 @@ internal fun LiveCallCameraPreviewSurface(
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
+    val useVirtualBg = virtualBackgroundMode != GreenScreenMode.OFF
 
-    AndroidView(
-        factory = { previewView },
-        modifier = modifier.fillMaxSize()
-    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { previewContainerSize = it }
+            .pointerInput(boundCamera, previewContainerSize) {
+                detectTapGestures { offset ->
+                    val cam = boundCamera ?: return@detectTapGestures
+                    focusTapOffset = offset
+                    runCatching {
+                        val factory = previewView.meteringPointFactory
+                        val pt = factory.createPoint(offset.x, offset.y)
+                        val action = FocusMeteringAction.Builder(
+                            pt,
+                            FocusMeteringAction.FLAG_AF or
+                                FocusMeteringAction.FLAG_AE or
+                                FocusMeteringAction.FLAG_AWB
+                        )
+                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                            .build()
+                        cam.cameraControl.startFocusAndMetering(action)
+                    }
+                }
+            }
+    ) {
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxSize()
+        )
 
-    DisposableEffect(lifecycleOwner, isFrontCamera, hasCameraPermission, displayRotation, retryNonce) {
+        val compositedBitmap = virtualBgFrame
+        if (useVirtualBg && compositedBitmap != null && !compositedBitmap.isRecycled) {
+            Image(
+                bitmap = compositedBitmap.asImageBitmap(),
+                contentDescription = "HD video call with virtual background",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        focusTapOffset?.let { tap ->
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (tap.x - 28f).roundToInt(),
+                            (tap.y - 28f).roundToInt()
+                        )
+                    }
+                    .size(56.dp)
+                    .border(2.dp, NeonCyan, CircleShape)
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, isFrontCamera, hasCameraPermission, displayRotation, retryNonce, useVirtualBg) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         var providerRef: ProcessCameraProvider? = null
         var activePreviewUseCase: Preview? = null
+        var activeAnalysisUseCase: ImageAnalysis? = null
         var activeCameraRef: Camera? = null
         var stateObserver: Observer<CameraState>? = null
         var pendingBindRunnable: Runnable? = null
@@ -279,19 +418,74 @@ internal fun LiveCallCameraPreviewSurface(
                             return@Runnable
                         }
                     }
+                    val hdPreviewResolution = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                android.util.Size(1080, 1920),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
+                        )
+                        .build()
                     val previewUseCase = Preview.Builder()
+                        .setResolutionSelector(hdPreviewResolution)
                         .setTargetRotation(displayRotation)
                         .build()
                         .apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
                     activePreviewUseCase = previewUseCase
+
                     provider.unbindAll()
-                    val camera = provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase)
+                    val camera = if (useVirtualBg) {
+                        val analysisSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    aiGreenScreenEngine.analysisTargetSize(),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
+                            .build()
+                        val analysisUseCase = ImageAnalysis.Builder()
+                            .setResolutionSelector(analysisSelector)
+                            .setTargetRotation(displayRotation)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .also { analysis ->
+                                analysis.setAnalyzer(
+                                    aiGreenScreenEngine.getExecutor(),
+                                    aiGreenScreenEngine.createAnalyzer { isFrontCamera }
+                                )
+                            }
+                        activeAnalysisUseCase = analysisUseCase
+                        provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, analysisUseCase)
+                    } else {
+                        activeAnalysisUseCase = null
+                        provider.bindToLifecycle(lifecycleOwner, selector, previewUseCase)
+                    }
                     activeCameraRef = camera
+                    boundCamera = camera
+
+                    // Continuous sharp center autofocus on both front and rear cameras
+                    runCatching {
+                        val centerPt = previewView.meteringPointFactory.createPoint(
+                            (previewView.width.takeIf { it > 0 } ?: 540) / 2f,
+                            (previewView.height.takeIf { it > 0 } ?: 960) / 2f
+                        )
+                        val focusAction = FocusMeteringAction.Builder(
+                            centerPt,
+                            FocusMeteringAction.FLAG_AF or
+                                FocusMeteringAction.FLAG_AE or
+                                FocusMeteringAction.FLAG_AWB
+                        )
+                            .setAutoCancelDuration(4, TimeUnit.SECONDS)
+                            .build()
+                        camera.cameraControl.startFocusAndMetering(focusAction)
+                    }
+
                     val observer = Observer<CameraState> { state ->
                         if (state.error == null || disposed) return@Observer
                         runCatching {
+                            activeAnalysisUseCase?.clearAnalyzer()
                             activePreviewUseCase?.surfaceProvider = null
                             providerRef?.unbindAll()
                         }
@@ -311,10 +505,11 @@ internal fun LiveCallCameraPreviewSurface(
             } else {
                 previewView.post(bindRunnable)
             }
-        }, ContextCompat.getMainExecutor(context))
+        }, mainExecutor)
 
         onDispose {
             disposed = true
+            boundCamera = null
             pendingBindRunnable?.let { previewView.removeCallbacks(it) }
             pendingBindRunnable = null
             stateObserver?.let { obs ->
@@ -323,6 +518,8 @@ internal fun LiveCallCameraPreviewSurface(
             stateObserver = null
             activeCameraRef = null
             runCatching {
+                activeAnalysisUseCase?.clearAnalyzer()
+                activeAnalysisUseCase = null
                 activePreviewUseCase?.surfaceProvider = null
                 activePreviewUseCase = null
                 providerRef?.unbindAll()
@@ -418,7 +615,7 @@ internal fun DualCallCameraSurface(
 
         DualCameraSecondaryPipCard(
             secondaryLabel = if (primaryIsFront) "REAR" else "FRONT",
-            subtitle = "LIVE DUAL",
+            subtitle = "Swap",
             onClick = onSwapPrimary,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -620,8 +817,15 @@ fun AgoraCallOverlay(
         callManager.setLowBitrateMode(isSmartPowerSave)
     }
 
+    val remoteUid = rtcState.remoteUid
+    val isConnected = remoteUid != null
     var elapsedSeconds by remember(call.callId) { mutableLongStateOf(0L) }
-    LaunchedEffect(call.callId) {
+    LaunchedEffect(call.callId, isConnected) {
+        if (!isConnected) {
+            elapsedSeconds = 0L
+            return@LaunchedEffect
+        }
+        elapsedSeconds = 0L
         while (isActive) {
             delay(1000L)
             elapsedSeconds += 1L
@@ -640,22 +844,30 @@ fun AgoraCallOverlay(
         }
     }
 
-    val remoteUid = rtcState.remoteUid
     val showRemoteVideo = call.videoCall && rtcState.isEngineReady && remoteUid != null
     val isVideoActive = !rtcState.isCameraOff
+    var selectedVirtualBg by remember(call.callId) { mutableStateOf(GreenScreenMode.OFF) }
+    var customVirtualBgUri by remember(call.callId) { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(selectedVirtualBg, rtcState.isEngineReady, isVideoActive) {
+        callManager.setCameraPausedForVirtualBg(isVideoActive && selectedVirtualBg != GreenScreenMode.OFF)
+    }
+
+    val realCallStatus = resolveRealCallStatusLabel(
+        callStatus = call.status,
+        hasRemotePeer = isConnected,
+        isJoined = rtcState.isJoined,
+        isScreenSharing = rtcState.isScreenSharing,
+        isVideoActive = isVideoActive,
+        hasCameraPermission = hasCameraPermission
+    )
 
     FrostedNeonCallStage(
         peerName = peerName,
         peerPhotoUrl = peerPhoto,
         elapsedSeconds = elapsedSeconds,
-        statusLabel = when {
-            rtcState.isScreenSharing -> "Sharing Screen"
-            rtcState.isDualCameraEnabled && isVideoActive -> "Dual Cam • Front & Rear"
-            rtcState.remoteUid != null -> "Live HD Video"
-            isVideoActive && !hasCameraPermission -> "Camera Permission Needed"
-            isVideoActive -> "${if (rtcState.isFrontCamera) "Front" else "Rear"} Cam • Live"
-            else -> rtcState.statusNote
-        },
+        isConnected = isConnected,
+        statusLabel = realCallStatus,
         isSpeakerOn = rtcState.isSpeakerOn,
         isMuted = rtcState.isMuted,
         isVideoOn = isVideoActive,
@@ -667,6 +879,13 @@ fun AgoraCallOverlay(
         voiceChangerEnabled = voiceChangerEnabled,
         watchTogetherEnabled = watchTogetherEnabled,
         activeVoiceChanger = rtcState.voiceChangerPreset,
+        selectedVirtualBg = selectedVirtualBg,
+        onSelectVirtualBg = { mode, uri ->
+            selectedVirtualBg = mode
+            if (uri != null) {
+                customVirtualBgUri = uri
+            }
+        },
         onCycleVoiceChanger = { nextPreset ->
             callManager.setVoiceChanger(nextPreset)
         },
@@ -739,7 +958,7 @@ fun AgoraCallOverlay(
                     )
                 }
             }
-            isVideoActive && rtcState.isDualCameraEnabled -> {
+            isVideoActive && rtcState.isDualCameraEnabled && selectedVirtualBg == GreenScreenMode.OFF -> {
                 {
                     DualCallCameraSurface(
                         primaryIsFront = rtcState.isFrontCamera,
@@ -752,7 +971,7 @@ fun AgoraCallOverlay(
             }
             isVideoActive -> {
                 {
-                    if (rtcState.isEngineReady && hasCameraPermission) {
+                    if (rtcState.isEngineReady && hasCameraPermission && selectedVirtualBg == GreenScreenMode.OFF) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->
@@ -777,6 +996,8 @@ fun AgoraCallOverlay(
                             isFrontCamera = rtcState.isFrontCamera,
                             hasCameraPermission = hasCameraPermission,
                             onRequestCameraPermission = requestCallPermissions,
+                            virtualBackgroundMode = selectedVirtualBg,
+                            customBackgroundUri = customVirtualBgUri,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -786,7 +1007,7 @@ fun AgoraCallOverlay(
         },
         localVideoPip = if (showRemoteVideo && isVideoActive) {
             {
-                if (rtcState.isEngineReady && hasCameraPermission) {
+                if (rtcState.isEngineReady && hasCameraPermission && selectedVirtualBg == GreenScreenMode.OFF) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
@@ -811,6 +1032,8 @@ fun AgoraCallOverlay(
                         isFrontCamera = rtcState.isFrontCamera,
                         hasCameraPermission = hasCameraPermission,
                         onRequestCameraPermission = requestCallPermissions,
+                        virtualBackgroundMode = selectedVirtualBg,
+                        customBackgroundUri = customVirtualBgUri,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -824,6 +1047,7 @@ internal fun FrostedNeonCallStage(
     peerName: String,
     peerPhotoUrl: String,
     elapsedSeconds: Long,
+    isConnected: Boolean = false,
     statusLabel: String,
     isSpeakerOn: Boolean,
     isMuted: Boolean,
@@ -836,6 +1060,8 @@ internal fun FrostedNeonCallStage(
     voiceChangerEnabled: Boolean = true,
     watchTogetherEnabled: Boolean = true,
     activeVoiceChanger: AgoraVoiceChangerPreset = AgoraVoiceChangerPreset.NORMAL,
+    selectedVirtualBg: GreenScreenMode = GreenScreenMode.OFF,
+    onSelectVirtualBg: ((GreenScreenMode, Uri?) -> Unit)? = null,
     onCycleVoiceChanger: ((AgoraVoiceChangerPreset) -> Unit)? = null,
     onToggleSpeaker: () -> Unit,
     onToggleMute: () -> Unit,
@@ -907,6 +1133,7 @@ internal fun FrostedNeonCallStage(
         peerName = peerName,
         peerPhotoUrl = peerPhotoUrl,
         elapsedSeconds = elapsedSeconds,
+        isConnected = isConnected,
         statusLabel = statusLabel,
         isSpeakerOn = isSpeakerOn,
         isMuted = isMuted,
@@ -933,6 +1160,8 @@ internal fun FrostedNeonCallStage(
         onToggleDualCamera = onToggleDualCamera,
         onOpenChat = onOpenChat,
         onEndCall = onEndCall,
+        selectedVirtualBg = selectedVirtualBg,
+        onSelectVirtualBg = onSelectVirtualBg,
         fullBleedVideoBackground = fullBleedVideoBackground,
         localVideoPip = localVideoPip
     )
@@ -1223,7 +1452,7 @@ fun IncomingCallFullScreenOverlay(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (call.videoCall) "INCOMING HD VIDEO CALL" else "INCOMING VOICE CALL",
+                                text = if (call.videoCall) "Incoming Video Call" else "Incoming Audio Call",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
@@ -1360,7 +1589,7 @@ fun IncomingCallFullScreenOverlay(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "Ringing • Encrypted X Flox Call",
+                                text = "Ringing",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 color = Color(0xFFE2E8F0),
                                 textAlign = TextAlign.Center

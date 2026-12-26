@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlutterDash
@@ -41,8 +42,11 @@ import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -582,6 +586,11 @@ fun ArLensCarouselRow(
                 ArFaceFilter.DEVIL_HORNS -> Icons.Rounded.Whatshot
                 ArFaceFilter.FLOWER_CROWN -> Icons.Rounded.LocalFlorist
                 ArFaceFilter.THUG_LIFE_SHADES -> Icons.Rounded.Style
+                ArFaceFilter.AVIATOR_SHADES -> Icons.Rounded.WbSunny
+                ArFaceFilter.CUTE_CAT -> Icons.Rounded.Pets
+                ArFaceFilter.NEON_CROWN -> Icons.Rounded.WorkspacePremium
+                ArFaceFilter.PARTY_GLASSES -> Icons.Rounded.Celebration
+                ArFaceFilter.NEON_MASK -> Icons.Rounded.TheaterComedy
             }
             Column(
                 modifier = Modifier
@@ -665,7 +674,8 @@ fun ArLensCarouselRow(
                             tint = when (arLens) {
                                 ArFaceFilter.SPARKLE_GLAM,
                                 ArFaceFilter.CUTE_PUPPY,
-                                ArFaceFilter.BUTTERFLY_CROWN -> Color(0xFF1F160D)
+                                ArFaceFilter.BUTTERFLY_CROWN,
+                                ArFaceFilter.CUTE_CAT -> Color(0xFF1F160D)
                                 else -> Color.White
                             },
                             modifier = Modifier.size(26.dp)

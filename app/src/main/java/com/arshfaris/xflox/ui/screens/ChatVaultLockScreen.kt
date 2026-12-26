@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.data.findActivity
 import com.arshfaris.xflox.security.IntruderSelfieCapturer
+import com.arshfaris.xflox.security.ProtectScreenFromCapture
 import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.security.VaultVoiceRecognizer
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -120,6 +121,8 @@ fun ChatVaultLockScreen(
 
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val voiceRecognizer = remember(context) { VaultVoiceRecognizer(context) }
+
+    ProtectScreenFromCapture(enabled = true)
 
     DisposableEffect(voiceRecognizer) {
         onDispose { voiceRecognizer.stop() }

@@ -79,6 +79,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.SecretVaultMediaItem
+import com.arshfaris.xflox.security.ProtectScreenFromCapture
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.theme.CosmicBgBottom
@@ -118,6 +119,7 @@ fun SecretMediaVaultDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        ProtectScreenFromCapture(enabled = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()

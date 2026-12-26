@@ -5,11 +5,50 @@ import com.arshfaris.xflox.BuildConfig
 import com.arshfaris.xflox.model.AdNetworkType
 
 object AppConfig {
-    // Admin Control Center owner email
-    const val ADMIN_EMAIL: String = "arshfaris23@gmail.com"
+    // Optional comma-separated Admin emails injected via .env / CI secrets (prefer DB isAdmin == true flag)
+    val ADMIN_EMAILS: Set<String>
+        get() = BuildConfig.ADMIN_EMAILS
+            .takeIf { it.isConfiguredValue("placeholder") }
+            ?.split(',', ';', ' ')
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.contains('@') }
+            ?.toSet()
+            .orEmpty()
 
-    fun isAdminEmail(email: String?): Boolean =
-        !email.isNullOrBlank() && email.trim().equals(ADMIN_EMAIL, ignoreCase = true)
+    fun isAdminEmail(email: String?): Boolean {
+        val clean = email?.trim()?.lowercase().orEmpty()
+        if (clean.isBlank()) return false
+        return clean in ADMIN_EMAILS
+    }
+
+    // Primary & backup Gemini API keys for XAI Assistant & Help/Support (injected via GitHub Secrets / .env -> BuildConfig)
+    val GEMINI_API_KEY: String
+        get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY)
+
+    val GEMINI_API_KEY_2: String
+        get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY_2)
+
+    val GEMINI_API_KEYS: List<String>
+        get() = resolveGeminiApiKeys()
+
+    fun sanitizeGeminiKey(raw: String): String =
+        raw.trim().trim('"', '\'')
+
+    fun isValidGeminiKey(rawKey: String): Boolean {
+        val clean = sanitizeGeminiKey(rawKey)
+        return clean.isConfiguredValue("your-gemini-api-key", "placeholder") &&
+            clean.length >= 20 &&
+            !clean.contains(' ')
+    }
+
+    fun resolveGeminiApiKeys(
+        primaryKey: String = GEMINI_API_KEY,
+        backupKey: String = GEMINI_API_KEY_2
+    ): List<String> = listOf(sanitizeGeminiKey(primaryKey), sanitizeGeminiKey(backupKey))
+        .filter { isValidGeminiKey(it) }
+        .distinct()
+
+    fun isGeminiConfigured(): Boolean = GEMINI_API_KEYS.isNotEmpty()
 
     // Cloudinary configuration (injected via Secrets / .env -> BuildConfig)
     val CLOUDINARY_CLOUD_NAME: String
@@ -232,6 +271,12 @@ object AppConfig {
             ADMOB_BANNER_ID.isConfiguredValue("your-admob-banner-id", "placeholder", "3940256099942544") &&
             ADMOB_APP_ID_REGEX.matches(ADMOB_APP_ID) &&
             ADMOB_AD_UNIT_REGEX.matches(ADMOB_BANNER_ID)
+
+    fun isAdMobRewardedConfigured(): Boolean =
+        ADMOB_APP_ID.isConfiguredValue("your-admob-app-id", "placeholder", "3940256099942544") &&
+            ADMOB_REWARDED_ID.isConfiguredValue("your-admob-rewarded-id", "placeholder", "3940256099942544") &&
+            ADMOB_APP_ID_REGEX.matches(ADMOB_APP_ID) &&
+            ADMOB_AD_UNIT_REGEX.matches(ADMOB_REWARDED_ID)
 
     fun isUnityAdsConfigured(): Boolean =
         UNITY_GAME_ID.isConfiguredValue("your-unity-game-id", "placeholder", "14851") &&

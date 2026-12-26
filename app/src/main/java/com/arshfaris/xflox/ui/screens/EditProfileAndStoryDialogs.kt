@@ -44,6 +44,10 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,12 +95,14 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.ads.AdManager
 import com.arshfaris.xflox.data.MusicAttachment
+import com.arshfaris.xflox.data.OnlineMusicService
 import com.arshfaris.xflox.data.findActivity
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.bakeColorFilterToJpeg
+import com.arshfaris.xflox.ui.components.AnimatedMusicSticker
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.HeartUserAvatar
@@ -380,9 +386,12 @@ fun EditProfileDialog(
                         viewModel.checkUsernameAvailability(cleaned)
                     },
                     label = { Text("Username") },
-                    prefix = { Text("@", color = NeonMagenta) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = NeonMagenta)
+                    supportingText = {
+                        Text(
+                            text = "Letters, numbers, underscores (_) and periods (.)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
                     },
                     singleLine = true,
                     modifier = Modifier
@@ -406,7 +415,7 @@ fun EditProfileDialog(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = NeonMint, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "@$username is available",
+                                text = "$username is available",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonMint
                             )
@@ -419,7 +428,7 @@ fun EditProfileDialog(
                         ) {
                             Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = NeonDanger, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "@$username is already taken",
+                                text = "$username is already taken",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonDanger
                             )
@@ -637,7 +646,8 @@ fun EditProfileDialog(
 @Composable
 fun StoryCreatorDialog(
     viewModel: XfloxViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenArCamera: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -645,6 +655,7 @@ fun StoryCreatorDialog(
 
     var mediaUri by remember { mutableStateOf<Uri?>(null) }
     var isVideo by remember { mutableStateOf(false) }
+    var publishAsReel by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var storyAudience by remember { mutableStateOf("PUBLIC") }
@@ -743,6 +754,23 @@ fun StoryCreatorDialog(
                     }
                 }
 
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenArCamera()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("story_open_ar_camera_studio"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta)))
+                ) {
+                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open In-App AR Camera Studio", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+
                 val selected = mediaUri
                 if (selected != null) {
                     GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
@@ -821,6 +849,44 @@ fun StoryCreatorDialog(
                     }
                 }
 
+                if (isVideo) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !publishAsReel,
+                            onClick = { publishAsReel = false },
+                            label = { Text("24h Story") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = GlassSurface,
+                                selectedContainerColor = NeonCyan.copy(alpha = 0.22f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = NeonCyan
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("creator_dest_story")
+                        )
+                        FilterChip(
+                            selected = publishAsReel,
+                            onClick = { publishAsReel = true },
+                            label = { Text("Reel") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = GlassSurface,
+                                selectedContainerColor = NeonMagenta.copy(alpha = 0.24f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = NeonMagenta
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("creator_dest_reel")
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -892,9 +958,11 @@ fun StoryCreatorDialog(
                             tint = if (selectedMusic != null) NeonCyan else NeonMagenta,
                             modifier = Modifier.size(18.dp)
                         )
-                        val musicSummary = selectedMusic?.let { "${it.title} • ${it.artist}" }
+                        val musicSummary = selectedMusic?.let {
+                            "${it.title} • ${it.artist} (${it.clipDurationMs / 1000L}s)"
+                        }
                         Text(
-                            text = musicSummary ?: "Add Music (Gallery / Online)",
+                            text = musicSummary ?: "Add Music (Online / Device)",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (musicSummary != null) Color.White else TextSecondary,
                             maxLines = 1,
@@ -939,15 +1007,25 @@ fun StoryCreatorDialog(
                         } else {
                             selectedFilter.displayName
                         }
-                        viewModel.publishStory(
-                            mediaUri = finalUri,
-                            isVideo = isVideo,
-                            caption = caption,
-                            filterName = publishFilter,
-                            audience = storyAudience,
-                            music = selectedMusic,
-                            onComplete = onDismiss
-                        )
+                        if (publishAsReel && isVideo) {
+                            viewModel.uploadAndPublishReel(
+                                videoUri = finalUri,
+                                caption = caption,
+                                filterName = publishFilter,
+                                music = selectedMusic,
+                                onComplete = onDismiss
+                            )
+                        } else {
+                            viewModel.publishStory(
+                                mediaUri = finalUri,
+                                isVideo = isVideo,
+                                caption = caption,
+                                filterName = publishFilter,
+                                audience = storyAudience,
+                                music = selectedMusic,
+                                onComplete = onDismiss
+                            )
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
@@ -965,7 +1043,11 @@ fun StoryCreatorDialog(
                     if (isBusy) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     } else {
-                        Text("Publish Story", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (publishAsReel && isVideo) "Publish Reel" else "Publish Story",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -989,9 +1071,25 @@ fun StoryCreatorDialog(
 @Composable
 fun StoryViewerDialog(
     story: StoryItem,
+    currentUserId: String = "",
+    allUsers: List<UserProfile> = emptyList(),
+    onViewed: (StoryItem) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var showViewersSheet by remember(story.id) { mutableStateOf(false) }
+
+    LaunchedEffect(story.id) {
+        onViewed(story)
+    }
+
+    val isAuthor = currentUserId.isNotBlank() && story.authorUid == currentUserId
+    val viewerProfiles = remember(story.viewers, allUsers) {
+        val byUid = allUsers.associateBy { it.uid }
+        story.viewers.entries
+            .sortedByDescending { it.value }
+            .map { (uid, ts) -> byUid[uid] to Pair(uid, ts) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1004,10 +1102,16 @@ fun StoryViewerDialog(
         ) {
             val hasMusic = story.musicUrl.isNotBlank()
             if (hasMusic) {
-                val musicPlayer = remember(story.musicUrl) {
+                val musicPlayer = remember(story.musicUrl, story.musicStartMs, story.musicDurationMs) {
                     com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
                         repeatMode = Player.REPEAT_MODE_ONE
-                        setMediaItem(MediaItem.fromUri(story.musicUrl))
+                        setMediaItem(
+                            OnlineMusicService.buildClippedMediaItem(
+                                url = story.musicUrl,
+                                startMs = story.musicStartMs,
+                                clipDurationMs = story.musicDurationMs
+                            )
+                        )
                         prepare()
                         playWhenReady = true
                     }
@@ -1125,34 +1229,12 @@ fun StoryViewerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (hasMusic) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.68f),
-                        border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta)))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = "Playing music",
-                                tint = NeonCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = listOfNotNull(
-                                    story.musicTitle.ifBlank { "Story Soundtrack" },
-                                    story.musicArtist.takeIf { it.isNotBlank() }
-                                ).joinToString(" • "),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    AnimatedMusicSticker(
+                        title = story.musicTitle.ifBlank { "Story Soundtrack" },
+                        artist = story.musicArtist,
+                        artworkUrl = story.musicArtworkUrl,
+                        isPlaying = true
+                    )
                 }
 
                 if (story.caption.isNotBlank()) {
@@ -1165,8 +1247,107 @@ fun StoryViewerDialog(
                         )
                     }
                 }
+
+                if (isAuthor) {
+                    Surface(
+                        onClick = { showViewersSheet = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("story_viewers_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = "Story viewers",
+                                tint = NeonCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "${story.viewers.size} viewer${if (story.viewers.size == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showViewersSheet) {
+        AlertDialog(
+            onDismissRequest = { showViewersSheet = false },
+            containerColor = GlassSurfaceElevated,
+            title = {
+                Text(
+                    text = "Story Viewers (${viewerProfiles.size})",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (viewerProfiles.isEmpty()) {
+                    Text(
+                        text = "No views yet. Once someone views your story, they'll appear here.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        lazyListItems(viewerProfiles, key = { it.second.first }) { (profile, pair) ->
+                            val (uid, _) = pair
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = profile?.photoUrl.orEmpty(),
+                                    displayName = profile?.displayName ?: uid.take(8),
+                                    size = 38.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = profile?.displayName?.ifBlank { profile.handle } ?: uid.take(10),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = profile?.handle?.ifBlank { profile.shortCode } ?: "Xflox user",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NeonCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showViewersSheet = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close", color = NeonCyan)
+                }
+            }
+        )
     }
 }
 

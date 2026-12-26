@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -74,6 +75,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -119,6 +122,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.arshfaris.xflox.ads.AdManager
+import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.data.findActivity
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
 import com.arshfaris.xflox.media.DevicePerformanceProfile
@@ -133,6 +137,7 @@ import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.sync.NetworkGenerationTier
 import com.arshfaris.xflox.sync.StreamingProfile
+import com.arshfaris.xflox.ui.components.AnimatedMusicSticker
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
 import com.arshfaris.xflox.ui.components.DEFAULT_REACTION_EMOJIS
@@ -141,6 +146,7 @@ import com.arshfaris.xflox.ui.components.EmojiRainOverlay
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.MxGestureHudPill
 import com.arshfaris.xflox.ui.components.PocketBlackoutOverlay
 import com.arshfaris.xflox.ui.components.ReactionPickerStrip
@@ -203,12 +209,19 @@ fun ReelsScreen(
     var showUploadChoiceDialog by remember { mutableStateOf(false) }
     var pendingGalleryVideoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingGalleryCaption by remember { mutableStateOf("") }
+    var pendingGalleryFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
+    var pendingGalleryMusic by remember { mutableStateOf<MusicAttachment?>(null) }
+    var pendingGalleryAsStory by remember { mutableStateOf(false) }
+    var showGalleryMusicPicker by remember { mutableStateOf(false) }
 
     val galleryReelPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { pickedUri ->
         if (pickedUri != null) {
             pendingGalleryCaption = ""
+            pendingGalleryFilter = CameraFilterPreset.ORIGINAL
+            pendingGalleryMusic = null
+            pendingGalleryAsStory = false
             pendingGalleryVideoUri = pickedUri
         }
     }
@@ -934,14 +947,119 @@ fun ReelsScreen(
         AlertDialog(
             onDismissRequest = { if (!isUploadingReel) pendingGalleryVideoUri = null },
             containerColor = GlassSurfaceElevated,
-            title = { Text("Publish Reel to Feed", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = if (pendingGalleryAsStory) "Post Gallery Video as Story" else "Publish Reel",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Your video will be uploaded to Firebase Storage and immediately appear in Reels.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NeonCyan
-                    )
+                    // Unified Destination Switch: Reel vs 24h Story
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !pendingGalleryAsStory,
+                            onClick = { pendingGalleryAsStory = false },
+                            label = { Text("Reel") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = GlassSurface,
+                                selectedContainerColor = NeonCyan.copy(alpha = 0.24f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = NeonCyan
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("gallery_dest_reel")
+                        )
+                        FilterChip(
+                            selected = pendingGalleryAsStory,
+                            onClick = { pendingGalleryAsStory = true },
+                            label = { Text("24h Story") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = GlassSurface,
+                                selectedContainerColor = NeonMagenta.copy(alpha = 0.24f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = NeonMagenta
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("gallery_dest_story")
+                        )
+                    }
+
+                    // Filter Selector Chips
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(CameraFilterPreset.entries, key = { it.name }) { preset ->
+                            FilterChip(
+                                selected = pendingGalleryFilter == preset,
+                                onClick = { pendingGalleryFilter = preset },
+                                label = { Text(preset.displayName, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = GlassSurface,
+                                    selectedContainerColor = preset.glowAccent.copy(alpha = 0.25f),
+                                    labelColor = TextSecondary,
+                                    selectedLabelColor = preset.glowAccent
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    // Add Music Button (Online API + Device MP3 + 15–30s Trimmer)
+                    Surface(
+                        onClick = { showGalleryMusicPicker = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (pendingGalleryMusic != null) NeonMagenta.copy(alpha = 0.18f) else GlassSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (pendingGalleryMusic != null) NeonCyan else GlassBorderLight
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("gallery_reel_add_music_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "Add Music",
+                                tint = if (pendingGalleryMusic != null) NeonCyan else NeonMagenta,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val musicLabel = pendingGalleryMusic?.let {
+                                "${it.title} • ${it.artist} (${it.clipDurationMs / 1000L}s)"
+                            }
+                            Text(
+                                text = musicLabel ?: "Add Music (Online / Device)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (musicLabel != null) Color.White else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pendingGalleryMusic != null) {
+                                IconButton(
+                                    onClick = { pendingGalleryMusic = null },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove music", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = pendingGalleryCaption,
                         onValueChange = { pendingGalleryCaption = it.take(220) },
@@ -972,7 +1090,7 @@ fun ReelsScreen(
                                 color = NeonCyan
                             )
                             Text(
-                                text = "Uploading video to Firebase Storage...",
+                                text = if (pendingGalleryAsStory) "Uploading Story..." else "Uploading Reel...",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonMint
                             )
@@ -984,12 +1102,29 @@ fun ReelsScreen(
                 Button(
                     enabled = !isUploadingReel,
                     onClick = {
-                        viewModel.uploadAndPublishReel(
-                            videoUri = pickedGalleryUri,
-                            caption = pendingGalleryCaption
-                        ) {
-                            pendingGalleryVideoUri = null
-                            pendingGalleryCaption = ""
+                        if (pendingGalleryAsStory) {
+                            viewModel.publishStory(
+                                mediaUri = pickedGalleryUri,
+                                isVideo = true,
+                                caption = pendingGalleryCaption,
+                                filterName = pendingGalleryFilter.displayName,
+                                music = pendingGalleryMusic
+                            ) {
+                                pendingGalleryVideoUri = null
+                                pendingGalleryCaption = ""
+                                pendingGalleryMusic = null
+                            }
+                        } else {
+                            viewModel.uploadAndPublishReel(
+                                videoUri = pickedGalleryUri,
+                                caption = pendingGalleryCaption,
+                                filterName = pendingGalleryFilter.displayName,
+                                music = pendingGalleryMusic
+                            ) {
+                                pendingGalleryVideoUri = null
+                                pendingGalleryCaption = ""
+                                pendingGalleryMusic = null
+                            }
                         }
                     },
                     modifier = Modifier
@@ -999,7 +1134,11 @@ fun ReelsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
                 ) {
                     Text(
-                        text = if (isUploadingReel) "Uploading..." else "Publish Reel",
+                        text = when {
+                            isUploadingReel -> "Uploading..."
+                            pendingGalleryAsStory -> "Publish Story"
+                            else -> "Publish Reel"
+                        },
                         color = Color.Black,
                         fontWeight = FontWeight.Bold
                     )
@@ -1014,6 +1153,14 @@ fun ReelsScreen(
                     Text("Cancel", color = TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showGalleryMusicPicker) {
+        MusicPickerDialog(
+            currentMusic = pendingGalleryMusic,
+            onSelectMusic = { pendingGalleryMusic = it },
+            onDismiss = { showGalleryMusicPicker = false }
         )
     }
 }
@@ -1166,8 +1313,13 @@ private fun ReelVideoPage(
                 )
             }
 
-            LaunchedEffect(pooledAudio, reel.musicUrl) {
-                pooledAudio?.prepareMedia(url = reel.musicUrl, volume = 1f)
+            LaunchedEffect(pooledAudio, reel.musicUrl, reel.musicStartMs, reel.musicDurationMs) {
+                pooledAudio?.prepareMedia(
+                    url = reel.musicUrl,
+                    volume = 1f,
+                    startMs = reel.musicStartMs,
+                    clipDurationMs = reel.musicDurationMs
+                )
             }
 
             // Long-press 2x speed control
@@ -1391,37 +1543,12 @@ private fun ReelVideoPage(
                             }
 
                             if (hasMusic) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xCC080D1B),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta))
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MusicNote,
-                                            contentDescription = "Reel audio",
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = listOfNotNull(
-                                                reel.musicTitle.ifBlank { "Original Music" },
-                                                reel.musicArtist.takeIf { it.isNotBlank() }
-                                            ).joinToString(" • "),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                AnimatedMusicSticker(
+                                    title = reel.musicTitle.ifBlank { "Original Music" },
+                                    artist = reel.musicArtist,
+                                    artworkUrl = reel.musicArtworkUrl,
+                                    isPlaying = isActive && !effectivePaused
+                                )
                             }
                         }
                     }

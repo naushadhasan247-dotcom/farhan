@@ -116,16 +116,27 @@ object DevicePerformanceOptimizer {
 
     /**
      * Creates a memory-bounded ExoPlayer tuned to the current device RAM tier
-     * and network tier, avoiding oversized default 50-second native buffers.
+     * and network tier, with cross-protocol redirect support and generous HTTP
+     * timeouts so cloud videos (Cloudinary / Supabase / Firebase) play reliably
+     * on all Android versions and networks.
      */
     @OptIn(UnstableApi::class)
     fun buildExoPlayer(
         context: Context,
         networkTier: NetworkGenerationTier = NetworkGenerationTier.FOUR_G
     ): androidx.media3.exoplayer.ExoPlayer {
-        val deviceProfile = profile(context)
+        val appContext = context.applicationContext
+        val deviceProfile = profile(appContext)
         val loadControl = buildLoadControl(deviceProfile.tier, networkTier)
-        return androidx.media3.exoplayer.ExoPlayer.Builder(context.applicationContext)
+        val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(35_000)
+            .setUserAgent("XFlox-Android")
+        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(appContext, httpFactory)
+        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
+        return androidx.media3.exoplayer.ExoPlayer.Builder(appContext)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .build()
     }

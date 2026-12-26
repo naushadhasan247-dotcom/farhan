@@ -48,7 +48,9 @@ data class TrackedFaceState(
     val eyeDistanceNorm: Float,
     val rollDeg: Float,
     val yawDeg: Float,
-    val mouthOpenRatio: Float
+    val mouthOpenRatio: Float,
+    val smilingProb: Float = 0f,
+    val eyesOpenProb: Float = 1f
 )
 
 /**
@@ -96,7 +98,7 @@ class FaceArEngine(
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .setMinFaceSize(0.14f)
             .enableTracking()
             .build()
@@ -373,7 +375,13 @@ class FaceArEngine(
                 eyeDistanceNorm = (eyeDistPx / wf).coerceIn(0.04f, 0.8f),
                 rollDeg = rollDeg,
                 yawDeg = face.headEulerAngleY,
-                mouthOpenRatio = mouthOpenRatio
+                mouthOpenRatio = mouthOpenRatio,
+                smilingProb = (face.smilingProbability ?: 0f).coerceIn(0f, 1f),
+                eyesOpenProb = listOfNotNull(face.leftEyeOpenProbability, face.rightEyeOpenProbability)
+                    .takeIf { it.isNotEmpty() }
+                    ?.average()
+                    ?.toFloat()
+                    ?.coerceIn(0f, 1f) ?: 1f
             )
         }
 
@@ -416,7 +424,9 @@ class FaceArEngine(
                         eyeDistanceNorm = lerp(match.eyeDistanceNorm, cur.eyeDistanceNorm),
                         rollDeg = lerp(match.rollDeg, cur.rollDeg),
                         yawDeg = lerp(match.yawDeg, cur.yawDeg),
-                        mouthOpenRatio = lerp(match.mouthOpenRatio, cur.mouthOpenRatio)
+                        mouthOpenRatio = lerp(match.mouthOpenRatio, cur.mouthOpenRatio),
+                        smilingProb = lerp(match.smilingProb, cur.smilingProb),
+                        eyesOpenProb = lerp(match.eyesOpenProb, cur.eyesOpenProb)
                     )
                 }
             }

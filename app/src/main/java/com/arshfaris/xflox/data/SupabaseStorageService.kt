@@ -29,6 +29,8 @@ class SupabaseStorageService(private val context: Context) {
         .connectTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     suspend fun uploadMedia(
@@ -38,6 +40,8 @@ class SupabaseStorageService(private val context: Context) {
         extension: String = "jpg"
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
+            var lastError: Throwable? = null
+
             // 1. Primary: Cloudinary for all user reels, vlogs, feed posts, stories & profile photos
             if (AppConfig.isCloudinaryConfigured()) {
                 val cloudinaryResult = uploadToCloudinary(
@@ -49,9 +53,10 @@ class SupabaseStorageService(private val context: Context) {
                 if (cloudinaryResult.isSuccess) {
                     return@withContext cloudinaryResult
                 }
+                lastError = cloudinaryResult.exceptionOrNull()
                 Log.w(
                     "MediaStorage",
-                    "Cloudinary upload fallback triggered: ${cloudinaryResult.exceptionOrNull()?.message}"
+                    "Cloudinary upload fallback triggered: ${lastError?.message}"
                 )
             }
 
@@ -66,6 +71,7 @@ class SupabaseStorageService(private val context: Context) {
                 if (supabaseResult.isSuccess) {
                     return@withContext supabaseResult
                 }
+                lastError = supabaseResult.exceptionOrNull() ?: lastError
                 Log.w(
                     "MediaStorage",
                     "Supabase Storage upload fallback triggered: ${supabaseResult.exceptionOrNull()?.message}"
@@ -84,10 +90,11 @@ class SupabaseStorageService(private val context: Context) {
             if (fbResult != null && fbResult.isSuccess) {
                 return@withContext fbResult
             }
+            lastError = fbResult?.exceptionOrNull() ?: lastError
 
             Result.failure(
-                IllegalStateException(
-                    "Cloudinary media upload is not configured yet. Set CLOUDINARY_CLOUD_NAME and CLOUDINARY_UPLOAD_PRESET in AI Studio Secrets."
+                lastError ?: IllegalStateException(
+                    "Media upload failed. Check your internet connection and storage configuration."
                 )
             )
         } catch (e: CancellationException) {

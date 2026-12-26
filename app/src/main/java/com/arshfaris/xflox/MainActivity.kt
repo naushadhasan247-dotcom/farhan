@@ -511,6 +511,10 @@ fun XfloxAppRoot(
                                 verified = true
                             )
                         }
+                        runCatching {
+                            com.arshfaris.xflox.security.AntiHackSecurityManager(context.applicationContext)
+                                .evaluateDeviceLogin(markedSession)
+                        }
                         isSavingFaceVerification = false
                         pendingFaceVerifySession = null
                         supabaseSession = markedSession
@@ -667,6 +671,53 @@ private fun AuthenticatedXfloxShell(
         }
     }
 
+    // Bank-Grade Anti-Hack Security Shield live session & new-device approval monitor
+    val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context) }
+    val currentDeviceId = remember(securityManager) { securityManager.getCurrentDeviceInfo().deviceId }
+    val shieldState by remember(securityManager, sessionUserId) {
+        securityManager.observeSecurityShield(sessionUserId)
+    }.collectAsStateWithLifecycle(initialValue = com.arshfaris.xflox.security.SecurityShieldState())
+    var dismissedApprovalIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(shieldState.isAccountFrozen, shieldState.sessionRevokedAfterMs) {
+        val loginAt = securityManager.getSessionLoginTimestamp(sessionUserId)
+        val revokedRemotely = loginAt > 0L && shieldState.sessionRevokedAfterMs > loginAt
+        if (shieldState.isAccountFrozen || revokedRemotely) {
+            onForceBannedLogout(
+                com.arshfaris.xflox.security.AntiHackSecurityManager.ACCOUNT_FROZEN_MESSAGE
+            )
+        }
+    }
+
+    val isThisTrustedDevice = shieldState.trustedDevices.any { it.deviceId == currentDeviceId }
+    val incomingApproval = if (isThisTrustedDevice) {
+        shieldState.pendingApprovals.firstOrNull {
+            it.deviceId != currentDeviceId && it.id !in dismissedApprovalIds
+        }
+    } else null
+    if (incomingApproval != null) {
+        com.arshfaris.xflox.ui.screens.IncomingDeviceApprovalAlertDialog(
+            request = incomingApproval,
+            onApprove = {
+                dismissedApprovalIds = dismissedApprovalIds + incomingApproval.id
+                shellUpdateScope.launch {
+                    securityManager.approveDeviceLogin(sessionUserId, incomingApproval)
+                    viewModel.postStatusMessage("Approved login from ${incomingApproval.deviceName}")
+                }
+            },
+            onDeny = {
+                dismissedApprovalIds = dismissedApprovalIds + incomingApproval.id
+                shellUpdateScope.launch {
+                    securityManager.denyDeviceLogin(sessionUserId, incomingApproval)
+                    viewModel.postStatusMessage("Blocked login from ${incomingApproval.deviceName}")
+                }
+            },
+            onDismiss = {
+                dismissedApprovalIds = dismissedApprovalIds + incomingApproval.id
+            }
+        )
+    }
+
     var showAdminFromUpdateGate by remember { mutableStateOf(false) }
     var shellRecheckTick by remember { mutableIntStateOf(0) }
     var shellResolvedUpdate by remember { mutableStateOf(initialUpdateConfig) }
@@ -713,7 +764,7 @@ private fun AuthenticatedXfloxShell(
         }
 
     if (activeShellUpdateConfig != null) {
-        if (showAdminFromUpdateGate && (isAdminUser || AppConfig.isAdminEmail(initialEmail))) {
+        if (showAdminFromUpdateGate && isAdminUser) {
             AdminControlCenterDialog(
                 viewModel = viewModel,
                 onDismiss = { showAdminFromUpdateGate = false }
@@ -722,7 +773,7 @@ private fun AuthenticatedXfloxShell(
             ForceUpdateGateScreen(
                 config = activeShellUpdateConfig,
                 isCheckingPlayUpdate = shellCheckingUpdate,
-                isAdminUser = isAdminUser || AppConfig.isAdminEmail(initialEmail),
+                isAdminUser = isAdminUser,
                 onCheckPlayAndInstall = {
                     InAppUpdateManagerHelper.checkAndTriggerImmediatePlayUpdate(
                         context = context,

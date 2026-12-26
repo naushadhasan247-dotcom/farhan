@@ -144,6 +144,52 @@ class SupabaseAuthService {
             _authStateEvents.value = event
         }
 
+        /**
+         * Preserves the user's chosen username characters (lowercase letters, digits, '.' and '_').
+         */
+        fun sanitizeUsername(raw: String): String {
+            return raw.trim()
+                .removePrefix("@")
+                .lowercase()
+                .replace(Regex("[^a-z0-9._]"), "")
+                .replace(Regex("\\.{2,}"), ".")
+                .trim('.')
+                .take(24)
+        }
+
+        /**
+         * Generates a clean, unique default username for Google Sign-In accounts
+         * combining the display name and Gmail prefix with a deterministic numeric suffix.
+         */
+        fun generateDefaultUsernameFromGoogle(
+            fullName: String,
+            email: String,
+            uniqueSeed: String
+        ): String {
+            val namePart = fullName.lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+                .take(10)
+            val emailPrefix = email.substringBefore("@")
+                .lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+                .take(8)
+            val combinedBase = when {
+                namePart.isNotBlank() && emailPrefix.isNotBlank() -> {
+                    if (emailPrefix.startsWith(namePart) || namePart.startsWith(emailPrefix)) {
+                        if (namePart.length >= emailPrefix.length) namePart else emailPrefix
+                    } else {
+                        "${namePart.take(7)}_${emailPrefix.take(5)}"
+                    }
+                }
+                namePart.isNotBlank() -> namePart
+                emailPrefix.isNotBlank() -> emailPrefix
+                else -> "xfloxuser"
+            }
+            val seedSource = uniqueSeed.ifBlank { "${fullName}_${email}" }
+            val suffix = (kotlin.math.abs(seedSource.hashCode()) % 9000) + 1000
+            return "${combinedBase}_$suffix".take(24)
+        }
+
         private val EMAIL_REGEX = Regex(
             "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
         )
@@ -426,7 +472,7 @@ class SupabaseAuthService {
         try {
             val cleanEmail = validateRealEmail(email)
             val cleanName = fullName.trim()
-            val cleanUsername = username.trim().removePrefix("@").lowercase()
+            val cleanUsername = sanitizeUsername(username)
 
             require(cleanName.isNotBlank()) { "Please enter your full name." }
             require(cleanUsername.length >= 3) { "Username must be at least 3 characters." }
@@ -970,7 +1016,7 @@ class SupabaseAuthService {
             val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
             val encodedUid = URLEncoder.encode(userId.trim(), "UTF-8")
             val request = Request.Builder()
-                .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid&select=is_banned,is_suspended&limit=1")
+                .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid&select=is_banned,is_suspended,is_admin&limit=1")
                 .get()
                 .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
                 .addHeader("Authorization", "Bearer $accessToken")
@@ -982,6 +1028,7 @@ class SupabaseAuthService {
                 val arr = org.json.JSONArray(raw)
                 if (arr.length() == 0) return@use false
                 val row = arr.getJSONObject(0)
+                if (row.optBoolean("is_admin", false)) return@use false
                 row.optBoolean("is_banned", false) || row.optBoolean("is_suspended", false)
             }
         }.getOrDefault(false)
@@ -998,27 +1045,86 @@ class SupabaseAuthService {
                 return@withContext Result.success(Unit)
             }
             val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-            val cleanUsername = session.username.removePrefix("@").lowercase()
-                .replace(Regex("[^a-z0-9._]"), "")
-                .ifBlank { session.email.substringBefore("@").lowercase() }
-            val bodyJson = JSONObject().apply {
-                put("id", session.userId)
-                put("email", session.email)
-                put("display_name", session.fullName)
-                put("username", cleanUsername)
-                put("photo_url", photoUrl)
-                put("bio", bio)
-                put("face_verified", faceVerified)
-                put("updated_at", System.currentTimeMillis())
-            }
-            val request = Request.Builder()
-                .url("$baseUrl/rest/v1/profiles")
-                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            val encodedUid = URLEncoder.encode(session.userId.trim(), "UTF-8")
+            val checkRequest = Request.Builder()
+                .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid&select=id,photo_url,username,display_name&limit=1")
+                .get()
                 .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
                 .addHeader("Authorization", "Bearer ${session.accessToken}")
-                .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
-                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "application/json")
                 .build()
+
+            var rowExists = false
+            var existingPhotoUrl = ""
+            var existingUsername = ""
+            var existingDisplayName = ""
+            client.newCall(checkRequest).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+                    if (arr.length() > 0) {
+                        val row = arr.getJSONObject(0)
+                        rowExists = true
+                        existingPhotoUrl = row.optString("photo_url").takeUnless { it.equals("null", true) }.orEmpty()
+                        existingUsername = row.optString("username").takeUnless { it.equals("null", true) }.orEmpty()
+                        existingDisplayName = row.optString("display_name").takeUnless { it.equals("null", true) }.orEmpty()
+                    }
+                }
+            }
+
+            val cleanUsername = sanitizeUsername(session.username)
+                .ifBlank {
+                    generateDefaultUsernameFromGoogle(
+                        fullName = session.fullName,
+                        email = session.email,
+                        uniqueSeed = session.userId
+                    )
+                }
+
+            val request = if (rowExists) {
+                // Never overwrite user-edited username, display_name, bio, or existing avatar on re-login.
+                val patchJson = JSONObject().apply {
+                    put("updated_at", System.currentTimeMillis())
+                    if (existingDisplayName.isBlank() && session.fullName.isNotBlank()) {
+                        put("display_name", session.fullName)
+                    }
+                    if (existingUsername.isBlank()) {
+                        put("username", cleanUsername)
+                    }
+                    if (existingPhotoUrl.isBlank() && photoUrl.isNotBlank()) {
+                        put("photo_url", photoUrl)
+                    }
+                    if (faceVerified) {
+                        put("face_verified", true)
+                    }
+                }
+                Request.Builder()
+                    .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid")
+                    .patch(patchJson.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Prefer", "return=minimal")
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+            } else {
+                val bodyJson = JSONObject().apply {
+                    put("id", session.userId)
+                    put("email", session.email)
+                    put("display_name", session.fullName)
+                    put("username", cleanUsername)
+                    put("photo_url", photoUrl)
+                    put("bio", bio)
+                    put("face_verified", faceVerified)
+                    put("updated_at", System.currentTimeMillis())
+                }
+                Request.Builder()
+                    .url("$baseUrl/rest/v1/profiles")
+                    .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Prefer", "resolution=ignore-duplicates,return=minimal")
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+            }
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -1059,9 +1165,16 @@ class SupabaseAuthService {
         val fullName = meta?.optString("full_name")?.takeIf { it.isNotBlank() }
             ?: meta?.optString("name")?.takeIf { it.isNotBlank() }
             ?: email.substringBefore("@")
-        val username = meta?.optString("username")?.takeIf { it.isNotBlank() }
-            ?: fullName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14)
-                .ifBlank { email.substringBefore("@") }
+        val explicitUsername = meta?.optString("username")
+            ?.takeUnless { it.equals("null", ignoreCase = true) }
+            ?.let { sanitizeUsername(it) }
+            ?.takeIf { it.isNotBlank() }
+        val username = explicitUsername
+            ?: generateDefaultUsernameFromGoogle(
+                fullName = fullName,
+                email = email,
+                uniqueSeed = uid
+            )
         val avatarUrl = meta?.optString("avatar_url")?.takeIf { it.isNotBlank() }
             ?: meta?.optString("picture")?.takeIf { it.isNotBlank() }.orEmpty()
         val emailConfirmed = userObj?.optString("email_confirmed_at")?.isNotBlank() == true ||

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -281,7 +283,7 @@ fun HomeScreen(
                 .navigationBarsPadding()
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // 1. HEADER: Electric Neon "XFlox" Logo | Search, Notifications & Online-Ring Avatar
@@ -588,23 +590,10 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Full-bleed Hyper-Immersive Visual Wave Showcase Card (no empty dark box!)
-                item(key = "hero_showcase_wave_card") {
-                    HeroShowcaseWaveCard(
-                        currentUser = currentUser,
-                        wavePhase = wavePhase,
+                item(key = "real_feed_empty_state") {
+                    RealFeedEmptyStateCard(
                         onCreatePost = onOpenCreate,
-                        onOpenReels = onOpenReels,
-                        onShareApp = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "Check out my feed on X Flox!")
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(shareIntent, "Share X Flox"))
-                            }
-                        },
-                        onOpenProfile = onOpenProfile
+                        onOpenReels = onOpenReels
                     )
                 }
             }
@@ -717,7 +706,8 @@ fun HomeScreen(
     if (showStoryCreator) {
         StoryCreatorDialog(
             viewModel = viewModel,
-            onDismiss = { showStoryCreator = false }
+            onDismiss = { showStoryCreator = false },
+            onOpenArCamera = onOpenCreate
         )
     }
 
@@ -725,6 +715,9 @@ fun HomeScreen(
     if (activeStory != null) {
         StoryViewerDialog(
             story = activeStory,
+            currentUserId = currentUser.uid.ifBlank { viewModel.currentUserId },
+            allUsers = allUsers,
+            onViewed = { viewModel.recordStoryView(it) },
             onDismiss = { viewingStory = null }
         )
     }
@@ -1442,233 +1435,98 @@ private fun HeroEdgeSwirlsCanvas(
 }
 
 @Composable
-private fun HeroShowcaseWaveCard(
-    currentUser: UserProfile,
-    wavePhase: Float,
+private fun RealFeedEmptyStateCard(
     onCreatePost: () -> Unit,
-    onOpenReels: () -> Unit,
-    onShareApp: () -> Unit,
-    onOpenProfile: () -> Unit
+    onOpenReels: () -> Unit
 ) {
-    val handle = currentUser.handle.ifBlank {
-        if (currentUser.displayName.isNotBlank()) "@" + currentUser.displayName.lowercase().replace(" ", "_") else "@xflox"
-    }
-
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("hero_showcase_wave_card")
+            .padding(horizontal = 14.dp)
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(24.dp),
+                ambientColor = CyberCyan.copy(alpha = 0.24f),
+                spotColor = CyberMagenta.copy(alpha = 0.24f)
+            )
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xDE13192C), Color(0xEE0B101E), Color(0xF5080C18))
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(CyberCyan.copy(alpha = 0.5f), CyberMagenta.copy(alpha = 0.5f))
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .padding(horizontal = 20.dp, vertical = 26.dp)
+            .testTag("real_feed_empty_state_card"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HeroEdgeSwirlsCanvas(
-            wavePhase = wavePhase,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(430.dp)
-                .align(Alignment.Center)
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = "Real-time feed ready",
+            tint = CyberCyan,
+            modifier = Modifier.size(34.dp)
         )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .shadow(
-                    elevation = 22.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    ambientColor = CyberCyan.copy(alpha = 0.32f),
-                    spotColor = CyberMagenta.copy(alpha = 0.32f)
-                )
-                .clip(RoundedCornerShape(26.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xDE13192C), Color(0xEE0B101E), Color(0xF5080C18))
-                    )
-                )
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            CyberCyan.copy(alpha = 0.65f),
-                            Color.White.copy(alpha = 0.28f),
-                            CyberViolet.copy(alpha = 0.52f),
-                            CyberMagenta.copy(alpha = 0.65f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(26.dp)
-                )
+        Text(
+            text = "No Posts Yet",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Posts uploaded by real users appear here live in real time. Share the first photo or video!",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFA9B7D0),
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Top Header Inside Card
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenProfile)
-                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .border(1.6.dp, Brush.linearGradient(listOf(CyberCyan, CyberMagenta)), CircleShape)
-                        .padding(2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    UserAvatar(photoUrl = currentUser.photoUrl, displayName = currentUser.displayName.ifBlank { "X" }, size = 34.dp)
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = handle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Verified",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Text(
-                        text = "Just now",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = Color(0xFF9EB0CC)
-                    )
-                }
-
-                IconButton(onClick = onOpenProfile) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "Profile options",
-                        tint = Color(0xFFDCE6F7),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            // Rounded Media Window Inside Card
-            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .height(292.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF0A0F1A))
-                    .border(
-                        width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(18.dp)
-                    )
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(CyberMagenta, Color(0xFFFF3B6B))))
+                    .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onCreatePost)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("hero_create_post_button")
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_xflox_hero_wave_1797700919007),
-                    contentDescription = "XFlox cyberpunk hero wave",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                Icon(Icons.Rounded.Add, contentDescription = "Create post", tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Create Post",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
                 )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomStart)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xB8060A14), Color(0xEB04070F))
-                            )
-                        )
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = formatCaptionWithHashtags(
-                            "Night rides with the squad. Pure adrenaline. #XFlox #neon #tokyo #drift",
-                            CyberCyan
-                        ),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, lineHeight = 19.sp),
-                        color = Color.White,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
-
-            // Colorful 3D Glass Action Bar Inside Card
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(CyberCyan.copy(alpha = 0.24f), CyberIndigo.copy(alpha = 0.24f))))
+                    .border(1.dp, CyberCyan.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenReels)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("hero_watch_reels_button")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.horizontalGradient(listOf(CyberMagenta, Color(0xFFFF3B6B))))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onCreatePost)
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                        .testTag("hero_create_post_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Create post", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Post",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.horizontalGradient(listOf(CyberCyan.copy(alpha = 0.28f), CyberIndigo.copy(alpha = 0.28f))))
-                        .border(1.dp, CyberCyan.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenReels)
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                        .testTag("hero_watch_reels_button")
-                ) {
-                    Icon(Icons.Rounded.PlayCircleOutline, contentDescription = "Watch reels", tint = CyberCyan, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Reels",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = CyberCyan
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(listOf(CyberViolet.copy(alpha = 0.25f), Color(0xCC11172A))))
-                        .border(1.dp, CyberViolet.copy(alpha = 0.52f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onShareApp)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Share X Flox", tint = Color(0xFFEAF1FC), modifier = Modifier.size(16.dp))
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(listOf(CyberCyan.copy(alpha = 0.18f), Color(0xCC11172A))))
-                        .border(1.dp, CyberCyan.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenProfile)
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.BookmarkBorder, contentDescription = "Saved collections", tint = Color(0xFFEAF1FC), modifier = Modifier.size(17.dp))
-                }
+                Icon(Icons.Rounded.PlayCircleOutline, contentDescription = "Watch reels", tint = CyberCyan, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Reels",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = CyberCyan
+                )
             }
         }
     }
@@ -1690,8 +1548,8 @@ private fun HyperImmersiveWavePostCard(
     onMediaClick: () -> Unit
 ) {
     val preset = CameraFilterPreset.fromName(post.filterName)
-    val handleText = post.authorHandle.ifBlank {
-        "@" + post.authorName.lowercase().replace(" ", "_")
+    val handleText = post.authorHandle.trim().removePrefix("@").ifBlank {
+        post.authorName.ifBlank { "user" }
     }
     val timeAgo = remember(post.createdAt) { formatRelativeTime(post.createdAt) }
 
@@ -2283,7 +2141,7 @@ private fun UserConnectionCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${user.handle.ifBlank { user.shortCode }} • ${com.arshfaris.xflox.model.formatCompactCount(totalFollowers)} followers",
+                    text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${com.arshfaris.xflox.model.formatCompactCount(totalFollowers)} followers",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyberCyan,
                     maxLines = 1,

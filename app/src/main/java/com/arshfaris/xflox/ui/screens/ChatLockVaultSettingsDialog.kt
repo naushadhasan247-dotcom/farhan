@@ -65,6 +65,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.SecurityQuestionRecord
 import com.arshfaris.xflox.model.VaultPresetQuestions
+import com.arshfaris.xflox.security.OwnerFaceRegistrationDialog
+import com.arshfaris.xflox.security.OwnerFaceTemplateStore
+import com.arshfaris.xflox.security.OwnerGripGestureStore
+import com.arshfaris.xflox.security.OwnerStealthVaultSetupSection
+import com.arshfaris.xflox.security.ProtectScreenFromCapture
 import com.arshfaris.xflox.security.VaultVoiceRecognizer
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -96,8 +101,16 @@ fun ChatLockVaultSettingsDialog(
 ) {
     val context = LocalContext.current
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
     val voiceRecognizer = remember(context) { VaultVoiceRecognizer(context) }
+    val faceStore = remember(context) { OwnerFaceTemplateStore(context) }
+    val faceRevision by OwnerFaceTemplateStore.revision.collectAsStateWithLifecycle()
+    val savedFaceTemplate = remember(faceStore, faceRevision) { faceStore.loadTemplate() }
+    val gripStore = remember(context) { OwnerGripGestureStore(context) }
+    val gripRevision by OwnerGripGestureStore.revision.collectAsStateWithLifecycle()
+    val savedGripProfile = remember(gripStore, gripRevision) { gripStore.loadProfile() }
+    var showOwnerFaceScanner by remember { mutableStateOf(false) }
 
     DisposableEffect(voiceRecognizer) {
         onDispose { voiceRecognizer.stop() }
@@ -134,12 +147,22 @@ fun ChatLockVaultSettingsDialog(
         }
     }
 
+    var pendingFaceScanAfterPerm by remember { mutableStateOf(false) }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        intruderSelfieEnabled = granted
-        if (!granted) {
-            errorMessage = "Camera permission is needed for automatic Intruder Selfie capture"
+        if (pendingFaceScanAfterPerm) {
+            pendingFaceScanAfterPerm = false
+            if (granted) {
+                showOwnerFaceScanner = true
+            } else {
+                errorMessage = "Camera permission is needed to register your owner face"
+            }
+        } else {
+            intruderSelfieEnabled = granted
+            if (!granted) {
+                errorMessage = "Camera permission is needed for automatic Intruder Selfie capture"
+            }
         }
     }
 
@@ -169,14 +192,54 @@ fun ChatLockVaultSettingsDialog(
             }
         },
         text = {
+            ProtectScreenFromCapture(enabled = true)
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Protect private conversations with Fingerprint, Voice Passphrase, Backup PIN, Intruder Selfie capture & Custom Recovery Questions.",
+                    text = "Private chats stay 100% invisible until your registered face & natural grip are recognized, or unlock manually via PIN/Fingerprint/Voice.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
+                )
+
+                OwnerStealthVaultSetupSection(
+                    hasRegisteredFace = savedFaceTemplate != null,
+                    faceSampleCount = savedFaceTemplate?.sampleCount ?: 0,
+                    savedGrip = savedGripProfile,
+                    stealthEnabled = prefs.stealthPrivateChatsEnabled,
+                    flatTableAutoHideEnabled = prefs.flatTableAutoHideEnabled,
+                    wristFlickEnabled = prefs.wristFlickPrivateRevealEnabled,
+                    onRegisterFaceClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            showOwnerFaceScanner = true
+                        } else {
+                            pendingFaceScanAfterPerm = true
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    onDeleteFaceClick = {
+                        faceStore.deleteTemplate()
+                        viewModel.postStatusMessage("Saved owner face removed from device")
+                    },
+                    onSaveGrip = { profile ->
+                        gripStore.saveProfile(profile)
+                        viewModel.postStatusMessage("Natural hand-hold grip saved")
+                    },
+                    onUpdateGripTolerance = { deg ->
+                        gripStore.updateTolerance(deg)
+                    },
+                    onClearGrip = {
+                        gripStore.clearProfile()
+                        viewModel.postStatusMessage("Saved grip cleared")
+                    },
+                    onToggleStealth = { viewModel.setStealthPrivateChatsEnabled(it) },
+                    onToggleFlatTableHide = { viewModel.setFlatTableAutoHideEnabled(it) },
+                    onToggleWristFlick = { viewModel.setWristFlickPrivateRevealEnabled(it) }
                 )
 
                 // Backup Numeric PIN
@@ -606,4 +669,13 @@ fun ChatLockVaultSettingsDialog(
             }
         }
     )
+
+    if (showOwnerFaceScanner) {
+        OwnerFaceRegistrationDialog(
+            onRegistered = {
+                viewModel.postStatusMessage("Owner face registered locally for silent auto-reveal")
+            },
+            onDismiss = { showOwnerFaceScanner = false }
+        )
+    }
 }

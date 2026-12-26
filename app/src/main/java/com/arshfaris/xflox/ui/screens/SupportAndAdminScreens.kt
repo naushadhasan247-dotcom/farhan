@@ -108,213 +108,6 @@ import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.theme.XfloxPrimaryButtonGradient
 import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
 
-@Composable
-fun XaiSupportAssistantDialog(
-    viewModel: XfloxViewModel,
-    onOpenLiveSupport: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val messages by viewModel.xaiMessages.collectAsStateWithLifecycle()
-    val isStreaming by viewModel.xaiStreaming.collectAsStateWithLifecycle()
-    var input by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
-    val quickPrompts = remember {
-        listOf(
-            "How do mutual chats unlock?",
-            "How do HD calls & privacy locks work?",
-            "How do I appeal an account suspension?"
-        )
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        CosmicBackdrop {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .imePadding()
-                    .padding(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan)
-                        Column {
-                            Text(
-                                text = "XAI Support Assistant",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Powered by X Flox Smart Support",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NeonCyan
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("xai_close_button")
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close XAI Assistant", tint = TextPrimary)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(quickPrompts) { prompt ->
-                        AssistChip(
-                            onClick = { viewModel.sendXaiPrompt(prompt) },
-                            label = { Text(prompt, maxLines = 1) },
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = GlassSurface,
-                                labelColor = NeonCyan
-                            ),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (msg.isFromUser) Arrangement.End else Arrangement.Start
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = 310.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        when {
-                                            msg.isError -> NeonDanger.copy(alpha = 0.16f)
-                                            msg.isFromUser -> NeonMagenta.copy(alpha = 0.24f)
-                                            else -> GlassSurface.copy(alpha = 0.85f)
-                                        }
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = when {
-                                            msg.isError -> NeonDanger.copy(alpha = 0.5f)
-                                            msg.isFromUser -> NeonMagenta.copy(alpha = 0.55f)
-                                            else -> NeonCyan.copy(alpha = 0.35f)
-                                        },
-                                        shape = RoundedCornerShape(18.dp)
-                                    )
-                                    .padding(14.dp)
-                            ) {
-                                if (!msg.isFromUser && msg.text.isBlank() && isStreaming) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = NeonCyan,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (msg.isError) NeonDanger else TextPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Button(
-                    onClick = onOpenLiveSupport,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("escalate_live_support_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .background(XfloxPrimaryButtonGradient, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Chat with X Flox Support Team",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = { Text("Ask XAI anything...", color = TextSecondary) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("xai_prompt_input"),
-                        maxLines = 3,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = dialogFieldColors()
-                    )
-                    IconButton(
-                        enabled = input.isNotBlank() && !isStreaming,
-                        onClick = {
-                            val prompt = input
-                            input = ""
-                            viewModel.sendXaiPrompt(prompt)
-                        },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(NeonCyan.copy(alpha = 0.2f))
-                            .testTag("xai_send_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Ask XAI", tint = NeonCyan)
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun LiveSupportChatDialog(
@@ -650,7 +443,7 @@ fun AdminControlCenterDialog(
                                 }
                             }
                             Text(
-                                text = "${com.arshfaris.xflox.config.AppConfig.ADMIN_EMAIL} • Supabase Control",
+                                text = "Admin Role • Live Cloud Control",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NeonCyan,
                                 maxLines = 1,
@@ -804,7 +597,7 @@ fun AdminControlCenterDialog(
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search name, @username, or User ID", color = TextSecondary) },
+                        placeholder = { Text("Search name, username, or User ID", color = TextSecondary) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan) },
                         singleLine = true,
                         modifier = Modifier
@@ -859,8 +652,7 @@ fun AdminControlCenterDialog(
                         } else {
                             items(filteredUsers, key = { it.uid }) { user ->
                                 val activity = adminSnapshot.userActivity[user.uid]
-                                val isOwnerAdmin = com.arshfaris.xflox.config.AppConfig.isAdminEmail(user.email) ||
-                                    user.uid == viewModel.currentUserId
+                                val isOwnerAdmin = user.uid == viewModel.currentUserId
                                 val isUpdatingBan = user.uid in banUpdatingUids
 
                                 GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -882,7 +674,7 @@ fun AdminControlCenterDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "${user.handle.ifBlank { "@user" }} • ID: ${user.shortCode.ifBlank { "XF-${user.uid.take(5).uppercase()}" }}",
+                                                    text = "${user.handle.trim().removePrefix("@").ifBlank { "user" }} • ID: ${user.shortCode.ifBlank { "XF-${user.uid.take(5).uppercase()}" }}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = NeonCyan,
                                                     maxLines = 1,
@@ -1097,7 +889,7 @@ fun AdminControlCenterDialog(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${user.handle.ifBlank { user.shortCode }} • ${user.email.ifBlank { user.uid.take(8) }}",
+                                                text = "${user.handle.trim().removePrefix("@").ifBlank { "user" }} • ID: ${user.shortCode.ifBlank { user.uid.take(8) }}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary,
                                                 maxLines = 1,
@@ -1187,10 +979,10 @@ fun AdminControlCenterDialog(
                                 val blocker = userByUid[pair.blockerUid]
                                 val blocked = userByUid[pair.blockedUid]
                                 val blockerLabel = blocker?.let {
-                                    "${it.displayName} (${it.handle.ifBlank { it.email }})"
+                                    "${it.displayName} (${it.handle.ifBlank { it.shortCode }})"
                                 } ?: pair.blockerUid.take(12)
                                 val blockedLabel = blocked?.let {
-                                    "${it.displayName} (${it.handle.ifBlank { it.email }})"
+                                    "${it.displayName} (${it.handle.ifBlank { it.shortCode }})"
                                 } ?: pair.blockedUid.take(12)
 
                                 GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -1278,7 +1070,7 @@ fun AdminControlCenterDialog(
                                         }
                                     }
                                     Text(
-                                        text = thread.email.ifBlank { "UID: ${thread.userUid}" },
+                                        text = thread.handle.ifBlank { "ID: ${thread.userUid.take(8)}" },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = NeonCyan
                                     )
@@ -1314,7 +1106,7 @@ fun AdminControlCenterDialog(
                                             color = TextPrimary
                                         )
                                         Text(
-                                            text = "${ticket.displayName} • ${ticket.email}",
+                                            text = "${ticket.displayName} • ID: ${ticket.uid.take(8)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonCyan
                                         )
@@ -1638,12 +1430,15 @@ fun SuspendedAccountScreen(
     onSignOut: () -> Unit
 ) {
     var showSupportChat by remember { mutableStateOf(false) }
+    var showXaiDialog by remember { mutableStateOf(false) }
+    var showAppealTicketDialog by remember { mutableStateOf(false) }
 
     CosmicBackdrop {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1675,7 +1470,7 @@ fun SuspendedAccountScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Access to Reels, Discover, and social chats is currently locked. Tap below to message X Flox Admin Support or sign out.",
+                        text = "Access to Reels, Discover, and social chats is currently locked. You can still message X Flox Admin Support, send an appeal ticket, or ask XAI below.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
@@ -1701,8 +1496,36 @@ fun SuspendedAccountScreen(
                         ) {
                             Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = Color.White)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Contact Help & Support", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Chat with Admin Support", color = Color.White, fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showAppealTicketDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("suspended_submit_ticket_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f))
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = NeonCyan)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Send Appeal / Report to Admin", color = NeonCyan, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showXaiDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("suspended_ask_xai_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.6f))
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonMint)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Ask XAI Assistant", color = NeonMint, fontWeight = FontWeight.SemiBold)
                     }
 
                     OutlinedButton(
@@ -1729,6 +1552,87 @@ fun SuspendedAccountScreen(
             threadUid = viewModel.currentUserId,
             titleOverride = "Account Suspension Appeal",
             onDismiss = { showSupportChat = false }
+        )
+    }
+
+    if (showXaiDialog) {
+        XaiSupportAssistantDialog(
+            viewModel = viewModel,
+            onOpenLiveSupport = {
+                showXaiDialog = false
+                showSupportChat = true
+            },
+            onDismiss = { showXaiDialog = false }
+        )
+    }
+
+    if (showAppealTicketDialog) {
+        var subject by remember { mutableStateOf("Account Review Request") }
+        var details by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAppealTicketDialog = false },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Send Info to Admin", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Your report goes straight to X Flox Admin even while your account is suspended.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = subject,
+                        onValueChange = { subject = it },
+                        label = { Text("Subject") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("suspended_ticket_subject_input"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = dialogFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = details,
+                        onValueChange = { details = it },
+                        label = { Text("Describe your issue or appeal") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("suspended_ticket_message_input"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = dialogFieldColors()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = subject.isNotBlank() && details.isNotBlank(),
+                    onClick = {
+                        viewModel.submitSupportTicket(
+                            category = "Suspension Appeal",
+                            subject = subject,
+                            message = details,
+                            onComplete = { showAppealTicketDialog = false }
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("suspended_ticket_submit_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                ) {
+                    Text("Send to Admin", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAppealTicketDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
         )
     }
 }

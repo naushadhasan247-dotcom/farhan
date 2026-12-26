@@ -95,6 +95,11 @@ object ArFaceCanvasRenderer {
                 ArFaceFilter.DEVIL_HORNS -> ArFaceExtendedRenderers.drawDevilHornsFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.FLOWER_CROWN -> ArFaceExtendedRenderers.drawFlowerCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.THUG_LIFE_SHADES -> ArFaceExtendedRenderers.drawPixelThugLifeShadesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.AVIATOR_SHADES -> ArFaceAccessoriesRenderer.drawAviatorShadesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.CUTE_CAT -> ArFaceAccessoriesRenderer.drawCuteCatFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.NEON_CROWN -> ArFaceAccessoriesRenderer.drawNeonCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.PARTY_GLASSES -> ArFaceAccessoriesRenderer.drawPartyGlassesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.NEON_MASK -> ArFaceAccessoriesRenderer.drawNeonFaceMaskFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NONE -> Unit
             }
         }

@@ -102,5 +102,45 @@ enum class ArFaceFilter(
         accentColor = Color(0xFFE2E8F0),
         badgeTop = Color(0xFF334155),
         badgeBottom = Color(0xFF020617)
+    ),
+    AVIATOR_SHADES(
+        displayName = "Sunglasses",
+        shortLabel = "Shades",
+        description = "Sleek mirrored aviator sunglasses with animated lens glare",
+        accentColor = Color(0xFF38BDF8),
+        badgeTop = Color(0xFF0EA5E9),
+        badgeBottom = Color(0xFF0F172A)
+    ),
+    CUTE_CAT(
+        displayName = "Cute Cat Ears",
+        shortLabel = "Cat",
+        description = "Velvet cat ears, twitching whiskers & pink nose",
+        accentColor = Color(0xFFF472B6),
+        badgeTop = Color(0xFFFBCFE8),
+        badgeBottom = Color(0xFF831843)
+    ),
+    NEON_CROWN(
+        displayName = "Neon Crown",
+        shortLabel = "Crown",
+        description = "Glowing electric royal crown with floating prism gems",
+        accentColor = Color(0xFF00F5FF),
+        badgeTop = Color(0xFF22D3EE),
+        badgeBottom = Color(0xFFA21CAF)
+    ),
+    PARTY_GLASSES(
+        displayName = "Party Glasses",
+        shortLabel = "Party",
+        description = "Neon retro disco shutter shades & drifting confetti sparkles",
+        accentColor = Color(0xFFFACC15),
+        badgeTop = Color(0xFFF43F5E),
+        badgeBottom = Color(0xFF7C3AED)
+    ),
+    NEON_MASK(
+        displayName = "Masquerade Mask",
+        shortLabel = "Mask",
+        description = "Sculpted cyber masquerade mask synced to facial expressions",
+        accentColor = Color(0xFFC084FC),
+        badgeTop = Color(0xFFA855F7),
+        badgeBottom = Color(0xFF0F172A)
     )
 }
