@@ -88,6 +88,13 @@ data class XaiMediaReply(
     val mediaTypeConsumed: XaiMediaRequestType = XaiMediaRequestType.CHAT_ONLY
 )
 
+data class AiCalculationResult(
+    val expression: String,
+    val resultText: String,
+    val spokenSummary: String,
+    val explanation: String
+)
+
 class XaiSupportService {
 
     companion object {
@@ -760,6 +767,87 @@ class XaiSupportService {
                     }
                 )
             }
+        }
+    }
+
+    suspend fun solveCalculatorQuery(query: String): Result<AiCalculationResult> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter or speak a calculation first."))
+        }
+        val prompt = """
+            You are a super-accurate smart voice calculator.
+            User query (English, Hindi, or Hinglish): "$cleanQuery"
+            1. Compute the exact mathematical result (supports additions, subtractions, multiplications, divisions, percentages, GST/discounts, quantities/rates, daily hisaab).
+            2. Return ONLY valid JSON (no markdown fences) with these exact 4 string fields:
+               {
+                 "expression": "<clean math formula or summary expression>",
+                 "resultText": "<final concise number/value, e.g. 2,950 or ₹1,450.50>",
+                 "spokenSummary": "<short natural spoken answer in the same language as user query (Hindi/Hinglish/English) telling the total clearly, e.g. Total 2950 rupaye hua or Total is 2950>",
+                 "explanation": "<clear step-by-step calculation breakdown lines to show on screen>"
+               }
+        """.trimIndent()
+
+        val apiKeys = AppConfig.GEMINI_API_KEYS
+        val rawJson = try {
+            if (apiKeys.isNotEmpty()) {
+                callGeminiRestWithKeyFallback(
+                    apiKeys = apiKeys,
+                    models = GEMINI_CHAT_MODEL_CHAIN,
+                    historyPairs = emptyList(),
+                    currentParts = JSONArray().put(JSONObject().put("text", prompt)),
+                    requestImageOutput = false
+                ).first
+            } else {
+                ""
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (restErr: Exception) {
+            try {
+                runWithFallback { model ->
+                    val sb = StringBuilder()
+                    model.startChat().sendMessageStream(prompt).collect { chunk ->
+                        sb.append(chunk.text.orEmpty())
+                    }
+                    sb.toString().trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (fbErr: Exception) {
+                val chosen = if (restErr !is InvalidGeminiApiKeyException) restErr else fbErr
+                return@withContext Result.failure(chosen)
+            }
+        }
+
+        val cleanedJson = rawJson
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val parsed = runCatching {
+            val json = JSONObject(cleanedJson)
+            AiCalculationResult(
+                expression = json.optString("expression").ifBlank { cleanQuery },
+                resultText = json.optString("resultText").trim(),
+                spokenSummary = json.optString("spokenSummary").trim(),
+                explanation = json.optString("explanation").trim()
+            )
+        }.getOrNull()
+
+        if (parsed != null && parsed.resultText.isNotBlank()) {
+            Result.success(parsed)
+        } else if (rawJson.isNotBlank()) {
+            Result.success(
+                AiCalculationResult(
+                    expression = cleanQuery,
+                    resultText = rawJson.lineSequence().firstOrNull()?.take(48).orEmpty(),
+                    spokenSummary = rawJson.take(140),
+                    explanation = rawJson
+                )
+            )
+        } else {
+            Result.failure(IllegalStateException("Unable to solve calculation right now."))
         }
     }
 

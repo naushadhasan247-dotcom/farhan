@@ -32,10 +32,17 @@ object AppConfig {
         get() = resolveGeminiApiKeys()
 
     fun sanitizeGeminiKey(raw: String): String =
-        raw.trim().trim('"', '\'')
+        raw.replace("\r", "")
+            .replace("\n", "")
+            .trim()
+            .trim('"', '\'')
+            .trim()
 
     fun isValidGeminiKey(rawKey: String): Boolean {
         val clean = sanitizeGeminiKey(rawKey)
+        if (clean.equals("null", ignoreCase = true) || clean.equals("undefined", ignoreCase = true)) {
+            return false
+        }
         return clean.isConfiguredValue("your-gemini-api-key", "placeholder") &&
             clean.length >= 20 &&
             !clean.contains(' ')

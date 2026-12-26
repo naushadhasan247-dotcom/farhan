@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DataUsage
@@ -489,7 +490,9 @@ fun ProfileSettingsScreen(
                                 countText = formatCompactCount(myPosts.size + myReels.size),
                                 label = "posts",
                                 testTag = "profile_posts_stat",
-                                onClick = null
+                                onClick = {
+                                    selectedProfileTab = 0
+                                }
                             )
                             ProfileStatColumn(
                                 countText = totalFollowersText,
@@ -1800,6 +1803,7 @@ fun ProfileSettingsScreen(
                 matchesQuery("Orders & Payments"),
                 matchesQuery("Help & Support"),
                 matchesQuery("XAI Support Assistant", "Gemini AI"),
+                matchesQuery("AI Voice Calculator", "calculator hisaab mic voice math gemini"),
                 matchesQuery("My Apps • App Store", "Creator Apps Download APK"),
                 matchesQuery("Privacy Center"),
                 matchesQuery("Account Status"),
@@ -1861,6 +1865,17 @@ fun ProfileSettingsScreen(
                             accent = NeonCyan,
                             testTag = "xai_assistant_button",
                             onClick = { showXaiAssistant = true }
+                        )
+                        SettingsRowDivider()
+                    }
+                    if (matchesQuery("AI Voice Calculator", "calculator hisaab mic voice math gemini")) {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Calculate,
+                            title = "AI Voice Calculator",
+                            subtitle = "Speak or type math • Writes steps & speaks answer",
+                            accent = NeonMint,
+                            testTag = "settings_ai_calculator",
+                            onClick = { activeSheet = ActiveSettingsSheet.CALCULATOR }
                         )
                         SettingsRowDivider()
                     }

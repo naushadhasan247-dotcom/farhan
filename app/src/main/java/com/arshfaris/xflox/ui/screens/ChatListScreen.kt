@@ -1160,13 +1160,30 @@ internal fun LocalCallPreviewOverlay(
         hasAudioPermission = results[Manifest.permission.RECORD_AUDIO] ?: hasAudioPermission
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            com.arshfaris.xflox.rtc.ScreenShareForegroundService.stop(context)
+        }
+    }
+
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+        val projectionData = result.data
+        if (result.resultCode == Activity.RESULT_OK && projectionData != null) {
+            com.arshfaris.xflox.rtc.ScreenShareForegroundService.start(
+                context = context,
+                resultCode = result.resultCode,
+                projectionData = projectionData
+            )
             isScreenSharing = true
-            Toast.makeText(context, "Screen sharing enabled", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                "Screen sharing live — switch to any app to share",
+                Toast.LENGTH_LONG
+            ).show()
         } else {
+            com.arshfaris.xflox.rtc.ScreenShareForegroundService.stop(context)
             isScreenSharing = false
             Toast.makeText(context, "Screen share cancelled", Toast.LENGTH_SHORT).show()
         }
@@ -1227,6 +1244,7 @@ internal fun LocalCallPreviewOverlay(
         },
         onToggleScreenShare = {
             if (isScreenSharing) {
+                com.arshfaris.xflox.rtc.ScreenShareForegroundService.stop(context)
                 isScreenSharing = false
                 Toast.makeText(context, "Screen sharing stopped", Toast.LENGTH_SHORT).show()
             } else {
@@ -1237,10 +1255,10 @@ internal fun LocalCallPreviewOverlay(
                     runCatching {
                         screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
                     }.onFailure {
-                        isScreenSharing = true
+                        Toast.makeText(context, "Could not start screen sharing", Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    isScreenSharing = true
+                    Toast.makeText(context, "Screen sharing unavailable on this device", Toast.LENGTH_SHORT).show()
                 }
             }
         },

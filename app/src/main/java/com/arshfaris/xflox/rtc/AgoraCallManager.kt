@@ -1,6 +1,11 @@
 package com.arshfaris.xflox.rtc
 
 import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjection
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.SurfaceView
 import com.arshfaris.xflox.config.AppConfig
 import io.agora.rtc2.ChannelMediaOptions
@@ -8,12 +13,14 @@ import io.agora.rtc2.Constants
 import io.agora.rtc2.IRtcEngineEventHandler
 import io.agora.rtc2.RtcEngine
 import io.agora.rtc2.RtcEngineConfig
+import io.agora.rtc2.ScreenCaptureParameters
 import io.agora.rtc2.video.VideoCanvas
 import io.agora.rtc2.video.VideoEncoderConfiguration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.lang.ref.WeakReference
 
 enum class AgoraVoiceChangerPreset(val displayName: String) {
     NORMAL("Normal"),
@@ -41,6 +48,12 @@ data class AgoraCallUiState(
 class AgoraCallManager(private val context: Context) {
 
     companion object {
+        @Volatile
+        private var activeRef: WeakReference<AgoraCallManager>? = null
+
+        val activeInstance: AgoraCallManager?
+            get() = activeRef?.get()
+
         fun warmUpSafely(context: Context) {
             try {
                 if (AppConfig.isAgoraConfigured()) {
@@ -52,6 +65,8 @@ class AgoraCallManager(private val context: Context) {
     }
 
     private var rtcEngine: RtcEngine? = null
+    private var activeMediaProjection: MediaProjection? = null
+    private var mediaProjectionCallback: MediaProjection.Callback? = null
 
     private val _state = MutableStateFlow(AgoraCallUiState())
     val state: StateFlow<AgoraCallUiState> = _state.asStateFlow()
@@ -96,6 +111,7 @@ class AgoraCallManager(private val context: Context) {
     }
 
     fun joinCall(channelName: String, isVideo: Boolean, localUidSeed: String) {
+        activeRef = WeakReference(this)
         if (!AppConfig.isAgoraConfigured()) {
             _state.update {
                 it.copy(
@@ -243,8 +259,104 @@ class AgoraCallManager(private val context: Context) {
         _state.update { it.copy(isSpeakerOn = next) }
     }
 
+    fun startScreenCaptureWithIntent(resultCode: Int, data: Intent) {
+        activeRef = WeakReference(this)
+        runCatching {
+            ScreenShareForegroundService.start(context.applicationContext, resultCode, data)
+        }.onSuccess {
+            _state.update { it.copy(isScreenSharing = true, statusNote = "Sharing Screen") }
+        }.onFailure {
+            _state.update { it.copy(isScreenSharing = false) }
+        }
+    }
+
+    internal fun onMediaProjectionAcquired(projection: MediaProjection) {
+        releaseMediaProjectionOnly()
+        activeMediaProjection = projection
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopScreenCapture()
+            }
+        }
+        mediaProjectionCallback = callback
+        runCatching {
+            projection.registerCallback(callback, Handler(Looper.getMainLooper()))
+        }
+
+        val engine = rtcEngine
+        if (engine != null) {
+            runCatching {
+                engine.setExternalMediaProjection(projection)
+                engine.setScreenCaptureScenario(Constants.ScreenScenarioType.SCREEN_SCENARIO_VIDEO)
+                val params = ScreenCaptureParameters().apply {
+                    captureVideo = true
+                    captureAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    videoCaptureParameters.width = 1080
+                    videoCaptureParameters.height = 1920
+                    videoCaptureParameters.framerate = 24
+                    videoCaptureParameters.bitrate = 2000
+                    audioCaptureParameters.captureSignalVolume = 100
+                }
+                engine.startScreenCapture(params)
+                engine.updateChannelMediaOptions(
+                    ChannelMediaOptions().apply {
+                        publishScreenCaptureVideo = true
+                        publishScreenCaptureAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        publishCameraTrack = false
+                    }
+                )
+            }
+        }
+        _state.update { it.copy(isScreenSharing = true, statusNote = "Sharing Screen") }
+    }
+
+    fun stopScreenCapture() {
+        runCatching {
+            rtcEngine?.let { engine ->
+                engine.stopScreenCapture()
+                val keepCam = !_state.value.isCameraOff
+                engine.updateChannelMediaOptions(
+                    ChannelMediaOptions().apply {
+                        publishScreenCaptureVideo = false
+                        publishScreenCaptureAudio = false
+                        publishCameraTrack = keepCam
+                    }
+                )
+                if (keepCam) {
+                    engine.enableVideo()
+                    engine.startPreview()
+                }
+            }
+        }
+        releaseMediaProjectionOnly()
+        ScreenShareForegroundService.stop(context.applicationContext)
+        _state.update {
+            it.copy(
+                isScreenSharing = false,
+                statusNote = if (it.remoteUid != null) "Live" else "Connected"
+            )
+        }
+    }
+
+    private fun releaseMediaProjectionOnly() {
+        val proj = activeMediaProjection
+        val cb = mediaProjectionCallback
+        activeMediaProjection = null
+        mediaProjectionCallback = null
+        if (proj != null) {
+            runCatching {
+                if (cb != null) proj.unregisterCallback(cb)
+                proj.stop()
+            }
+        }
+    }
+
     fun setScreenSharing(enabled: Boolean) {
-        _state.update { it.copy(isScreenSharing = enabled) }
+        if (!enabled) {
+            stopScreenCapture()
+        } else {
+            _state.update { it.copy(isScreenSharing = true) }
+        }
     }
 
     fun setCameraPausedForVirtualBg(paused: Boolean) {
@@ -315,11 +427,15 @@ class AgoraCallManager(private val context: Context) {
 
     fun leaveAndDestroy() {
         try {
+            stopScreenCapture()
             rtcEngine?.stopPreview()
             rtcEngine?.leaveChannel()
             RtcEngine.destroy()
         } catch (_: Throwable) {
         } finally {
+            if (activeRef?.get() === this) {
+                activeRef = null
+            }
             rtcEngine = null
             _state.value = AgoraCallUiState()
         }

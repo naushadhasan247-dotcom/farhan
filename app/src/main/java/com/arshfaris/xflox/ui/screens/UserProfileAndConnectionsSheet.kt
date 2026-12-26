@@ -665,7 +665,7 @@ fun OtherUserProfileDialog(
                                 countText = formatCompactCount(userPosts.size + userReels.size),
                                 label = "posts",
                                 testTag = "other_profile_posts_stat",
-                                onClick = null
+                                onClick = { selectedTab = 0 }
                             )
                             ClickableStatBlock(
                                 countText = formatCompactCount(totalFollowersCount),

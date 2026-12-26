@@ -189,5 +189,68 @@ class ExampleUnitTest {
             com.arshfaris.xflox.config.AppConfig.resolveGeminiApiKeys("", backup)
         )
     }
+
+    @Test
+    fun smartMathEvaluatorHandlesArithmeticPercentagesAndSpokenHindiMath() {
+        val evaluator = com.arshfaris.xflox.ui.screens.SmartMathEvaluator
+        assertEquals(50.0, evaluator.evaluateExpression("12 + 38") ?: Double.NaN, 0.0001)
+        assertEquals(14.0, evaluator.evaluateExpression("2 + 3 * 4") ?: Double.NaN, 0.0001)
+        assertEquals(20.0, evaluator.evaluateExpression("(2 + 3) * 4") ?: Double.NaN, 0.0001)
+        assertEquals(2950.0, evaluator.evaluateExpression("2500 + 18%") ?: Double.NaN, 0.0001)
+        assertEquals(450.0, evaluator.evaluateExpression("2500 ka 18%") ?: Double.NaN, 0.0001)
+        assertEquals(110.0, evaluator.evaluateExpression("25 guna 4 plus 10") ?: Double.NaN, 0.0001)
+        assertEquals(250.0, evaluator.evaluateExpression("500 divided by 2") ?: Double.NaN, 0.0001)
+        assertTrue(evaluator.isComplexWordProblem("12 kilo chawal 65 rupaye kitna hua"))
+        assertFalse(evaluator.isComplexWordProblem("250 plus 18 percent"))
+        assertEquals("2,950", evaluator.trySolveOffline("2500 + 18%")?.formattedResult)
+    }
+
+    @Test
+    fun resolveRealCallStatusLabelReflectsRealPeerAndScreenShareState() {
+        assertEquals(
+            "Sharing Screen",
+            com.arshfaris.xflox.ui.screens.resolveRealCallStatusLabel(
+                callStatus = "ringing",
+                hasRemotePeer = true,
+                isJoined = true,
+                isScreenSharing = true,
+                isVideoActive = true,
+                hasCameraPermission = true
+            )
+        )
+        assertEquals(
+            "Connected",
+            com.arshfaris.xflox.ui.screens.resolveRealCallStatusLabel(
+                callStatus = "active",
+                hasRemotePeer = true,
+                isJoined = true,
+                isScreenSharing = false,
+                isVideoActive = true,
+                hasCameraPermission = true
+            )
+        )
+        assertEquals(
+            "Calling",
+            com.arshfaris.xflox.ui.screens.resolveRealCallStatusLabel(
+                callStatus = "calling",
+                hasRemotePeer = false,
+                isJoined = false,
+                isScreenSharing = false,
+                isVideoActive = true,
+                hasCameraPermission = true
+            )
+        )
+        assertEquals(
+            "Ended",
+            com.arshfaris.xflox.ui.screens.resolveRealCallStatusLabel(
+                callStatus = "ended",
+                hasRemotePeer = true,
+                isJoined = true,
+                isScreenSharing = false,
+                isVideoActive = false,
+                hasCameraPermission = true
+            )
+        )
+    }
 }
 

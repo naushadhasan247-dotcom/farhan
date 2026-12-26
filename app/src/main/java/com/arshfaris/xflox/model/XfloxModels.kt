@@ -60,6 +60,119 @@ fun String.cleanDisplayUsername(): String = trim().removePrefix("@")
 val UserProfile.cleanHandle: String
     get() = handle.cleanDisplayUsername()
 
+/**
+ * Enforces strict Gmail privacy and Instagram-style clean usernames across the app.
+ */
+object UserIdentityPolicy {
+    private val KNOWN_EMAIL_DOMAINS = setOf(
+        "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.co.uk",
+        "ymail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+        "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com"
+    )
+
+    fun sanitizeUsername(raw: String): String {
+        return raw.trim()
+            .removePrefix("@")
+            .lowercase()
+            .replace(Regex("[^a-z0-9._]"), "")
+            .replace(Regex("\\.{2,}"), ".")
+            .trim('.')
+            .take(24)
+    }
+
+    fun looksLikeEmail(value: String, knownEmail: String = ""): Boolean {
+        val v = value.trim().removePrefix("@").lowercase()
+        if (v.isBlank()) return false
+        if (v.contains("@")) return true
+        if (KNOWN_EMAIL_DOMAINS.any { dom ->
+                v == dom || v.endsWith(dom) || v.endsWith(dom.replace(".", ""))
+            }
+        ) {
+            return true
+        }
+        val cleanKnown = knownEmail.trim().lowercase()
+        if (cleanKnown.isNotBlank()) {
+            val local = cleanKnown.substringBefore("@")
+            if (v == cleanKnown || v == sanitizeUsername(cleanKnown)) return true
+            // Only flag local-part if it equals the raw handle with a long trailing digit/email signature AND matches email domain
+            if (local.length >= 6 && v.contains(cleanKnown.substringAfter("@").replace(".", ""))) return true
+        }
+        return false
+    }
+
+    /**
+     * Generates a readable, Instagram-style username from display name + short numeric tag.
+     * Never leaks Gmail/email prefix and never uses random hex IDs like user_7a944a2d.
+     */
+    fun generateReadableUsername(fullName: String, uniqueSeed: String): String {
+        val cleanWords = fullName
+            .trim()
+            .lowercase()
+            .takeUnless { looksLikeEmail(it) }
+            .orEmpty()
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+
+        val base = when {
+            cleanWords.size >= 2 -> "${cleanWords[0].take(8)}.${cleanWords[1].take(7)}"
+            cleanWords.size == 1 -> cleanWords[0].take(14)
+            else -> "xflox"
+        }.let { sanitizeUsername(it) }
+            .takeIf { it.length >= 3 }
+            ?: "xflox"
+
+        val seed = uniqueSeed.ifBlank { "${fullName}_${System.nanoTime()}" }
+        val suffix = (kotlin.math.abs(seed.hashCode()) % 9000) + 1000
+        return sanitizeUsername("${base}_$suffix").ifBlank { "xflox_$suffix" }
+    }
+
+    fun safePublicDisplayName(
+        rawName: String,
+        fallbackHandle: String = "",
+        knownEmail: String = ""
+    ): String {
+        val trimmed = rawName.trim().take(80)
+        if (trimmed.isNotBlank() && !looksLikeEmail(trimmed, knownEmail)) {
+            return trimmed
+        }
+        val handleClean = sanitizeUsername(fallbackHandle)
+        if (handleClean.length >= 3 && !looksLikeEmail(handleClean, knownEmail)) {
+            return handleClean
+        }
+        return "X Flox User"
+    }
+
+    fun matchesUserSearch(user: UserProfile, rawQuery: String): Boolean {
+        val q = rawQuery.trim().removePrefix("@").lowercase()
+        if (q.isBlank()) return true
+        val cleanHandle = user.handle.trim().removePrefix("@").lowercase()
+        val display = user.displayName.trim().lowercase()
+        val code = user.shortCode.trim().lowercase()
+        return cleanHandle.contains(q) ||
+            display.contains(q) ||
+            code.contains(q)
+    }
+
+    fun userSearchRelevanceScore(user: UserProfile, rawQuery: String): Int {
+        val q = rawQuery.trim().removePrefix("@").lowercase()
+        if (q.isBlank()) return 0
+        val cleanHandle = user.handle.trim().removePrefix("@").lowercase()
+        val display = user.displayName.trim().lowercase()
+        val code = user.shortCode.trim().lowercase()
+        return when {
+            cleanHandle == q -> 0
+            cleanHandle.startsWith(q) -> 1
+            display.equals(q, ignoreCase = true) -> 2
+            display.startsWith(q) -> 3
+            code == q -> 4
+            cleanHandle.contains(q) -> 5
+            else -> 6
+        }
+    }
+}
+
 data class UsernameQuotaStatus(
     val monthKey: String,
     val freeUsedThisMonth: Int,

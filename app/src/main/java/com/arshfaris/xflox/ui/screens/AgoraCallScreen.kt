@@ -543,6 +543,15 @@ internal fun DualCallCameraSurface(
     var concurrentFailed by remember(primaryIsFront, hasCameraPermission) { mutableStateOf(false) }
 
     if (!hasCameraPermission || isTestRuntime || concurrentFailed) {
+        LaunchedEffect(concurrentFailed) {
+            if (concurrentFailed) {
+                Toast.makeText(
+                    context,
+                    "Dual camera is not supported on this device",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         Box(modifier = modifier.fillMaxSize()) {
             LiveCallCameraPreviewSurface(
                 isFrontCamera = primaryIsFront,
@@ -550,45 +559,6 @@ internal fun DualCallCameraSurface(
                 onRequestCameraPermission = onRequestCameraPermission,
                 modifier = Modifier.fillMaxSize()
             )
-            DualCameraSecondaryPipCard(
-                secondaryLabel = if (primaryIsFront) "REAR" else "FRONT",
-                subtitle = if (isTestRuntime) "DUAL CAM" else "Tap to Swap",
-                onClick = onSwapPrimary,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 66.dp, end = 14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF172554), Color(0xFF090E1C))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cameraswitch,
-                            contentDescription = "Swap dual camera lens",
-                            tint = NeonCyan,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Text(
-                            text = if (primaryIsFront) "Rear Standby" else "Front Standby",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
         }
         return
     }
@@ -835,11 +805,16 @@ fun AgoraCallOverlay(
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            callManager.setScreenSharing(true)
-            Toast.makeText(context, "Screen sharing enabled", Toast.LENGTH_SHORT).show()
+        val projectionData = result.data
+        if (result.resultCode == Activity.RESULT_OK && projectionData != null) {
+            callManager.startScreenCaptureWithIntent(result.resultCode, projectionData)
+            Toast.makeText(
+                context,
+                "Screen sharing live — switch to any app to share",
+                Toast.LENGTH_LONG
+            ).show()
         } else {
-            callManager.setScreenSharing(false)
+            callManager.stopScreenCapture()
             Toast.makeText(context, "Screen share cancelled", Toast.LENGTH_SHORT).show()
         }
     }
@@ -905,12 +880,8 @@ fun AgoraCallOverlay(
             }
         },
         onToggleScreenShare = {
-            if (!watchTogetherEnabled) {
-                Toast.makeText(context, "Enable Watch Together in Settings first", Toast.LENGTH_SHORT).show()
-                return@FrostedNeonCallStage
-            }
             if (rtcState.isScreenSharing) {
-                callManager.setScreenSharing(false)
+                callManager.stopScreenCapture()
                 Toast.makeText(context, "Screen sharing stopped", Toast.LENGTH_SHORT).show()
             } else {
                 val mpm = runCatching {
@@ -920,10 +891,10 @@ fun AgoraCallOverlay(
                     runCatching {
                         screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
                     }.onFailure {
-                        callManager.setScreenSharing(true)
+                        Toast.makeText(context, "Could not start screen sharing", Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    callManager.setScreenSharing(true)
+                    Toast.makeText(context, "Screen sharing unavailable on this device", Toast.LENGTH_SHORT).show()
                 }
             }
         },

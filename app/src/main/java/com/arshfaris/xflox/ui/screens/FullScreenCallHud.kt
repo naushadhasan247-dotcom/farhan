@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -83,6 +84,7 @@ import com.arshfaris.xflox.rtc.AgoraVoiceChangerPreset
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
+import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.NeonOrange
 import com.arshfaris.xflox.ui.theme.NeonViolet
 import com.arshfaris.xflox.ui.theme.TextSecondary
@@ -354,12 +356,9 @@ internal fun FullScreenCallHud(
 
 
 
-        // LAYER 3: Sleek Floating Picture-in-Picture (PiP) Card in Top-Right Corner
-        if (hasFullScreenVideo && !hideTopRightPip) {
+        // LAYER 3: Sleek Floating Picture-in-Picture (PiP) Card in Top-Right Corner (ONLY when a 2nd live video stream exists)
+        if (hasFullScreenVideo && !hideTopRightPip && localVideoPip != null) {
             TopRightFloatingPipCard(
-                peerName = peerName,
-                peerPhotoUrl = peerPhotoUrl,
-                isFrontCamera = isFrontCamera,
                 showSwitchCamera = showSwitchCamera,
                 onSwitchCamera = onSwitchCamera,
                 localVideoPip = localVideoPip,
@@ -387,32 +386,63 @@ internal fun FullScreenCallHud(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val hudContext = LocalContext.current
                 AnimatedVisibility(visible = isScreenSharing, enter = fadeIn(), exit = fadeOut()) {
-                    Surface(
-                        onClick = onToggleScreenShare,
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xBA0C2236),
-                        modifier = Modifier
-                            .border(1.1.dp, palette.primaryAccent, RoundedCornerShape(999.dp))
-                            .testTag("call_screen_sharing_pill")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            onClick = onToggleScreenShare,
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xBA0C2236),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .border(1.1.dp, palette.primaryAccent, RoundedCornerShape(999.dp))
+                                .testTag("call_screen_sharing_pill")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.primaryAccent)
-                            )
-                            Text(
-                                text = "Screen Sharing Active • Tap to Stop",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.primaryAccent)
+                                )
+                                Text(
+                                    text = "Stop Screen Share",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                (hudContext as? android.app.Activity)?.moveTaskToBack(true)
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xBA092B24),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .border(1.1.dp, NeonMint, RoundedCornerShape(999.dp))
+                                .testTag("call_screen_share_minimize_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Switch App",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = NeonMint,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -652,17 +682,15 @@ internal fun FullScreenCallHud(
                             onClick = onToggleSpeaker,
                             testTag = "call_speaker_button"
                         )
-                        if (watchTogetherEnabled) {
-                            FrostedDockActionButton(
-                                icon = if (isScreenSharing) Icons.AutoMirrored.Rounded.StopScreenShare
-                                else Icons.AutoMirrored.Rounded.ScreenShare,
-                                label = "Share",
-                                isActive = isScreenSharing,
-                                activeGlowColor = palette.secondaryAccent,
-                                onClick = onToggleScreenShare,
-                                testTag = "call_screen_share_button"
-                            )
-                        }
+                        FrostedDockActionButton(
+                            icon = if (isScreenSharing) Icons.AutoMirrored.Rounded.StopScreenShare
+                            else Icons.AutoMirrored.Rounded.ScreenShare,
+                            label = if (isScreenSharing) "Stop Share" else "Share",
+                            isActive = isScreenSharing,
+                            activeGlowColor = palette.secondaryAccent,
+                            onClick = onToggleScreenShare,
+                            testTag = "call_screen_share_button"
+                        )
                     }
                 }
 
@@ -717,12 +745,9 @@ internal fun FullScreenCallHud(
 
 @Composable
 private fun TopRightFloatingPipCard(
-    peerName: String,
-    peerPhotoUrl: String,
-    isFrontCamera: Boolean,
     showSwitchCamera: Boolean,
     onSwitchCamera: (() -> Unit)?,
-    localVideoPip: (@Composable BoxScope.() -> Unit)?,
+    localVideoPip: @Composable BoxScope.() -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -749,59 +774,7 @@ private fun TopRightFloatingPipCard(
             )
             .testTag("call_local_video_pip")
     ) {
-        if (localVideoPip != null) {
-            localVideoPip()
-        } else {
-            // Single-camera mode (local feed is full-screen): show sleek frosted peer standby tile
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0x66192344), Color(0xAA070B18))
-                        )
-                    )
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF131B32))
-                        .border(1.2.dp, NeonCyan.copy(alpha = 0.7f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (peerPhotoUrl.isNotBlank()) {
-                        UserAvatar(
-                            photoUrl = peerPhotoUrl,
-                            displayName = peerName,
-                            size = 46.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = peerName,
-                            tint = NeonCyan,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = peerName.ifBlank { "Peer" },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
+        localVideoPip()
 
         if (showSwitchCamera && onSwitchCamera != null) {
             IconButton(
@@ -837,7 +810,7 @@ private fun TopRightFloatingPipCard(
                 .border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
         ) {
             Text(
-                text = if (localVideoPip != null) "You" else "Waiting",
+                text = "You",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 9.sp

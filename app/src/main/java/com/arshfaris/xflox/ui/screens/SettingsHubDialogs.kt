@@ -95,7 +95,8 @@ enum class ActiveSettingsSheet {
     ABOUT_XFLOX,
     APPEARANCE_THEME,
     CUSTOM_WALLPAPER,
-    OWNER_PRIVACY_SHIELD
+    OWNER_PRIVACY_SHIELD,
+    CALCULATOR
 }
 
 @Composable
@@ -139,6 +140,7 @@ fun SettingsHubDialogHost(
         ActiveSettingsSheet.APPEARANCE_THEME -> AppThemeDialog(viewModel, onDismiss)
         ActiveSettingsSheet.CUSTOM_WALLPAPER -> CustomWallpaperDialog(viewModel, onDismiss)
         ActiveSettingsSheet.OWNER_PRIVACY_SHIELD -> OwnerPrivacyShieldDialog(viewModel, onDismiss)
+        ActiveSettingsSheet.CALCULATOR -> AiVoiceCalculatorDialog(onDismiss = onDismiss)
     }
 }
 
