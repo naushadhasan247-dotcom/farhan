@@ -32,6 +32,9 @@ object AppPresenceTracker : DefaultLifecycleObserver {
     @Volatile
     private var ghostModeEnabled: Boolean = false
 
+    @Volatile
+    private var isNetworkOnline: Boolean = true
+
     fun register() {
         if (registered.compareAndSet(false, true)) {
             runCatching {
@@ -46,9 +49,20 @@ object AppPresenceTracker : DefaultLifecycleObserver {
         if (uid.isNotBlank()) {
             if (enabled) {
                 pushPresence(uid, false)
-            } else if (_isForeground.value) {
+            } else if (_isForeground.value && isNetworkOnline) {
                 pushPresence(uid, true)
             }
+        }
+    }
+
+    fun onConnectivityChanged(online: Boolean) {
+        isNetworkOnline = online
+        val uid = activeUid
+        if (uid.isBlank()) return
+        if (!online) {
+            pushPresence(uid, false)
+        } else if (_isForeground.value && !ghostModeEnabled) {
+            pushPresence(uid, true)
         }
     }
 
@@ -59,9 +73,9 @@ object AppPresenceTracker : DefaultLifecycleObserver {
         register()
         activeUid = uid.trim()
         presenceUpdater = updater
-        if (activeUid.isNotBlank() && _isForeground.value && !ghostModeEnabled) {
+        if (activeUid.isNotBlank() && _isForeground.value && isNetworkOnline && !ghostModeEnabled) {
             pushPresence(activeUid, true)
-        } else if (activeUid.isNotBlank() && ghostModeEnabled) {
+        } else if (activeUid.isNotBlank() && (ghostModeEnabled || !isNetworkOnline)) {
             pushPresence(activeUid, false)
         }
     }
@@ -86,7 +100,7 @@ object AppPresenceTracker : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         _isForeground.value = true
         val uid = activeUid
-        if (uid.isNotBlank() && !ghostModeEnabled) {
+        if (uid.isNotBlank() && isNetworkOnline && !ghostModeEnabled) {
             pushPresence(uid, true)
         }
     }
@@ -101,7 +115,7 @@ object AppPresenceTracker : DefaultLifecycleObserver {
 
     private fun pushPresence(uid: String, online: Boolean) {
         val updater = presenceUpdater ?: return
-        val effectiveOnline = online && !ghostModeEnabled
+        val effectiveOnline = online && !ghostModeEnabled && isNetworkOnline
         scope.launch {
             runCatching { updater(uid, effectiveOnline) }
         }

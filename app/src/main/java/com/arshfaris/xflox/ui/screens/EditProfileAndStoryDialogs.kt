@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.material3.AlertDialog
@@ -708,6 +709,7 @@ fun StoryCreatorDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUserProfile.collectAsStateWithLifecycle()
 
     var mediaUri by remember { mutableStateOf<Uri?>(null) }
     var isVideo by remember { mutableStateOf(false) }
@@ -718,6 +720,7 @@ fun StoryCreatorDialog(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var selectedMusic by remember { mutableStateOf<MusicAttachment?>(null) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var showStoryPrivacyPicker by remember { mutableStateOf(false) }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -987,6 +990,38 @@ fun StoryCreatorDialog(
                     )
                 }
 
+                // Hide Story From (...) inline privacy shortcut before posting
+                val hiddenCount = currentUser.hiddenStoryUsers.size
+                OutlinedButton(
+                    onClick = { showStoryPrivacyPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("story_dialog_hide_from_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hiddenCount > 0) NeonMagenta.copy(alpha = 0.72f) else GlassBorderLight
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = null,
+                        tint = if (hiddenCount > 0) NeonMagenta else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hiddenCount > 0) {
+                            "Hide Story From ($hiddenCount selected)"
+                        } else {
+                            "Hide Story From..."
+                        },
+                        color = if (hiddenCount > 0) NeonMagenta else TextPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 // Add Music (Device Gallery or Online Search)
                 Surface(
                     onClick = { showMusicPicker = true },
@@ -1120,6 +1155,13 @@ fun StoryCreatorDialog(
             currentMusic = selectedMusic,
             onSelectMusic = { selectedMusic = it },
             onDismiss = { showMusicPicker = false }
+        )
+    }
+    if (showStoryPrivacyPicker) {
+        StoryPrivacyDialog(
+            viewModel = viewModel,
+            initialTab = if (storyAudience == "CLOSE_FRIENDS") 1 else 0,
+            onDismiss = { showStoryPrivacyPicker = false }
         )
     }
 }

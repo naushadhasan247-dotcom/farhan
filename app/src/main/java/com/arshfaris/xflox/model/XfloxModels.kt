@@ -53,6 +53,8 @@ data class UserProfile(
     val faceVerified: Boolean = false,
     val isOnline: Boolean = false,
     val lastSeen: Long = 0L,
+    val showOnlineStatus: Boolean = true,
+    val hiddenStoryUsers: List<String> = emptyList(),
     val vipUntil: Long = 0L,
     val aiImagesUsed: Int = 0,
     val createdAt: Long = 0L,
@@ -317,9 +319,152 @@ data class ChatMessage(
     val pollVotes: Map<String, Int> = emptyMap(),
     val reactions: Map<String, String> = emptyMap(),
     val pinned: Boolean = false,
+    val isVanish: Boolean = false,
+    val isRead: Boolean = false,
     val createdAt: Long = 0L,
     val expiresAt: Long = 0L
 )
+
+@Keep
+@IgnoreExtraProperties
+data class UserNote(
+    val id: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val photoUrl: String = "",
+    val text: String = "",
+    val musicLabel: String = "",
+    val createdAt: Long = 0L,
+    val expiresAt: Long = 0L
+) {
+    fun isActive(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        text.isNotBlank() && expiresAt > nowMillis
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileVisitor(
+    val id: String = "",
+    val viewerUid: String = "",
+    val viewedUid: String = "",
+    val viewerName: String = "",
+    val viewerHandle: String = "",
+    val viewerPhotoUrl: String = "",
+    val viewerEmail: String = "",
+    val isViewerVip: Boolean = false,
+    val isViewerFounder: Boolean = false,
+    val viewedAt: Long = 0L
+)
+
+data class VisiblePresenceStatus(
+    val visible: Boolean = false,
+    val isOnline: Boolean = false,
+    val label: String = ""
+)
+
+object PresencePrivacyPolicy {
+    fun canViewerSeeTargetPresence(
+        viewer: UserProfile,
+        target: UserProfile,
+        viewerIsFounderAdmin: Boolean,
+        viewerGhostMode: Boolean
+    ): Boolean {
+        if (target.uid.isBlank() || target.uid == viewer.uid) return true
+        if (viewerIsFounderAdmin && !viewerGhostMode) return true
+        if (viewerIsFounderAdmin && viewerGhostMode) return false
+        return viewer.showOnlineStatus && target.showOnlineStatus
+    }
+
+    fun formatExactElapsedLabel(
+        prefix: String,
+        timestampMillis: Long,
+        nowMillis: Long,
+        languageLabel: String = "English (Auto-Translate)"
+    ): String {
+        if (timestampMillis <= 0L) return ""
+        val elapsedSec = ((nowMillis - timestampMillis).coerceAtLeast(1_000L)) / 1_000L
+        val (value, singularUnit, pluralUnit) = when {
+            elapsedSec < 60L -> Triple(elapsedSec, "second", "seconds")
+            elapsedSec < 3_600L -> Triple(elapsedSec / 60L, "minute", "minutes")
+            elapsedSec < 86_400L -> Triple(elapsedSec / 3_600L, "hour", "hours")
+            else -> Triple(elapsedSec / 86_400L, "day", "days")
+        }
+        val unitWord = if (value == 1L) singularUnit else pluralUnit
+        val translatedPrefix = AppLocalization.translate(prefix, languageLabel)
+        val translatedUnit = AppLocalization.translate(unitWord, languageLabel)
+        val translatedAgo = AppLocalization.translate("ago", languageLabel)
+        return if (languageLabel.startsWith("English", ignoreCase = true)) {
+            "$prefix $value $unitWord ago"
+        } else {
+            "$translatedPrefix $value $translatedUnit $translatedAgo"
+        }
+    }
+
+    fun resolvePresenceStatus(
+        viewer: UserProfile,
+        target: UserProfile,
+        viewerIsFounderAdmin: Boolean,
+        viewerGhostMode: Boolean,
+        nowMillis: Long = System.currentTimeMillis(),
+        languageLabel: String = "English (Auto-Translate)"
+    ): VisiblePresenceStatus {
+        if (!canViewerSeeTargetPresence(viewer, target, viewerIsFounderAdmin, viewerGhostMode)) {
+            return VisiblePresenceStatus(visible = false, isOnline = false, label = "")
+        }
+        if (target.isOnline) {
+            return VisiblePresenceStatus(
+                visible = true,
+                isOnline = true,
+                label = AppLocalization.translate("Online", languageLabel)
+            )
+        }
+        if (target.lastSeen <= 0L) {
+            return VisiblePresenceStatus(
+                visible = true,
+                isOnline = false,
+                label = AppLocalization.translate("Offline", languageLabel)
+            )
+        }
+        return VisiblePresenceStatus(
+            visible = true,
+            isOnline = false,
+            label = formatExactElapsedLabel(
+                prefix = "Last seen",
+                timestampMillis = target.lastSeen,
+                nowMillis = nowMillis,
+                languageLabel = languageLabel
+            )
+        )
+    }
+}
+
+object StoryPrivacyPolicy {
+    fun isStoryVisibleToViewer(
+        story: StoryItem,
+        viewerUid: String,
+        authorProfile: UserProfile?,
+        closeFriendAuthorsForMe: Set<String>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (story.expiresAt <= nowMillis) return false
+        if (story.authorUid == viewerUid) return true
+        val hiddenByAuthor = authorProfile?.hiddenStoryUsers.orEmpty()
+        if (viewerUid.isNotBlank() && viewerUid in hiddenByAuthor) return false
+        if (story.audience == "CLOSE_FRIENDS" && story.authorUid !in closeFriendAuthorsForMe) {
+            return false
+        }
+        return true
+    }
+}
+
+object VanishChatPolicy {
+    fun shouldDeleteSeenVanishMessage(msg: ChatMessage, viewerUid: String): Boolean {
+        if (!msg.isVanish) return false
+        if (msg.receiverUid == viewerUid) return true
+        return msg.senderUid == viewerUid && msg.isRead
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

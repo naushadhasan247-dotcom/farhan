@@ -553,6 +553,10 @@ fun OtherUserProfileDialog(
         viewModel.observeFollowingForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
+    LaunchedEffect(targetUid) {
+        viewModel.logProfileVisit(targetUid)
+    }
+
     val user = remember(allUsers, targetUid) {
         allUsers.firstOrNull { it.uid == targetUid } ?: UserProfile(
             uid = targetUid,
@@ -669,6 +673,15 @@ fun OtherUserProfileDialog(
                 }
 
                 // Avatar + Clickable Stats Row
+                var profilePresenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(user.uid, user.isOnline, user.lastSeen, user.showOnlineStatus) {
+                    while (true) {
+                        profilePresenceNowMs = System.currentTimeMillis()
+                        kotlinx.coroutines.delay(1_000L)
+                    }
+                }
+                val visiblePresence = viewModel.resolveVisiblePresenceFor(user, profilePresenceNowMs)
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -686,7 +699,7 @@ fun OtherUserProfileDialog(
                                     size = 78.dp
                                 )
                             }
-                            if (user.isOnline) {
+                            if (visiblePresence.visible && visiblePresence.isOnline) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -717,7 +730,7 @@ fun OtherUserProfileDialog(
                                 displayName = user.displayName,
                                 size = 78.dp
                             )
-                            if (user.isOnline) {
+                            if (visiblePresence.visible && visiblePresence.isOnline) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -736,20 +749,6 @@ fun OtherUserProfileDialog(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        var profilePresenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                        LaunchedEffect(user.uid, user.isOnline, user.lastSeen) {
-                            while (true) {
-                                profilePresenceNowMs = System.currentTimeMillis()
-                                kotlinx.coroutines.delay(1_000L)
-                            }
-                        }
-                        val profileLang = com.arshfaris.xflox.model.LocalAppLanguage.current
-                        val profilePresenceText = com.arshfaris.xflox.model.AppLocalization.formatLivePresence(
-                            isOnline = user.isOnline,
-                            lastSeenMillis = user.lastSeen,
-                            nowMillis = profilePresenceNowMs,
-                            languageLabel = profileLang
-                        )
                         Text(
                             text = user.displayName.ifBlank { "Xflox Creator" },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -762,23 +761,28 @@ fun OtherUserProfileDialog(
                         } else if (isFollowedByFounder) {
                             com.arshfaris.xflox.ui.components.FollowedByFounderBadge()
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (user.isOnline) Color(0xFF22C55E) else TextSecondary.copy(alpha = 0.6f))
-                            )
-                            Text(
-                                text = profilePresenceText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (user.isOnline) Color(0xFF22C55E) else TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        if (visiblePresence.visible && visiblePresence.label.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (visiblePresence.isOnline) Color(0xFF22C55E)
+                                            else TextSecondary.copy(alpha = 0.6f)
+                                        )
+                                )
+                                Text(
+                                    text = visiblePresence.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (visiblePresence.isOnline) Color(0xFF22C55E) else TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

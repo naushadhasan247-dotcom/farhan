@@ -10,8 +10,10 @@ import com.arshfaris.xflox.model.AppNotification
 import com.arshfaris.xflox.model.ChatMessage
 import com.arshfaris.xflox.model.FeedPost
 import com.arshfaris.xflox.model.MyAppListing
+import com.arshfaris.xflox.model.ProfileVisitor
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.StoryItem
+import com.arshfaris.xflox.model.UserNote
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.UserReport
 import kotlinx.coroutines.CancellationException
@@ -150,6 +152,12 @@ class SupabaseRealtimeService(private val context: Context) {
 
     private val _currentDeviceRevokedFlow = MutableStateFlow(false)
     val currentDeviceRevokedFlow: StateFlow<Boolean> = _currentDeviceRevokedFlow.asStateFlow()
+
+    private val _userNotesFlow = MutableStateFlow<List<UserNote>>(emptyList())
+    val userNotesFlow: StateFlow<List<UserNote>> = _userNotesFlow.asStateFlow()
+
+    private val _profileVisitorsFlow = MutableStateFlow<List<ProfileVisitor>>(emptyList())
+    val profileVisitorsFlow: StateFlow<List<ProfileVisitor>> = _profileVisitorsFlow.asStateFlow()
 
     private val _chatMessageUpdates = MutableSharedFlow<String>(extraBufferCapacity = 32)
 
@@ -339,6 +347,8 @@ class SupabaseRealtimeService(private val context: Context) {
         fetchPosts()
         fetchStories()
         fetchMyApps()
+        fetchActiveNotes()
+        fetchProfileVisitors(uid)
         if (isAdminSession()) {
             fetchAdminDashboardStats()
         }
@@ -386,7 +396,7 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun sendPhoenixJoin(ws: WebSocket) {
         val token = currentAccessToken.ifBlank { AppConfig.SUPABASE_ANON_KEY }
         val changes = JSONArray().apply {
-            listOf("profiles", "follows", "blocks", "messages", "notifications", "posts", "reels", "stories", "my_apps", "user_devices").forEach { table ->
+            listOf("profiles", "follows", "blocks", "messages", "notifications", "posts", "reels", "stories", "my_apps", "user_devices", "user_notes", "profile_views").forEach { table ->
                 put(
                     JSONObject().apply {
                         put("event", "*")
@@ -576,6 +586,14 @@ class SupabaseRealtimeService(private val context: Context) {
                 "reels" -> scope.launch { fetchReels() }
                 "stories" -> scope.launch { fetchStories() }
                 "my_apps" -> scope.launch { fetchMyApps() }
+                "user_notes" -> scope.launch { fetchActiveNotes() }
+                "profile_views" -> {
+                    val viewedId = record?.optString("viewed_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("viewed_id").orEmpty() }
+                    if (viewedId == myUid && myUid.isNotBlank()) {
+                        scope.launch { fetchProfileVisitors(myUid) }
+                    }
+                }
                 "user_devices" -> {
                     val userId = record?.optString("user_id").orEmpty()
                         .ifBlank { oldRecord?.optString("user_id").orEmpty() }
@@ -1024,6 +1042,7 @@ class SupabaseRealtimeService(private val context: Context) {
         pollQuestion: String = "",
         pollOptions: List<String> = emptyList(),
         selfDestructSeconds: Long = 0L,
+        isVanish: Boolean = false,
         createdAt: Long = System.currentTimeMillis()
     ): Result<Unit> {
         val expiresAt = if (selfDestructSeconds > 0L) createdAt + selfDestructSeconds * 1000L else 0L
@@ -1044,6 +1063,7 @@ class SupabaseRealtimeService(private val context: Context) {
             put("poll_votes", JSONObject())
             put("reactions", JSONObject())
             put("pinned", false)
+            put("is_vanish", isVanish)
             put("created_at", createdAt)
             put("expires_at", expiresAt)
         }
@@ -1351,6 +1371,31 @@ class SupabaseRealtimeService(private val context: Context) {
         val resolvedPhoto = obj.text("photo_url")
             .ifBlank { obj.text("avatar_url") }
         val isBanned = obj.optBoolean("is_banned", false) || obj.optBoolean("is_suspended", false)
+        val hiddenStoryArr = obj.optJSONArray("hidden_story_users")
+        val hiddenStoryUsers = buildList {
+            if (hiddenStoryArr != null) {
+                for (i in 0 until hiddenStoryArr.length()) {
+                    val v = hiddenStoryArr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            } else {
+                val rawHidden = obj.text("hidden_story_users")
+                if (rawHidden.startsWith("[")) {
+                    runCatching {
+                        val parsed = JSONArray(rawHidden)
+                        for (i in 0 until parsed.length()) {
+                            val v = parsed.optString(i).trim()
+                            if (v.isNotBlank()) add(v)
+                        }
+                    }
+                }
+            }
+        }
+        val showOnline = if (obj.has("show_online_status") && !obj.isNull("show_online_status")) {
+            obj.optBoolean("show_online_status", true)
+        } else {
+            true
+        }
         return UserProfile(
             uid = uid,
             displayName = resolvedName,
@@ -1369,6 +1414,8 @@ class SupabaseRealtimeService(private val context: Context) {
             faceVerified = obj.optBoolean("face_verified", false),
             isOnline = obj.optBoolean("is_online", false),
             lastSeen = parseTimestampMillis(obj.opt("last_seen")),
+            showOnlineStatus = showOnline,
+            hiddenStoryUsers = hiddenStoryUsers,
             vipUntil = parseTimestampMillis(obj.opt("vip_until")),
             aiImagesUsed = obj.optInt("ai_images_used", 0).coerceAtLeast(0),
             createdAt = parseTimestampMillis(obj.opt("created_at")),
@@ -1432,6 +1479,8 @@ class SupabaseRealtimeService(private val context: Context) {
             pollVotes = votes,
             reactions = reactions,
             pinned = obj.optBoolean("pinned", false),
+            isVanish = obj.optBoolean("is_vanish", false),
+            isRead = obj.optBoolean("is_read", false),
             createdAt = obj.optLong("created_at", 0L),
             expiresAt = obj.optLong("expires_at", 0L)
         )
@@ -2167,6 +2216,219 @@ class SupabaseRealtimeService(private val context: Context) {
             prefer = "return=minimal"
         ).map {
             _activeDevicesFlow.value = _activeDevicesFlow.value.filter { it.deviceId == cleanDev }
+        }
+    }
+
+    // =========================================================================
+    // ONLINE PRIVACY, HIDDEN STORY USERS, 24H NOTES, PROFILE VISITORS & VANISH
+    // =========================================================================
+
+    suspend fun updateShowOnlineStatus(uid: String, showOnlineStatus: Boolean): Result<Unit> {
+        val targetUid = uid.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(Unit)
+        _profilesFlow.value = _profilesFlow.value.map { p ->
+            if (p.uid == targetUid) p.copy(showOnlineStatus = showOnlineStatus) else p
+        }
+        val body = JSONObject().apply {
+            put("show_online_status", showOnlineStatus)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun updateHiddenStoryUsers(uid: String, hiddenUserIds: List<String>): Result<Unit> {
+        val targetUid = uid.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(Unit)
+        val cleanList = hiddenUserIds.map { it.trim() }.filter { it.isNotBlank() && it != targetUid }.distinct()
+        _profilesFlow.value = _profilesFlow.value.map { p ->
+            if (p.uid == targetUid) p.copy(hiddenStoryUsers = cleanList) else p
+        }
+        val body = JSONObject().apply {
+            put("hidden_story_users", JSONArray(cleanList))
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun fetchActiveNotes(): Result<List<UserNote>> {
+        val nowMs = System.currentTimeMillis()
+        return executeRest("user_notes?expires_at=gt.$nowMs&select=*&order=updated_at.desc&limit=100").mapCatching { raw ->
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val noteText = obj.text("text").trim()
+                    if (noteText.isBlank()) continue
+                    add(
+                        UserNote(
+                            id = obj.text("id").ifBlank { obj.text("user_id") },
+                            uid = obj.text("user_id"),
+                            displayName = obj.text("display_name"),
+                            handle = obj.text("handle"),
+                            photoUrl = obj.text("photo_url"),
+                            text = noteText,
+                            musicLabel = obj.text("music_label"),
+                            createdAt = parseTimestampMillis(obj.opt("created_at")),
+                            expiresAt = parseTimestampMillis(obj.opt("expires_at"))
+                        )
+                    )
+                }
+            }.filter { it.isActive(nowMs) }
+            _userNotesFlow.value = list
+            list
+        }
+    }
+
+    suspend fun upsertUserNote(
+        uid: String,
+        displayName: String,
+        handle: String,
+        photoUrl: String,
+        text: String,
+        musicLabel: String = ""
+    ): Result<Unit> {
+        val targetUid = uid.trim().ifBlank { currentUserId }
+        val cleanText = text.trim().take(60)
+        if (targetUid.isBlank() || cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter a short note up to 60 characters"))
+        }
+        val nowMs = System.currentTimeMillis()
+        val expiresAtMs = nowMs + 86_400_000L
+        val cleanMusic = musicLabel.trim().take(48)
+        val note = UserNote(
+            id = targetUid,
+            uid = targetUid,
+            displayName = displayName.trim().ifBlank { "User" },
+            handle = handle.trim(),
+            photoUrl = photoUrl.trim(),
+            text = cleanText,
+            musicLabel = cleanMusic,
+            createdAt = nowMs,
+            expiresAt = expiresAtMs
+        )
+        _userNotesFlow.value = listOf(note) + _userNotesFlow.value.filterNot { it.uid == targetUid }
+        val body = JSONObject().apply {
+            put("id", targetUid)
+            put("user_id", targetUid)
+            put("display_name", note.displayName)
+            put("handle", note.handle)
+            put("photo_url", note.photoUrl)
+            put("text", note.text)
+            put("music_label", note.musicLabel)
+            put("created_at", nowMs)
+            put("updated_at", nowMs)
+            put("expires_at", expiresAtMs)
+        }
+        return executeRest(
+            pathAndQuery = "user_notes",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchActiveNotes()
+        }
+    }
+
+    suspend fun deleteUserNote(uid: String): Result<Unit> {
+        val targetUid = uid.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(Unit)
+        _userNotesFlow.value = _userNotesFlow.value.filterNot { it.uid == targetUid }
+        return executeRest(
+            pathAndQuery = "user_notes?user_id=eq.${enc(targetUid)}",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun fetchProfileVisitors(viewedUid: String): Result<List<ProfileVisitor>> {
+        val targetUid = viewedUid.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(emptyList())
+        return executeRest(
+            "profile_views?viewed_id=eq.${enc(targetUid)}&select=*&order=viewed_at.desc&limit=100"
+        ).mapCatching { raw ->
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            val profilesByUid = _profilesFlow.value.associateBy { it.uid }
+            val nowMs = System.currentTimeMillis()
+            val dedupByViewer = linkedMapOf<String, ProfileVisitor>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val viewerUid = obj.text("viewer_id")
+                if (viewerUid.isBlank() || viewerUid == targetUid) continue
+                val profile = profilesByUid[viewerUid]
+                val email = obj.text("viewer_email").ifBlank { profile?.email.orEmpty() }
+                val visitor = ProfileVisitor(
+                    id = obj.text("id").ifBlank { "${viewerUid}_$targetUid" },
+                    viewerUid = viewerUid,
+                    viewedUid = targetUid,
+                    viewerName = profile?.displayName?.ifBlank { obj.text("viewer_name") }
+                        ?: obj.text("viewer_name").ifBlank { "X Flox User" },
+                    viewerHandle = profile?.handle?.ifBlank { obj.text("viewer_handle") }
+                        ?: obj.text("viewer_handle"),
+                    viewerPhotoUrl = profile?.photoUrl?.ifBlank { obj.text("viewer_photo_url") }
+                        ?: obj.text("viewer_photo_url"),
+                    viewerEmail = email,
+                    isViewerVip = (profile?.vipUntil ?: 0L) > nowMs,
+                    isViewerFounder = AppConfig.isFounderAdminEmail(email),
+                    viewedAt = parseTimestampMillis(obj.opt("viewed_at"))
+                )
+                val existing = dedupByViewer[viewerUid]
+                if (existing == null || visitor.viewedAt > existing.viewedAt) {
+                    dedupByViewer[viewerUid] = visitor
+                }
+            }
+            val list = dedupByViewer.values.sortedByDescending { it.viewedAt }
+            if (targetUid == currentUserId) {
+                _profileVisitorsFlow.value = list
+            }
+            list
+        }
+    }
+
+    suspend fun recordProfileView(viewer: UserProfile, viewedUid: String): Result<Unit> {
+        val viewerUid = viewer.uid.trim().ifBlank { currentUserId }
+        val targetUid = viewedUid.trim()
+        if (viewerUid.isBlank() || targetUid.isBlank() || viewerUid == targetUid) {
+            return Result.success(Unit)
+        }
+        val nowMs = System.currentTimeMillis()
+        val body = JSONObject().apply {
+            put("id", "${viewerUid}_$targetUid")
+            put("viewer_id", viewerUid)
+            put("viewed_id", targetUid)
+            put("viewer_name", viewer.displayName.trim().ifBlank { "X Flox User" })
+            put("viewer_handle", viewer.handle.trim())
+            put("viewer_photo_url", viewer.photoUrl.trim())
+            put("viewer_email", viewer.email.trim())
+            put("viewed_at", nowMs)
+        }
+        return executeRest(
+            pathAndQuery = "profile_views",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map { }
+    }
+
+    suspend fun deleteMessagesByIds(chatId: String, msgIds: List<String>): Result<Unit> {
+        val cleanIds = msgIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (chatId.isBlank() || cleanIds.isEmpty()) return Result.success(Unit)
+        val joined = cleanIds.joinToString(",") { enc(it) }
+        return executeRest(
+            pathAndQuery = "messages?chat_id=eq.${enc(chatId)}&id=in.($joined)",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map {
+            _chatMessageUpdates.tryEmit(chatId)
         }
     }
 }

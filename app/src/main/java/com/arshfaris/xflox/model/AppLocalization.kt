@@ -59,21 +59,12 @@ object AppLocalization {
     ): String {
         if (isOnline) return translate("Online", languageLabel)
         if (lastSeenMillis <= 0L) return translate("Offline", languageLabel)
-        val elapsedSec = ((nowMillis - lastSeenMillis).coerceAtLeast(1_000L)) / 1_000L
-        val unitText = when {
-            elapsedSec < 60L -> "${elapsedSec}s ago"
-            elapsedSec < 3_600L -> "${elapsedSec / 60L}m ago"
-            elapsedSec < 86_400L -> "${elapsedSec / 3_600L}h ago"
-            else -> "${elapsedSec / 86_400L}d ago"
-        }
-        val prefix = translate("Last seen", languageLabel)
-        val agoWord = translate("ago", languageLabel)
-        return if (languageLabel.startsWith("English", ignoreCase = true)) {
-            "$prefix $unitText"
-        } else {
-            val numberAndUnit = unitText.removeSuffix(" ago")
-            "$prefix $numberAndUnit $agoWord"
-        }
+        return PresencePrivacyPolicy.formatExactElapsedLabel(
+            prefix = "Last seen",
+            timestampMillis = lastSeenMillis,
+            nowMillis = nowMillis,
+            languageLabel = languageLabel
+        )
     }
 
     private val lowerKeyCache = mutableMapOf<Map<String, String>, Map<String, String>>()

@@ -104,6 +104,43 @@ class SupabaseStorageService(private val context: Context) {
         }
     }
 
+    suspend fun uploadVoiceNote(
+        uri: Uri,
+        chatId: String,
+        fallbackMimeType: String = "audio/mp4",
+        extension: String = "m4a"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            var lastError: Throwable? = null
+            if (AppConfig.isSupabaseConfigured()) {
+                val sbVoiceResult = SupabaseClient.uploadVoiceNote(
+                    context = context,
+                    uri = uri,
+                    chatId = chatId,
+                    fallbackMimeType = fallbackMimeType,
+                    extension = extension
+                )
+                if (sbVoiceResult.isSuccess) {
+                    return@withContext sbVoiceResult
+                }
+                lastError = sbVoiceResult.exceptionOrNull()
+                Log.w("MediaStorage", "voice_notes bucket fallback triggered: ${lastError?.message}")
+            }
+            val fallback = uploadMedia(
+                uri = uri,
+                folder = "chat_voice/$chatId",
+                fallbackMimeType = fallbackMimeType,
+                extension = extension
+            )
+            if (fallback.isSuccess) return@withContext fallback
+            Result.failure(fallback.exceptionOrNull() ?: lastError ?: IllegalStateException("Voice upload failed"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /**
      * Uploads Reel videos directly to Firebase Storage (`reels/<uid>/<uuid>.mp4`)
      * so Supabase storage capacity is preserved exclusively for chat/profile data.

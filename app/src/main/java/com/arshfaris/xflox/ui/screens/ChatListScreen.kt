@@ -165,6 +165,8 @@ fun ChatListScreen(
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val ownerReverifyNonce by viewModel.ownerReverifyNonce.collectAsStateWithLifecycle()
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
+    val userNotes by viewModel.userNotes.collectAsStateWithLifecycle()
+    val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
 
     var showMutualOnly by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -175,6 +177,8 @@ fun ChatListScreen(
     var activeDecoyThread by remember { mutableStateOf<DecoyVaultChatThread?>(null) }
     var pendingUnfollowPeer by remember { mutableStateOf<UserProfile?>(null) }
     var inspectedProfileUid by remember { mutableStateOf<String?>(null) }
+    var showNoteEditorDialog by remember { mutableStateOf(false) }
+    var inspectedFriendNote by remember { mutableStateOf<com.arshfaris.xflox.model.UserNote?>(null) }
     val selfUid = currentUser.uid.ifBlank { viewModel.currentUserId }
     val anyVaultOpen = isVaultUnlocked || isDecoyVaultMode
 
@@ -481,7 +485,8 @@ fun ChatListScreen(
 
             // Subtle Founder Online Pulse Pill
             val activeFounder = founderProfile
-            if (activeFounder != null && activeFounder.isOnline && activeFounder.uid != viewModel.currentUserId) {
+            val founderPresence = activeFounder?.let { viewModel.resolveVisiblePresenceFor(it, nowMillis) }
+            if (activeFounder != null && founderPresence?.visible == true && founderPresence.isOnline && activeFounder.uid != viewModel.currentUserId) {
                 item(key = "chat_founder_online_pill") {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         com.arshfaris.xflox.ui.components.FounderOnlinePulsePill(
@@ -593,8 +598,23 @@ fun ChatListScreen(
                 }
             }
 
-            // Messages Label + Clean Pinned Personal Chat (User's own real profile — opens full ChatScreen immediately)
+            // 24-Hour Notes / Thought Bubble Tray + Messages Label + Clean Pinned Personal Chat
             if (searchQuery.isBlank() && selfUid.isNotBlank()) {
+                item(key = "chat_user_notes_tray") {
+                    val activeNotes = remember(userNotes, nowMillis) {
+                        userNotes.filter { it.isActive(nowMillis) }
+                    }
+                    val myNote = activeNotes.firstOrNull { it.uid == selfUid }
+                    val friendNotes = activeNotes.filter { it.uid != selfUid }
+                    UserNotesTray(
+                        currentUser = currentUser,
+                        myNote = myNote,
+                        friendNotes = friendNotes,
+                        onEditMyNote = { showNoteEditorDialog = true },
+                        onTapFriendNote = { note -> inspectedFriendNote = note }
+                    )
+                }
+
                 item(key = "messages_section_header") {
                     Row(
                         modifier = Modifier
@@ -920,15 +940,41 @@ fun ChatListScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (isPeerFounder) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clickable { inspectedProfileUid = peer.uid }
-                                            .testTag("chat_peer_avatar_${peer.uid}")
-                                    ) {
-                                        com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
-                                            avatarSize = 48.dp,
-                                            ringWidth = 2.2.dp
+                                val peerPresence = viewModel.resolveVisiblePresenceFor(peer, nowMillis)
+                                Box {
+                                    if (isPeerFounder) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clickable { inspectedProfileUid = peer.uid }
+                                                .testTag("chat_peer_avatar_${peer.uid}")
+                                        ) {
+                                            com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                                avatarSize = 48.dp,
+                                                ringWidth = 2.2.dp
+                                            ) {
+                                                UserAvatar(
+                                                    photoUrl = peer.photoUrl,
+                                                    displayName = peer.displayName,
+                                                    size = 48.dp
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = if (isMutual) 1.8.dp else 1.2.dp,
+                                                    brush = Brush.sweepGradient(
+                                                        listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
+                                                    ),
+                                                    shape = CircleShape
+                                                )
+                                                .padding(2.5.dp)
+                                                .clickable { inspectedProfileUid = peer.uid }
+                                                .testTag("chat_peer_avatar_${peer.uid}"),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             UserAvatar(
                                                 photoUrl = peer.photoUrl,
@@ -937,27 +983,16 @@ fun ChatListScreen(
                                             )
                                         }
                                     }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .border(
-                                                width = if (isMutual) 1.8.dp else 1.2.dp,
-                                                brush = Brush.sweepGradient(
-                                                    listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
-                                                ),
-                                                shape = CircleShape
-                                            )
-                                            .padding(2.5.dp)
-                                            .clickable { inspectedProfileUid = peer.uid }
-                                            .testTag("chat_peer_avatar_${peer.uid}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        UserAvatar(
-                                            photoUrl = peer.photoUrl,
-                                            displayName = peer.displayName,
-                                            size = 48.dp
+                                    if (peerPresence.visible && peerPresence.isOnline) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF070B17))
+                                                .padding(2.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF22C55E))
                                         )
                                     }
                                 }
@@ -977,6 +1012,31 @@ fun ChatListScreen(
                                         UserVerificationBadge(user = peer, size = 15.dp)
                                         if (isPeerFounder) {
                                             com.arshfaris.xflox.ui.components.OfficialCreatorChip()
+                                        }
+                                    }
+                                    if (peerPresence.visible && peerPresence.label.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (peerPresence.isOnline) Color(0xFF22C55E)
+                                                        else TextSecondary.copy(alpha = 0.6f)
+                                                    )
+                                            )
+                                            Text(
+                                                text = peerPresence.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (peerPresence.isOnline) FontWeight.SemiBold else FontWeight.Normal
+                                                ),
+                                                color = if (peerPresence.isOnline) Color(0xFF22C55E) else TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     Row(
@@ -1122,6 +1182,31 @@ fun ChatListScreen(
             LiveRoomsModalSheet(
                 viewModel = viewModel,
                 onDismiss = { showLiveRoomsSheet = false }
+            )
+        }
+        if (showNoteEditorDialog) {
+            val myActiveNote = userNotes.firstOrNull { it.uid == selfUid && it.isActive(nowMillis) }
+            NoteEditorDialog(
+                currentNote = myActiveNote,
+                onPublish = { text, music ->
+                    viewModel.publishUserNote(text, music) { showNoteEditorDialog = false }
+                },
+                onClearNote = {
+                    viewModel.clearUserNote { showNoteEditorDialog = false }
+                },
+                onDismiss = { showNoteEditorDialog = false }
+            )
+        }
+        val activeFriendNote = inspectedFriendNote
+        if (activeFriendNote != null) {
+            FriendNoteDetailDialog(
+                note = activeFriendNote,
+                onMessageFriend = {
+                    val targetUid = activeFriendNote.uid
+                    inspectedFriendNote = null
+                    onOpenChat(targetUid)
+                },
+                onDismiss = { inspectedFriendNote = null }
             )
         }
         if (isChatListShieldHidden) {

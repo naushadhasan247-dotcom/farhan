@@ -32,6 +32,8 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.IntruderEvent
 import com.arshfaris.xflox.model.LiveRoom
 import com.arshfaris.xflox.model.MyAppListing
+import com.arshfaris.xflox.model.PresencePrivacyPolicy
+import com.arshfaris.xflox.model.ProfileVisitor
 import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.SavedCollectionItem
@@ -39,13 +41,17 @@ import com.arshfaris.xflox.model.ScheduledMessageRecord
 import com.arshfaris.xflox.model.SecretMediaVaultState
 import com.arshfaris.xflox.model.SecurityQuestionRecord
 import com.arshfaris.xflox.model.StoryItem
+import com.arshfaris.xflox.model.StoryPrivacyPolicy
 import com.arshfaris.xflox.model.SupportChatMessage
 import com.arshfaris.xflox.model.SupportThreadSummary
 import com.arshfaris.xflox.model.SupportTicket
 import com.arshfaris.xflox.model.UserAppPreferences
 import com.arshfaris.xflox.model.UserIdentityPolicy
+import com.arshfaris.xflox.model.UserNote
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.VanishChatPolicy
 import com.arshfaris.xflox.model.VaultRecoveryPayload
+import com.arshfaris.xflox.model.VisiblePresenceStatus
 import com.arshfaris.xflox.model.XaiChatMessage
 import com.arshfaris.xflox.model.XaiModelOption
 import com.arshfaris.xflox.model.XaiUsageQuota
@@ -459,12 +465,14 @@ class XfloxViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val stories: StateFlow<List<StoryItem>> =
-        combine<List<StoryItem>, List<StoryItem>, Set<String>, List<StoryItem>>(
+        combine(
             repository.observeActiveStories().catch { emit(emptyList()) },
             supabaseRealtime?.storiesFlow ?: flowOf<List<StoryItem>>(emptyList()),
-            closeFriendAuthorsForMe
-        ) { rtdbStories, sbStories, allowedAuthors ->
+            closeFriendAuthorsForMe,
+            users
+        ) { rtdbStories, sbStories, allowedAuthors, allUsers ->
             val now = System.currentTimeMillis()
+            val usersByUid = allUsers.associateBy { it.uid }
             val merged = linkedMapOf<String, StoryItem>()
             rtdbStories.forEach { merged[it.id] = it }
             sbStories.forEach { sb ->
@@ -472,12 +480,26 @@ class XfloxViewModel(
                 merged[sb.id] = if (prev == null) sb else sb.copy(viewers = prev.viewers + sb.viewers)
             }
             merged.values.filter { story ->
-                story.expiresAt > now &&
-                    (story.audience != "CLOSE_FRIENDS" ||
-                        story.authorUid == currentUserId ||
-                        story.authorUid in allowedAuthors)
+                StoryPrivacyPolicy.isStoryVisibleToViewer(
+                    story = story,
+                    viewerUid = currentUserId,
+                    authorProfile = usersByUid[story.authorUid],
+                    closeFriendAuthorsForMe = allowedAuthors,
+                    nowMillis = now
+                )
             }.sortedByDescending { it.createdAt }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val userNotes: StateFlow<List<UserNote>> =
+        (supabaseRealtime?.userNotesFlow ?: flowOf<List<UserNote>>(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val profileVisitors: StateFlow<List<ProfileVisitor>> =
+        (supabaseRealtime?.profileVisitorsFlow ?: flowOf<List<ProfileVisitor>>(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _vanishModeChats = MutableStateFlow<Set<String>>(emptySet())
+    val vanishModeChats: StateFlow<Set<String>> = _vanishModeChats.asStateFlow()
 
     private val _remoteFeedMyApps = MutableStateFlow<List<MyAppListing>>(emptyList())
     private val _latestMyAppsFeedUrl = MutableStateFlow("")
@@ -805,6 +827,7 @@ class XfloxViewModel(
         // Auto-flush offline queue & re-sync FCM token immediately when internet returns
         viewModelScope.launch {
             isOnline.collect { online ->
+                com.arshfaris.xflox.data.AppPresenceTracker.onConnectivityChanged(online)
                 if (!online) {
                     wasOffline = true
                 } else {
@@ -2328,6 +2351,7 @@ class XfloxViewModel(
         }
         val chatId = computeChatId(currentUserId, peerUid)
         val timer = myActiveChatSettings.value.selfDestructSeconds
+        val vanishActive = peerUid in _vanishModeChats.value
         val messageId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val pendingItem = PendingOutboundMessage(
@@ -2353,6 +2377,7 @@ class XfloxViewModel(
                 replyToId = replyToId,
                 replyToText = replyToText,
                 selfDestructSeconds = timer,
+                isVanish = vanishActive,
                 createdAt = now
             )
             if (sbResult?.isFailure == true &&
@@ -2369,6 +2394,7 @@ class XfloxViewModel(
                 replyToId = replyToId,
                 replyToText = replyToText,
                 selfDestructSeconds = timer,
+                isVanish = vanishActive,
                 createdAt = now
             )
             if (sbResult?.isSuccess != true && rtdbResult.isFailure) {
@@ -2700,6 +2726,7 @@ class XfloxViewModel(
                 }
 
                 val timer = myActiveChatSettings.value.selfDestructSeconds
+                val vanishActive = peerUid in _vanishModeChats.value
                 val msgId = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
                 val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
@@ -2710,6 +2737,7 @@ class XfloxViewModel(
                     text = "",
                     imageUrl = resolvedUrl,
                     selfDestructSeconds = timer,
+                    isVanish = vanishActive,
                     createdAt = now
                 )
                 val rtdbRes = repository.sendMessageWithId(
@@ -2719,6 +2747,7 @@ class XfloxViewModel(
                     text = "",
                     imageUrl = resolvedUrl,
                     selfDestructSeconds = timer,
+                    isVanish = vanishActive,
                     createdAt = now
                 )
                 if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
@@ -2749,9 +2778,10 @@ class XfloxViewModel(
             _isBusy.value = true
             try {
                 val chatId = computeChatId(currentUserId, peerUid)
-                val uploadResult = storageService.uploadMedia(
+                val vanishActive = peerUid in _vanishModeChats.value
+                val uploadResult = storageService.uploadVoiceNote(
                     uri = audioUri,
-                    folder = "chat_voice/$chatId",
+                    chatId = chatId,
                     fallbackMimeType = "audio/mp4",
                     extension = "m4a"
                 )
@@ -2769,6 +2799,7 @@ class XfloxViewModel(
                             audioUrl = url,
                             audioDurationSec = durationSec.coerceAtLeast(1),
                             selfDestructSeconds = timer,
+                            isVanish = vanishActive,
                             createdAt = now
                         )
                         val rtdbRes = repository.sendMessageWithId(
@@ -2779,6 +2810,7 @@ class XfloxViewModel(
                             audioUrl = url,
                             audioDurationSec = durationSec.coerceAtLeast(1),
                             selfDestructSeconds = timer,
+                            isVanish = vanishActive,
                             createdAt = now
                         )
                         if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
@@ -2831,6 +2863,7 @@ class XfloxViewModel(
                 resolvedResult.fold(
                     onSuccess = { url ->
                         val timer = myActiveChatSettings.value.selfDestructSeconds
+                        val vanishActive = peerUid in _vanishModeChats.value
                         val msgId = UUID.randomUUID().toString()
                         val now = System.currentTimeMillis()
                         val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
@@ -2841,6 +2874,7 @@ class XfloxViewModel(
                             text = "",
                             videoUrl = url,
                             selfDestructSeconds = timer,
+                            isVanish = vanishActive,
                             createdAt = now
                         )
                         val rtdbRes = repository.sendMessageWithId(
@@ -2850,6 +2884,7 @@ class XfloxViewModel(
                             text = "",
                             videoUrl = url,
                             selfDestructSeconds = timer,
+                            isVanish = vanishActive,
                             createdAt = now
                         )
                         if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
@@ -3764,6 +3799,145 @@ class XfloxViewModel(
             supabaseRealtime?.dismissUserReport(reportId)
                 ?.onSuccess { _statusMessage.value = "Report dismissed" }
                 ?.onFailure { err -> _statusMessage.value = err.localizedMessage ?: "Failed to dismiss report" }
+        }
+    }
+
+    // =========================================================================
+    // PRESENCE PRIVACY, STORY PRIVACY, 24H NOTES, VANISH MODE & VISITORS
+    // =========================================================================
+
+    fun resolveVisiblePresenceFor(
+        target: UserProfile,
+        now: Long = _nowMillis.value
+    ): VisiblePresenceStatus {
+        val viewer = currentUserProfile.value
+        val isOwner = AppConfig.isFounderAdminEmail(sessionEmail)
+        val ghost = isOwner && preferences.value.ownerGhostModeEnabled
+        return PresencePrivacyPolicy.resolvePresenceStatus(
+            viewer = viewer,
+            target = target,
+            viewerIsFounderAdmin = isOwner,
+            viewerGhostMode = ghost,
+            nowMillis = now,
+            languageLabel = preferences.value.languageLabel
+        )
+    }
+
+    fun setShowOnlineStatus(visible: Boolean) {
+        viewModelScope.launch {
+            supabaseRealtime?.updateShowOnlineStatus(currentUserId, visible)
+                ?.onSuccess {
+                    _statusMessage.value = if (visible) {
+                        "Online & Last Seen status visible"
+                    } else {
+                        "Online & Last Seen hidden (mutual privacy active)"
+                    }
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to update presence privacy"
+                }
+        }
+    }
+
+    fun toggleHiddenStoryUser(targetUid: String) {
+        if (targetUid.isBlank() || targetUid == currentUserId) return
+        val current = currentUserProfile.value.hiddenStoryUsers
+        val next = if (targetUid in current) {
+            current.filterNot { it == targetUid }
+        } else {
+            (current + targetUid).distinct()
+        }
+        setHiddenStoryUsers(next)
+    }
+
+    fun setHiddenStoryUsers(hiddenUids: List<String>) {
+        viewModelScope.launch {
+            supabaseRealtime?.updateHiddenStoryUsers(currentUserId, hiddenUids)
+                ?.onSuccess {
+                    _statusMessage.value = "Story privacy updated (${hiddenUids.size} hidden)"
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to update story privacy"
+                }
+        }
+    }
+
+    fun publishUserNote(text: String, musicLabel: String = "", onComplete: () -> Unit = {}) {
+        val me = currentUserProfile.value
+        viewModelScope.launch {
+            supabaseRealtime?.upsertUserNote(
+                uid = currentUserId,
+                displayName = me.displayName.ifBlank { me.handle },
+                handle = me.handle,
+                photoUrl = me.photoUrl,
+                text = text,
+                musicLabel = musicLabel
+            )?.onSuccess {
+                _statusMessage.value = "24h Note posted!"
+                onComplete()
+            }?.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Could not post note"
+            }
+        }
+    }
+
+    fun clearUserNote(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            supabaseRealtime?.deleteUserNote(currentUserId)
+                ?.onSuccess {
+                    _statusMessage.value = "Your note was cleared"
+                    onComplete()
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Could not clear note"
+                }
+        }
+    }
+
+    fun isVanishModeFor(peerUid: String): Boolean = peerUid in _vanishModeChats.value
+
+    fun toggleVanishMode(peerUid: String) {
+        if (peerUid.isBlank()) return
+        val nextActive = peerUid !in _vanishModeChats.value
+        _vanishModeChats.update { current ->
+            if (nextActive) current + peerUid else current - peerUid
+        }
+        _statusMessage.value = if (nextActive) {
+            "Vanish Mode active • Seen messages disappear when you leave"
+        } else {
+            cleanupSeenVanishMessagesOnClose(peerUid)
+            "Vanish Mode turned off"
+        }
+    }
+
+    fun cleanupSeenVanishMessagesOnClose(peerUid: String) {
+        if (peerUid.isBlank()) return
+        val chatId = computeChatId(currentUserId, peerUid)
+        val snapshot = activeMessages.value
+        val toDelete = snapshot
+            .filter { msg -> VanishChatPolicy.shouldDeleteSeenVanishMessage(msg, currentUserId) }
+            .map { it.id }
+        if (toDelete.isEmpty()) return
+        viewModelScope.launch {
+            supabaseRealtime?.deleteMessagesByIds(chatId, toDelete)
+            toDelete.forEach { msgId ->
+                runCatching { repository.deleteMessage(chatId, msgId) }
+            }
+        }
+    }
+
+    fun logProfileVisit(viewedUid: String) {
+        if (viewedUid.isBlank() || viewedUid == currentUserId) return
+        if (AppConfig.isFounderAdminEmail(sessionEmail) && preferences.value.ownerGhostModeEnabled) return
+        val viewer = currentUserProfile.value
+        viewModelScope.launch {
+            supabaseRealtime?.recordProfileView(viewer, viewedUid)
+        }
+    }
+
+    fun refreshProfileVisitors() {
+        viewModelScope.launch {
+            supabaseRealtime?.fetchProfileVisitors(currentUserId)
         }
     }
 

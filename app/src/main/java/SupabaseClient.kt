@@ -34,6 +34,7 @@ object SupabaseClient {
 
     // Public Supabase Storage bucket for X Flox video & image uploads
     const val MEDIA_BUCKET = "media"
+    const val VOICE_NOTES_BUCKET = "voice_notes"
 
     // Guard against exhausting heap memory on low-RAM Android devices when reading video bytes
     private const val MAX_DIRECT_UPLOAD_BYTES = 100L * 1024L * 1024L // 100 MB
@@ -236,6 +237,46 @@ object SupabaseClient {
             val bucket = storage.from("store_assets")
             val parsedContentType = runCatching { ContentType.parse(mimeType) }
                 .getOrDefault(ContentType.Application.OctetStream)
+            bucket.upload(path = objectPath, data = bytes) {
+                upsert = true
+                contentType = parsedContentType
+            }
+            Result.success(bucket.publicUrl(objectPath))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a voice note (.m4a/.mp4 audio) directly into the Supabase "voice_notes" bucket.
+     */
+    suspend fun uploadVoiceNote(
+        context: Context,
+        uri: Uri,
+        chatId: String,
+        fallbackMimeType: String = "audio/mp4",
+        extension: String = "m4a"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!isConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase is not configured yet.")
+                )
+            }
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: fallbackMimeType
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Unable to read recorded voice note.")
+                )
+            val safeChat = chatId.trim('/').replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "chat" }
+            val safeExt = extension.trim('.').lowercase().ifBlank { "m4a" }
+            val objectPath = "$safeChat/${UUID.randomUUID()}.$safeExt"
+            val bucket = storage.from(VOICE_NOTES_BUCKET)
+            val parsedContentType = runCatching { ContentType.parse(mimeType) }
+                .getOrDefault(ContentType.Audio.MP4)
             bucket.upload(path = objectPath, data = bytes) {
                 upsert = true
                 contentType = parsedContentType

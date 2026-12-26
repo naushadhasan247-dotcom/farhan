@@ -708,3 +708,133 @@ create trigger trg_profiles_anti_impersonation
   before insert or update of username, display_name on public.profiles
   for each row execute function public.prevent_reserved_impersonation_names();
 
+-- =====================================================================
+-- 5) Presence Privacy, Story Exclusions, Vanish Mode, 24h Notes,
+--    Profile Visitors & Voice Notes Storage Bucket (Additive Migration)
+-- =====================================================================
+
+alter table if exists public.profiles
+  add column if not exists show_online_status boolean not null default true;
+
+alter table if exists public.profiles
+  add column if not exists hidden_story_users jsonb not null default '[]'::jsonb;
+
+alter table if exists public.messages
+  add column if not exists is_vanish boolean not null default false;
+
+create table if not exists public.user_notes (
+  id text primary key,
+  user_id text not null,
+  display_name text not null default '',
+  handle text not null default '',
+  photo_url text not null default '',
+  text text not null default '',
+  music_label text not null default '',
+  created_at bigint not null default 0,
+  updated_at bigint not null default 0,
+  expires_at bigint not null default 0
+);
+
+create index if not exists idx_user_notes_expires_at on public.user_notes (expires_at desc);
+
+alter table public.user_notes enable row level security;
+
+drop policy if exists "user_notes_select_authenticated" on public.user_notes;
+create policy "user_notes_select_authenticated"
+  on public.user_notes for select
+  to authenticated
+  using (true);
+
+drop policy if exists "user_notes_insert_own" on public.user_notes;
+create policy "user_notes_insert_own"
+  on public.user_notes for insert
+  to authenticated
+  with check (auth.uid()::text = user_id);
+
+drop policy if exists "user_notes_update_own" on public.user_notes;
+create policy "user_notes_update_own"
+  on public.user_notes for update
+  to authenticated
+  using (auth.uid()::text = user_id)
+  with check (auth.uid()::text = user_id);
+
+drop policy if exists "user_notes_delete_own" on public.user_notes;
+create policy "user_notes_delete_own"
+  on public.user_notes for delete
+  to authenticated
+  using (auth.uid()::text = user_id);
+
+alter table public.user_notes replica identity full;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'user_notes'
+  ) then
+    alter publication supabase_realtime add table public.user_notes;
+  end if;
+exception when duplicate_object then null;
+end $$;
+
+create table if not exists public.profile_views (
+  id text primary key,
+  viewer_id text not null,
+  viewed_id text not null,
+  viewer_name text not null default '',
+  viewer_handle text not null default '',
+  viewer_photo_url text not null default '',
+  viewer_email text not null default '',
+  viewed_at bigint not null default 0
+);
+
+create index if not exists idx_profile_views_viewed_id on public.profile_views (viewed_id, viewed_at desc);
+
+alter table public.profile_views enable row level security;
+
+drop policy if exists "profile_views_select_target_or_viewer" on public.profile_views;
+create policy "profile_views_select_target_or_viewer"
+  on public.profile_views for select
+  to authenticated
+  using (auth.uid()::text = viewed_id or auth.uid()::text = viewer_id);
+
+drop policy if exists "profile_views_insert_viewer" on public.profile_views;
+create policy "profile_views_insert_viewer"
+  on public.profile_views for insert
+  to authenticated
+  with check (auth.uid()::text = viewer_id);
+
+drop policy if exists "profile_views_update_viewer" on public.profile_views;
+create policy "profile_views_update_viewer"
+  on public.profile_views for update
+  to authenticated
+  using (auth.uid()::text = viewer_id)
+  with check (auth.uid()::text = viewer_id);
+
+alter table public.profile_views replica identity full;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'profile_views'
+  ) then
+    alter publication supabase_realtime add table public.profile_views;
+  end if;
+exception when duplicate_object then null;
+end $$;
+
+insert into storage.buckets (id, name, public)
+values ('voice_notes', 'voice_notes', true)
+on conflict (id) do nothing;
+
+drop policy if exists "voice_notes_public_read" on storage.objects;
+create policy "voice_notes_public_read"
+  on storage.objects for select
+  using (bucket_id = 'voice_notes');
+
+drop policy if exists "voice_notes_auth_insert" on storage.objects;
+create policy "voice_notes_auth_insert"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'voice_notes');
+
+

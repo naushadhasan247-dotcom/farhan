@@ -17,6 +17,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -30,6 +31,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -127,12 +131,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -154,11 +161,16 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import com.arshfaris.xflox.model.VisiblePresenceStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -255,7 +267,14 @@ fun ChatScreen(
     onBack: () -> Unit,
     onSwitchNextChat: (() -> Unit)? = null
 ) {
-    BackHandler { onBack() }
+    val vanishChats by viewModel.vanishModeChats.collectAsStateWithLifecycle()
+    val isVanishMode = peerUid in vanishChats
+    val handleBackWithVanishCleanup: () -> Unit = {
+        viewModel.cleanupSeenVanishMessagesOnClose(peerUid)
+        onBack()
+    }
+
+    BackHandler { handleBackWithVanishCleanup() }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -588,6 +607,7 @@ fun ChatScreen(
     // Real Voice Message Recorder State (Android MediaRecorder -> .m4a AAC)
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
+    val recordingAmplitudes = remember { mutableStateListOf<Float>() }
     var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var activeAudioFile by remember { mutableStateOf<File?>(null) }
     var recordingStartMs by remember { mutableLongStateOf(0L) }
@@ -605,6 +625,7 @@ fun ChatScreen(
         }
         isRecordingVoice = false
         recordingSeconds = 0
+        recordingAmplitudes.clear()
     }
 
     fun startVoiceRecording() {
@@ -631,6 +652,7 @@ fun ChatScreen(
             activeAudioFile = outFile
             recordingStartMs = System.currentTimeMillis()
             recordingSeconds = 0
+            recordingAmplitudes.clear()
             isRecordingVoice = true
         }.onFailure { err ->
             releaseRecorder(deleteFile = true)
@@ -684,8 +706,14 @@ fun ChatScreen(
 
     LaunchedEffect(isRecordingVoice) {
         while (isRecordingVoice) {
-            delay(250L)
+            delay(90L)
             recordingSeconds = ((System.currentTimeMillis() - recordingStartMs) / 1000L).toInt().coerceAtLeast(0)
+            val amp = runCatching { activeRecorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+            val normalized = (amp / 32767f).coerceIn(0.08f, 1.0f)
+            recordingAmplitudes.add(normalized)
+            if (recordingAmplitudes.size > 26) {
+                recordingAmplitudes.removeAt(0)
+            }
             if (recordingSeconds >= 120) {
                 finishAndSendVoiceRecording()
             }
@@ -709,6 +737,7 @@ fun ChatScreen(
             releaseRecorder(deleteFile = true)
             if (peerUid.isNotBlank()) {
                 viewModel.sendTypingIndicator(peerUid, isTyping = false)
+                viewModel.cleanupSeenVanishMessagesOnClose(peerUid)
             }
         }
     }
@@ -817,11 +846,19 @@ fun ChatScreen(
             }
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        activeThemePalette.bgTop,
-                        activeThemePalette.bgMid,
-                        activeThemePalette.bgBottom
-                    )
+                    if (isVanishMode) {
+                        listOf(
+                            Color(0xFF020307),
+                            Color(0xFF090616),
+                            Color(0xFF030409)
+                        )
+                    } else {
+                        listOf(
+                            activeThemePalette.bgTop,
+                            activeThemePalette.bgMid,
+                            activeThemePalette.bgBottom
+                        )
+                    }
                 )
             )
             .drawBehind {
@@ -915,7 +952,7 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CyberFloating3DOrbButton(
-                        onClick = onBack,
+                        onClick = handleBackWithVanishCleanup,
                         orbSize = 38.dp,
                         ringStart = NeonCyan,
                         ringEnd = NeonViolet,
@@ -930,6 +967,25 @@ fun ChatScreen(
                     }
 
                     Spacer(modifier = Modifier.width(4.dp))
+
+                    var presenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                    LaunchedEffect(peer.uid, peer.isOnline, peer.lastSeen, peer.showOnlineStatus) {
+                        while (true) {
+                            presenceNowMs = System.currentTimeMillis()
+                            kotlinx.coroutines.delay(1_000L)
+                        }
+                    }
+                    val appLang = com.arshfaris.xflox.model.LocalAppLanguage.current
+                    val presenceStatus = if (isSelfChat) {
+                        VisiblePresenceStatus(
+                            visible = true,
+                            isOnline = true,
+                            label = com.arshfaris.xflox.model.AppLocalization.translate("Online", appLang)
+                        )
+                    } else {
+                        viewModel.resolveVisiblePresenceFor(peer, presenceNowMs)
+                    }
+                    val livePresenceText = presenceStatus.label
 
                     Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                         if (isPeerFounder) {
@@ -967,7 +1023,7 @@ fun ChatScreen(
                                 )
                             }
                         }
-                        if (peer.isOnline) {
+                        if (presenceStatus.visible && presenceStatus.isOnline) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -981,24 +1037,6 @@ fun ChatScreen(
                         }
                     }
 
-                    var presenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                    LaunchedEffect(peer.uid, peer.isOnline, peer.lastSeen) {
-                        while (true) {
-                            presenceNowMs = System.currentTimeMillis()
-                            kotlinx.coroutines.delay(1_000L)
-                        }
-                    }
-                    val appLang = com.arshfaris.xflox.model.LocalAppLanguage.current
-                    val livePresenceText = if (isSelfChat) {
-                        com.arshfaris.xflox.model.AppLocalization.translate("Online", appLang)
-                    } else {
-                        com.arshfaris.xflox.model.AppLocalization.formatLivePresence(
-                            isOnline = peer.isOnline,
-                            lastSeenMillis = peer.lastSeen,
-                            nowMillis = presenceNowMs,
-                            languageLabel = appLang
-                        )
-                    }
                     val isPeerTyping = !isSelfChat && (typingPeers[peerUid] ?: 0L) > nowMillis
 
                     Column(
@@ -1035,6 +1073,7 @@ fun ChatScreen(
                             }
                         }
                         val activeBadges = buildList {
+                            if (isVanishMode) add("Vanish On")
                             if (mySettings.antiScreenshot) add("Shield On")
                             if (mySettings.selfDestructSeconds > 0) {
                                 add("Timer ${SelfDestructOption.fromSeconds(mySettings.selfDestructSeconds).label}")
@@ -1044,26 +1083,32 @@ fun ChatScreen(
                         val subtitleText = when {
                             isPeerTyping && isPeerFounder -> "Xflox Founder is typing..."
                             isPeerTyping -> "typing..."
-                            activeBadges.isNotEmpty() -> "$livePresenceText • ${activeBadges.joinToString(" • ")}"
-                            !isSelfChat && !isMutualUnlocked -> "$livePresenceText • Mutual Lock"
+                            activeBadges.isNotEmpty() && livePresenceText.isNotBlank() ->
+                                "$livePresenceText • ${activeBadges.joinToString(" • ")}"
+                            activeBadges.isNotEmpty() -> activeBadges.joinToString(" • ")
+                            !isSelfChat && !isMutualUnlocked ->
+                                if (livePresenceText.isNotBlank()) "$livePresenceText • Mutual Lock" else "Mutual Lock"
                             else -> livePresenceText
                         }
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isPeerTyping) FontWeight.Bold else FontWeight.Normal
-                            ),
-                            color = when {
-                                isPeerTyping && isPeerFounder -> ObsidianGoldPalette.GoldBright
-                                isPeerTyping -> NeonCyan
-                                peer.isOnline || isSelfChat -> Color(0xFF22C55E)
-                                !isMutualUnlocked -> NeonOrange
-                                else -> Color(0xFF8C9AB8)
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (subtitleText.isNotBlank()) {
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isPeerTyping) FontWeight.Bold else FontWeight.Normal
+                                ),
+                                color = when {
+                                    isPeerTyping && isPeerFounder -> ObsidianGoldPalette.GoldBright
+                                    isPeerTyping -> NeonCyan
+                                    isVanishMode -> Color(0xFFC084FC)
+                                    presenceStatus.visible && presenceStatus.isOnline -> Color(0xFF22C55E)
+                                    !isMutualUnlocked -> NeonOrange
+                                    else -> Color(0xFF8C9AB8)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     val audioEnabled = isMutualUnlocked && !callsLocked
@@ -1075,7 +1120,32 @@ fun ChatScreen(
                         onVideoCall = { launchCallWithPermission(isVideo = true) }
                     )
 
-                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(
+                        onClick = { viewModel.toggleVanishMode(peerUid) },
+                        modifier = Modifier.testTag("chat_vanish_mode_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isVanishMode) Color(0xFF311B4E) else Color(0xCC111728)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isVanishMode) NeonViolet else Color.White.copy(alpha = 0.22f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = if (isVanishMode) "Turn off Vanish Mode" else "Turn on Vanish Mode",
+                                tint = if (isVanishMode) NeonCyan else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
 
                     Box {
                         IconButton(
@@ -1208,6 +1278,26 @@ fun ChatScreen(
                                 onClick = {
                                     menuExpanded = false
                                     viewModel.toggleAntiScreenshot(peerUid)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isVanishMode) "Turn Off Vanish Mode" else "Vanish Mode (Secret Chat)",
+                                        color = if (isVanishMode) NeonCyan else TextPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.VisibilityOff,
+                                        null,
+                                        tint = if (isVanishMode) NeonCyan else NeonViolet
+                                    )
+                                },
+                                modifier = Modifier.testTag("chat_menu_vanish_mode"),
+                                onClick = {
+                                    menuExpanded = false
+                                    viewModel.toggleVanishMode(peerUid)
                                 }
                             )
                             DropdownMenuItem(
@@ -1410,6 +1500,51 @@ fun ChatScreen(
             }
 
             if (!isOwnerShieldHidden) {
+            if (isVanishMode) {
+                Surface(
+                    color = Color(0xFF140D26),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.6.dp, NeonViolet.copy(alpha = 0.55f))
+                        .testTag("vanish_mode_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = "Vanish Mode Active",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Vanish Mode Active • Seen messages disappear when you close this chat",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFD8B4FE),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { viewModel.toggleVanishMode(peerUid) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vanish_mode_turn_off_button")
+                        ) {
+                            Text(
+                                text = "Turn Off",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = NeonCyan
+                            )
+                        }
+                    }
+                }
+            }
             // Pinned Message Banner (shown when any message is pinned)
             if (pinnedMessage != null) {
                 Surface(
@@ -1550,50 +1685,58 @@ fun ChatScreen(
                         val senderUser = if (msgIsMine) currentUserProfile else peer
                         val isOwnerSender = isFounderAdminProfile(senderUser) ||
                             (!founderProfile?.uid.isNullOrBlank() && msg.senderUid == founderProfile?.uid)
-                        ChatMessageBubble(
-                            message = msg,
-                            isMine = msgIsMine,
-                            isOwnerSender = isOwnerSender,
-                            founderUid = founderProfile?.uid.orEmpty(),
-                            myUid = viewModel.currentUserId,
-                            nowMillis = nowMillis,
-                            translation = messageTranslations[msg.id],
-                            isTranslating = translatingMessageId == msg.id,
-                            onClearTranslation = { viewModel.clearMessageTranslation(msg.id) },
-                            voiceTranscript = voiceTranscripts[msg.id],
-                            isTranscribing = transcribingMessageId == msg.id,
-                            onTranscribeVoice = { viewModel.transcribeVoiceNote(msg) },
-                            onVotePoll = { optionIdx ->
-                                viewModel.voteChatPoll(peerUid, msg.id, optionIdx)
-                            },
-                            onLongPress = {
+                        SwipeToReplyBubbleWrapper(
+                            messageId = msg.id,
+                            onReply = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                selectedMessage = msg
-                            },
-                            onDoubleTap = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.toggleMessageReaction(peerUid, msg, "❤️")
-                            },
-                            onReactionTap = { emoji ->
-                                viewModel.toggleMessageReaction(peerUid, msg, emoji)
-                            },
-                            onOpenMedia = { url, isVideo ->
-                                val cleanUrl = url.trim()
-                                if (isRenderableMediaUrl(cleanUrl)) {
-                                    val senderTitle = if (msg.senderUid == viewModel.currentUserId) {
-                                        "You"
-                                    } else {
-                                        peer.displayName.ifBlank { "Chat Media" }
-                                    }
-                                    activeMediaViewer = MediaViewerPayload(
-                                        url = cleanUrl,
-                                        isVideo = isVideo,
-                                        title = senderTitle,
-                                        subtitle = msg.text
-                                    )
-                                }
+                                replyTargetMessage = msg
                             }
-                        )
+                        ) {
+                            ChatMessageBubble(
+                                message = msg,
+                                isMine = msgIsMine,
+                                isOwnerSender = isOwnerSender,
+                                founderUid = founderProfile?.uid.orEmpty(),
+                                myUid = viewModel.currentUserId,
+                                nowMillis = nowMillis,
+                                translation = messageTranslations[msg.id],
+                                isTranslating = translatingMessageId == msg.id,
+                                onClearTranslation = { viewModel.clearMessageTranslation(msg.id) },
+                                voiceTranscript = voiceTranscripts[msg.id],
+                                isTranscribing = transcribingMessageId == msg.id,
+                                onTranscribeVoice = { viewModel.transcribeVoiceNote(msg) },
+                                onVotePoll = { optionIdx ->
+                                    viewModel.voteChatPoll(peerUid, msg.id, optionIdx)
+                                },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedMessage = msg
+                                },
+                                onDoubleTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.toggleMessageReaction(peerUid, msg, "❤️")
+                                },
+                                onReactionTap = { emoji ->
+                                    viewModel.toggleMessageReaction(peerUid, msg, emoji)
+                                },
+                                onOpenMedia = { url, isVideo ->
+                                    val cleanUrl = url.trim()
+                                    if (isRenderableMediaUrl(cleanUrl)) {
+                                        val senderTitle = if (msg.senderUid == viewModel.currentUserId) {
+                                            "You"
+                                        } else {
+                                            peer.displayName.ifBlank { "Chat Media" }
+                                        }
+                                        activeMediaViewer = MediaViewerPayload(
+                                            url = cleanUrl,
+                                            isVideo = isVideo,
+                                            title = senderTitle,
+                                            subtitle = msg.text
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1713,6 +1856,55 @@ fun ChatScreen(
                 }
             }
 
+            if (isMutualUnlocked && !isRecordingVoice) {
+                var vanishSwipeDelta by remember(peerUid, isVanishMode) { mutableFloatStateOf(0f) }
+                var vanishSwipeTriggered by remember(peerUid, isVanishMode) { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 26.dp)
+                        .pointerInput(peerUid, isVanishMode) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    vanishSwipeDelta = 0f
+                                    vanishSwipeTriggered = false
+                                },
+                                onDragCancel = {
+                                    vanishSwipeDelta = 0f
+                                    vanishSwipeTriggered = false
+                                },
+                                onVerticalDrag = { _, dragAmount ->
+                                    vanishSwipeDelta += dragAmount
+                                    if (!vanishSwipeTriggered && vanishSwipeDelta <= -48f) {
+                                        vanishSwipeTriggered = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.toggleVanishMode(peerUid)
+                                    }
+                                }
+                            )
+                        }
+                        .clickable { viewModel.toggleVanishMode(peerUid) }
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .testTag("chat_vanish_swipe_strip"),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = if (isVanishMode) NeonCyan else TextSecondary.copy(alpha = 0.72f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isVanishMode) "Swipe up or tap to turn off Vanish Mode"
+                        else "Swipe up for Vanish Mode",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (isVanishMode) Color(0xFFC4B5FD) else TextSecondary.copy(alpha = 0.72f)
+                    )
+                }
+            }
+
             // Mutual Follow-Back Lock Banner OR Active Message Composer
             if (!isMutualUnlocked) {
                 NeonMutualLockBanner(
@@ -1727,6 +1919,7 @@ fun ChatScreen(
                 // Live Voice Message Recording Bar
                 VoiceRecordingComposerBar(
                     seconds = recordingSeconds,
+                    amplitudes = recordingAmplitudes.toList(),
                     onCancel = { releaseRecorder(deleteFile = true) },
                     onSend = { finishAndSendVoiceRecording() }
                 )
@@ -2676,6 +2869,84 @@ private fun NeonMutualLockBanner(
     }
 }
 
+@Composable
+private fun SwipeToReplyBubbleWrapper(
+    messageId: String,
+    onReply: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val maxDragPx = remember(density) { with(density) { 72.dp.toPx() } }
+    val triggerThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
+    val haptic = LocalHapticFeedback.current
+    var dragOffsetPx by remember(messageId) { mutableFloatStateOf(0f) }
+    var triggeredHaptic by remember(messageId) { mutableStateOf(false) }
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "swipe_reply_offset"
+    )
+    val iconProgress = (animatedOffsetPx / triggerThresholdPx).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(messageId) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragOffsetPx >= triggerThresholdPx) {
+                            onReply()
+                        }
+                        dragOffsetPx = 0f
+                        triggeredHaptic = false
+                    },
+                    onDragCancel = {
+                        dragOffsetPx = 0f
+                        triggeredHaptic = false
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (dragAmount > 0f || dragOffsetPx > 0f) {
+                            val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxDragPx)
+                            dragOffsetPx = next
+                            if (!triggeredHaptic && next >= triggerThresholdPx) {
+                                triggeredHaptic = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    }
+                )
+            }
+    ) {
+        if (iconProgress > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .size(32.dp)
+                    .alpha(iconProgress)
+                    .clip(CircleShape)
+                    .background(Color(0xFF141E38))
+                    .border(1.dp, NeonCyan.copy(alpha = 0.75f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                    contentDescription = "Swipe to reply",
+                    tint = NeonCyan,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+        ) {
+            content()
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatMessageBubble(
@@ -2750,8 +3021,15 @@ private fun ChatMessageBubble(
                     }
                 )
                 .border(
-                    width = if (isOwnerSender || isMine) 1.25.dp else 1.0.dp,
+                    width = if (isOwnerSender || isMine || message.isVanish) 1.25.dp else 1.0.dp,
                     brush = when {
+                        message.isVanish -> Brush.linearGradient(
+                            listOf(
+                                NeonCyan.copy(alpha = 0.85f),
+                                NeonViolet.copy(alpha = 0.85f),
+                                Color(0xFF6366F1).copy(alpha = 0.85f)
+                            )
+                        )
                         isOwnerSender -> ObsidianGoldPalette.GoldLinearBrush
                         isMine -> Brush.linearGradient(
                             listOf(
@@ -3126,6 +3404,19 @@ private fun ChatMessageBubble(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (message.isVanish) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = "Vanish message",
+                        tint = NeonViolet,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "Vanish •",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFFC4B5FD)
+                    )
+                }
                 Text(
                     text = formatBubbleTime(message.createdAt),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
@@ -3694,6 +3985,7 @@ private fun MessageContextActionRow(
 @Composable
 private fun VoiceRecordingComposerBar(
     seconds: Int,
+    amplitudes: List<Float>,
     onCancel: () -> Unit,
     onSend: () -> Unit
 ) {
@@ -3704,7 +3996,15 @@ private fun VoiceRecordingComposerBar(
         animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
         label = "rec_dot"
     )
-    val bars = listOf(10, 18, 26, 14, 24, 16, 28, 12, 22, 14, 20, 12)
+    val displayBars = remember(amplitudes) {
+        if (amplitudes.isEmpty()) {
+            List(22) { 0.16f }
+        } else if (amplitudes.size < 22) {
+            List(22 - amplitudes.size) { 0.12f } + amplitudes
+        } else {
+            amplitudes.takeLast(22)
+        }
+    }
     val formatted = "%d:%02d".format(seconds / 60, seconds % 60)
 
     Surface(
@@ -3748,24 +4048,17 @@ private fun VoiceRecordingComposerBar(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .height(32.dp)
                     .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(2.5.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                bars.forEachIndexed { idx, baseHeight ->
-                    val animatedHeight by pulse.animateFloat(
-                        initialValue = (baseHeight * 0.45f),
-                        targetValue = baseHeight.toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            tween(380 + (idx % 4) * 90),
-                            RepeatMode.Reverse
-                        ),
-                        label = "bar_$idx"
-                    )
+                displayBars.forEach { normAmp ->
+                    val barHeight = (normAmp.coerceIn(0.1f, 1f) * 28f).coerceIn(4f, 28f)
                     Box(
                         modifier = Modifier
                             .width(3.dp)
-                            .height(animatedHeight.dp)
+                            .height(barHeight.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(Brush.verticalGradient(listOf(NeonCyan, NeonMagenta)))
                     )
@@ -3807,7 +4100,28 @@ private fun VoiceMessagePlayerRow(
     var isPreparing by remember(audioUrl) { mutableStateOf(false) }
     var progress by remember(audioUrl) { mutableStateOf(0f) }
     var elapsedSec by remember(audioUrl) { mutableIntStateOf(0) }
+    var playbackSpeed by remember(audioUrl) { mutableFloatStateOf(1.0f) }
     var mediaPlayer by remember(audioUrl) { mutableStateOf<MediaPlayer?>(null) }
+
+    fun applySpeedToPlayer(mp: MediaPlayer?, speed: Float) {
+        if (mp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                mp.playbackParams = mp.playbackParams.setSpeed(speed)
+            }
+        }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val next = when {
+            playbackSpeed < 1.25f -> 1.5f
+            playbackSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        playbackSpeed = next
+        if (isPlaying) {
+            applySpeedToPlayer(mediaPlayer, next)
+        }
+    }
 
     DisposableEffect(audioUrl) {
         onDispose {
@@ -3837,6 +4151,7 @@ private fun VoiceMessagePlayerRow(
                 runCatching { current.pause() }
                 isPlaying = false
             } else {
+                applySpeedToPlayer(current, playbackSpeed)
                 runCatching { current.start() }
                 isPlaying = true
             }
@@ -3854,6 +4169,7 @@ private fun VoiceMessagePlayerRow(
                 setDataSource(audioUrl)
                 setOnPreparedListener {
                     isPreparing = false
+                    applySpeedToPlayer(it, playbackSpeed)
                     it.start()
                     isPlaying = true
                 }
@@ -3881,7 +4197,12 @@ private fun VoiceMessagePlayerRow(
 
     val displaySeconds = if (isPlaying || elapsedSec > 0) elapsedSec else durationSec.coerceAtLeast(0)
     val timeLabel = "%d:%02d".format(displaySeconds / 60, displaySeconds % 60)
-    val waveHeights = listOf(8, 15, 20, 12, 22, 16, 10, 20, 14, 18, 11, 16, 9, 14)
+    val waveHeights = listOf(8, 15, 20, 12, 22, 16, 10, 20, 14, 18, 11, 16, 9, 14, 19, 13)
+    val speedLabel = when {
+        playbackSpeed >= 1.9f -> "2x"
+        playbackSpeed >= 1.4f -> "1.5x"
+        else -> "1x"
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -3929,7 +4250,7 @@ private fun VoiceMessagePlayerRow(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     waveHeights.forEachIndexed { idx, h ->
@@ -3957,22 +4278,51 @@ private fun VoiceMessagePlayerRow(
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                         color = Color(0xFFB4C0DA)
                     )
-                    if (transcript == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(0.7.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                                .clickable(enabled = !isTranscribing, onClick = onTranscribe)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .background(
+                                    if (playbackSpeed > 1.05f) NeonViolet.copy(alpha = 0.32f)
+                                    else Color.White.copy(alpha = 0.12f)
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (playbackSpeed > 1.05f) NeonViolet else Color.White.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(999.dp)
+                                )
+                                .clickable { cyclePlaybackSpeed() }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("voice_playback_speed_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isTranscribing) "Transcribing..." else "Transcribe",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                                color = NeonCyan
+                                text = speedLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = if (playbackSpeed > 1.05f) NeonCyan else Color.White
                             )
+                        }
+                        if (transcript == null) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .border(0.7.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !isTranscribing, onClick = onTranscribe)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isTranscribing) "Transcribing..." else "Transcribe",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                    color = NeonCyan
+                                )
+                            }
                         }
                     }
                 }

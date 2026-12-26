@@ -656,6 +656,7 @@ class XfloxRepository(
         replyToId: String = "",
         replyToText: String = "",
         selfDestructSeconds: Long = 0L,
+        isVanish: Boolean = false,
         createdAt: Long = System.currentTimeMillis()
     ): Result<Unit> = try {
         val myUid = requireUid()
@@ -672,6 +673,7 @@ class XfloxRepository(
             videoUrl = videoUrl,
             replyToId = replyToId,
             replyToText = replyToText.take(180),
+            isVanish = isVanish,
             createdAt = createdAt,
             expiresAt = expiresAt
         )

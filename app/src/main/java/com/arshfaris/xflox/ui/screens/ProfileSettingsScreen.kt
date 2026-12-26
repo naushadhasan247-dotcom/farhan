@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -196,6 +197,11 @@ fun ProfileSettingsScreen(
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val myApps by viewModel.myApps.collectAsStateWithLifecycle()
     val founderFollowingUids by viewModel.founderFollowingUids.collectAsStateWithLifecycle()
+    val profileVisitors by viewModel.profileVisitors.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshProfileVisitors()
+    }
 
     val myPosts = remember(feedPosts, profile.uid) {
         feedPosts.filter { it.authorUid == profile.uid }
@@ -213,6 +219,8 @@ fun ProfileSettingsScreen(
     var showStoryCreator by remember { mutableStateOf(false) }
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
     var showCloseFriendsDialog by remember { mutableStateOf(false) }
+    var showStoryPrivacyDialog by remember { mutableStateOf(false) }
+    var showProfileVisitorsDialog by remember { mutableStateOf(false) }
     var showVipAlertsSheet by remember { mutableStateOf(false) }
     var vipPickerTarget by remember { mutableStateOf<com.arshfaris.xflox.model.UserProfile?>(null) }
     var showVaultSettings by remember { mutableStateOf(false) }
@@ -621,7 +629,7 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-                // Action Buttons Row: Edit Profile | Share Profile | Settings ->
+                // Action Buttons Row: Edit Profile | Share Profile | Views (Eye) | Settings ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -656,6 +664,34 @@ fun ProfileSettingsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text(com.arshfaris.xflox.model.tr("Share profile"), color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showProfileVisitorsDialog = true },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_visitors_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = NeonGold.copy(alpha = 0.12f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "Profile Visitors",
+                            tint = NeonGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = formatCompactCount(profileVisitors.size),
+                            color = NeonGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
                     }
 
                     OutlinedButton(
@@ -1004,1097 +1040,77 @@ fun ProfileSettingsScreen(
                 }
             }
         } else {
-            // Full Settings Screen (Opened via top-right Settings Icon or Arrow Button)
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 188.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Header with Back Arrow & glowing Search Icon
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            showAllSettings = false
-                            showSearchBar = false
-                            searchQuery = ""
-                        },
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .clip(CircleShape)
-                            .background(GlassSurface.copy(alpha = 0.50f))
-                            .border(1.dp, GlassBorderLight, CircleShape)
-                            .testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to profile",
-                            tint = TextPrimary
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        GradientHeaderTitle(text = "Settings")
-                        Text(
-                            text = "Privacy, Stories, Insights & XAI",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            showSearchBar = !showSearchBar
-                            if (!showSearchBar) searchQuery = ""
-                        },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GlassSurface.copy(alpha = 0.50f))
-                            .border(1.dp, NeonCyan.copy(alpha = 0.5f), CircleShape)
-                            .testTag("settings_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search settings",
-                            tint = NeonCyan
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = showSearchBar) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search settings, XAI, data saver...", color = TextSecondary) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .typingLoveBubbleAnchor(searchQuery)
-                            .testTag("settings_search_input"),
-                        colors = dialogFieldColors()
-                    )
-                }
-
-                // Compact Identity Card inside Settings
-                if (searchQuery.isBlank()) {
-                    GlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 22.dp,
-                        borderBrush = Brush.linearGradient(
-                            listOf(NeonCyan.copy(alpha = 0.55f), NeonGold.copy(alpha = 0.35f), NeonMagenta.copy(alpha = 0.40f))
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(Color(0xD90E1628), Color(0xCC141B31), Color(0xD90B1020))
-                                    )
-                                )
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            UserAvatar(
-                                photoUrl = profile.photoUrl,
-                                displayName = profile.displayName,
-                                size = 52.dp
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = profile.displayName.ifBlank { "X Flox User" },
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (profile.isVipActive) {
-                                        GlowingVipTickBadge(size = 17.dp)
-                                    }
-                                }
-                                Text(
-                                    text = "${profile.handle.trim().removePrefix("@").ifBlank { profile.displayName }} • ${profile.shortCode}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NeonCyan
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { showEditDialog = true },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.65f)),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = NeonGold.copy(alpha = 0.08f)
-                                )
-                            ) {
-                                Text("Edit", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    // Get VIP Yellow Tick Luxury Card
-                    VipYellowTickCard(
-                        vipUntilMs = profile.vipUntil,
-                        viewModel = viewModel,
-                        testTag = "settings_get_vip_card"
-                    )
-                }
-
-            // Admin Dashboard (strictly visible ONLY for arshfaris23@gmail.com)
-            if (isAdminUser && matchesQuery("Admin Dashboard Control Center", "Ban unban users activity blocks support vip reports")) {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable { showAdminPanel = true }
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                            .testTag("admin_control_center_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Cyber3DNeonBadge(
-                            icon = Icons.Rounded.AdminPanelSettings,
-                            accent = NeonGold
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Admin Dashboard",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = NeonGold
-                            )
-                            Text(
-                                text = "Live users, messages, followers, blocks & Ban / Unban",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = NeonGold)
-                    }
-                }
-            }
-
-            // PRIVACY & SECURITY -> OWNER-ONLY ANTI-PEEPING SHIELD + CHAT LOCK & VAULT SECURITY + SECRET MEDIA VAULT
-            val showActiveDevicesRow = matchesQuery(
-                "Active Devices",
-                "logged in phones devices active now remote logout session"
+            // Holographic Liquid-Glass Split-Pane Settings Screen (18% Rotary Command Dial | 82% Floating Capsules)
+            SettingsSplitPaneContent(
+                context = context,
+                viewModel = viewModel,
+                profile = profile,
+                prefs = prefs,
+                vaultState = vaultState,
+                secretMediaVaultState = secretMediaVaultState,
+                securityShieldState = securityShieldState,
+                followersCount = followers.size,
+                followingCount = following.size,
+                visitorsCount = profileVisitors.size,
+                myApps = myApps,
+                isAdminUser = isAdminUser,
+                isOwnerProfile = isOwnerProfile,
+                showSearchBar = showSearchBar,
+                searchQuery = searchQuery,
+                backupStatusNote = backupStatusNote,
+                onBackToProfile = {
+                    showAllSettings = false
+                    showSearchBar = false
+                    searchQuery = ""
+                },
+                onToggleSearch = {
+                    showSearchBar = !showSearchBar
+                    if (!showSearchBar) searchQuery = ""
+                },
+                onSearchQueryChange = { searchQuery = it },
+                onOpenEditProfile = { showEditDialog = true },
+                onOpenAdminPanel = { showAdminPanel = true },
+                onOpenSecurityShield = { showSecurityShield = true },
+                onOpenActiveDevices = { showActiveDevicesDialog = true },
+                onOpenVaultSettings = { showVaultSettings = true },
+                onOpenSecretMediaVault = { showSecretMediaVault = true },
+                onOpenAppDisguise = { showAppDisguiseDialog = true },
+                onOpenStoryPrivacy = { showStoryPrivacyDialog = true },
+                onOpenProfileVisitors = { showProfileVisitorsDialog = true },
+                onOpenVipAlerts = { showVipAlertsSheet = true },
+                onOpenActiveSheet = { sheet -> activeSheet = sheet },
+                onExportBackup = {
+                    isExportBackupFlow = true
+                    backupDialogError = null
+                    showBackupPassphraseDialog = true
+                },
+                onRestoreBackup = {
+                    openBackupLauncher.launch(arrayOf("*/*"))
+                },
+                onOpenXai = { showXaiAssistant = true },
+                onOpenMyApps = { showMyAppsStore = true },
+                onOpenAccountSwitcher = onOpenAccountSwitcher,
+                onSignOut = onSignOut
             )
-            val showGhostModeRow = isOwnerProfile && matchesQuery(
-                "Ghost / Stealth Mode",
-                "owner founder stealth hide online status seen receipts"
-            )
-            val showOwnerShieldRow = matchesQuery(
-                "Owner-Only Anti-Peeping Shield",
-                "Owner privacy hide chat peek camera face register flash darkness triple tap screenshot"
-            )
-            val showChatVaultRow = matchesQuery(
-                "Chat Lock & Vault Security",
-                "Biometric Fingerprint Voice Passphrase PIN Intruder Selfie Security Questions"
-            )
-            val showSecretMediaRow = matchesQuery(
-                "Secret Media Vault",
-                "Private chat photos videos hidden gallery deleted unsend password lock"
-            )
-            val showShakeToHideRow = matchesQuery(
-                "Emergency Shake-to-Hide (Panic Gesture)",
-                "shake phone twice panic hide chat study notes scratchpad accelerometer emergency"
-            )
-            val showAppDisguiseRow = matchesQuery(
-                "App Icon & Name Disguise",
-                "calculator system notes hide app icon launcher alias stealth disguise"
-            )
-            if (showActiveDevicesRow || showGhostModeRow || showOwnerShieldRow || showChatVaultRow || showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow) {
-                SettingsSectionCard(title = "PRIVACY & SECURITY", accent = NeonCyan) {
-                    SettingsActionRow(
-                        icon = Icons.Rounded.Security,
-                        title = "Security Shield (Anti-Hack)",
-                        subtitle = buildString {
-                            if (securityShieldState.isAccountFrozen) {
-                                append("ACCOUNT FROZEN")
-                            } else {
-                                append("${securityShieldState.trustedDevices.size} trusted devices")
-                                if (securityShieldState.pendingApprovals.isNotEmpty()) {
-                                    append(" • ${securityShieldState.pendingApprovals.size} approval pending")
-                                } else {
-                                    append(" • Audit log & Panic Lock")
-                                }
-                            }
-                        },
-                        accent = when {
-                            securityShieldState.isAccountFrozen -> NeonDanger
-                            securityShieldState.pendingApprovals.isNotEmpty() -> NeonOrange
-                            else -> NeonMint
-                        },
-                        testTag = "settings_security_shield",
-                        onClick = { showSecurityShield = true }
-                    )
-                    SettingsRowDivider()
-                    if (showActiveDevicesRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Devices,
-                            title = "Active Devices",
-                            subtitle = "View logged-in phones & log out remotely",
-                            accent = NeonMint,
-                            testTag = "settings_active_devices",
-                            onClick = { showActiveDevicesDialog = true }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (showGhostModeRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.VisibilityOff,
-                            title = "Ghost / Stealth Mode",
-                            subtitle = "Browse profiles & chats without showing Online or Seen",
-                            checked = prefs.ownerGhostModeEnabled,
-                            accent = if (prefs.ownerGhostModeEnabled) ObsidianGoldPalette.GoldPrimary else TextSecondary,
-                            testTag = "settings_owner_ghost_mode",
-                            onCheckedChange = { viewModel.setOwnerGhostModeEnabled(it) }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (showOwnerShieldRow) {
-                        val activeGuards = buildList {
-                            add("Face Match")
-                            if (prefs.darknessScreenFlashEnabled) add("Darkness Flash")
-                            if (prefs.secretHeaderTripleTapEnabled) add("Triple-Tap")
-                        }
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Security,
-                            title = "Owner-Only Anti-Peeping Shield",
-                            subtitle = if (prefs.ownerChatShieldEnabled) {
-                                "ON (Lock-Free) • ${activeGuards.joinToString(" • ")}"
-                            } else {
-                                "Lock-free face match • Darkness flash • Triple-tap backup"
-                            },
-                            accent = if (prefs.ownerChatShieldEnabled) NeonMint else NeonCyan,
-                            testTag = "settings_owner_shield",
-                            onClick = { activeSheet = ActiveSettingsSheet.OWNER_PRIVACY_SHIELD }
-                        )
-                    }
-                    if (showOwnerShieldRow && (showChatVaultRow || showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow)) SettingsRowDivider()
-                    if (showChatVaultRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Shield,
-                            title = "Chat Lock & Vault Security",
-                            subtitle = if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
-                                "Active • ${vaultState.lockedPeerUids.size} locked chats • ${vaultState.securityQuestions.size} recovery questions"
-                            } else {
-                                "Set up Fingerprint, Voice Passphrase, PIN, Intruder Selfie & Recovery"
-                            },
-                            accent = NeonCyan,
-                            testTag = "settings_chat_lock_vault",
-                            onClick = { showVaultSettings = true }
-                        )
-                    }
-                    if (showChatVaultRow && (showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow)) SettingsRowDivider()
-                    if (showSecretMediaRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Lock,
-                            title = "Secret Media Vault",
-                            subtitle = buildString {
-                                append(if (secretMediaVaultState.hasPassword) "Password Locked" else "Tap to set password")
-                                append(" • ${secretMediaVaultState.items.size} saved chat photos/videos")
-                            },
-                            accent = NeonMagenta,
-                            testTag = "settings_secret_media_vault",
-                            onClick = { showSecretMediaVault = true }
-                        )
-                    }
-                    if (showSecretMediaRow && (showShakeToHideRow || showAppDisguiseRow)) SettingsRowDivider()
-                    if (showShakeToHideRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Vibration,
-                            title = "Emergency Shake-to-Hide (Panic Gesture)",
-                            subtitle = "Double-shake to hide chat",
-                            checked = prefs.emergencyShakeToHideEnabled,
-                            accent = if (prefs.emergencyShakeToHideEnabled) NeonMint else NeonOrange,
-                            testTag = "settings_emergency_shake_to_hide",
-                            onCheckedChange = { viewModel.setEmergencyShakeToHideEnabled(it) }
-                        )
-                    }
-                    if (showShakeToHideRow && showAppDisguiseRow) SettingsRowDivider()
-                    if (showAppDisguiseRow) {
-                        val disguiseMode = com.arshfaris.xflox.security.AppDisguiseMode.fromId(prefs.appDisguiseModeId)
-                        SettingsActionRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "App Icon & Name Disguise",
-                            subtitle = disguiseMode.label,
-                            accent = if (disguiseMode == com.arshfaris.xflox.security.AppDisguiseMode.DEFAULT) NeonCyan else NeonOrange,
-                            testTag = "settings_app_disguise",
-                            onClick = { showAppDisguiseDialog = true }
-                        )
-                    }
-                }
-            }
-
-            // SMART LIGHTING & FLASH ALERTS (Front Edge Glow + Rear LED Flash)
-            val showReelsEdgeGlowRow = matchesQuery(
-                "Reels Edge Glow",
-                "neon cyan magenta front screen edge lighting border reels calls messages glow"
-            )
-            val showCallFlashRow = matchesQuery(
-                "Call Flash Alert",
-                "rear camera flashlight led blink incoming call alert"
-            )
-            val showMessageFlashRow = matchesQuery(
-                "Message Flash Alert",
-                "rear camera flashlight led 3 blink burst new message notification"
-            )
-            val showBeatReactiveRow = matchesQuery(
-                "Beat-Reactive Edge Glow",
-                "music beat audio visualizer edge lighting pulse reels"
-            )
-            val showVipFriendsRow = matchesQuery(
-                "VIP Friend Light & Vibe",
-                "custom friend edge color vibration alert call message"
-            )
-            if (showReelsEdgeGlowRow || showBeatReactiveRow || showCallFlashRow || showMessageFlashRow || showVipFriendsRow) {
-                SettingsSectionCard(title = "SMART LIGHTING & FLASH ALERTS", accent = NeonCyan) {
-                    if (showReelsEdgeGlowRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "Reels Edge Glow",
-                            subtitle = "Sleek neon cyan & magenta border on Reels, calls & messages",
-                            checked = prefs.reelsEdgeGlowEnabled,
-                            accent = if (prefs.reelsEdgeGlowEnabled) NeonCyan else TextSecondary,
-                            testTag = "settings_reels_edge_glow",
-                            onCheckedChange = { viewModel.setReelsEdgeGlowEnabled(it) }
-                        )
-                    }
-                    if (showReelsEdgeGlowRow && (showBeatReactiveRow || showCallFlashRow || showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
-                    if (showBeatReactiveRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = "Beat-Reactive Edge Glow",
-                            subtitle = "Sync neon screen border pulse to Reels & music audio beats",
-                            checked = prefs.beatReactiveEdgeGlowEnabled,
-                            accent = if (prefs.beatReactiveEdgeGlowEnabled) NeonViolet else TextSecondary,
-                            testTag = "settings_beat_reactive_edge_glow",
-                            onCheckedChange = { viewModel.setBeatReactiveEdgeGlowEnabled(it) }
-                        )
-                    }
-                    if (showBeatReactiveRow && (showCallFlashRow || showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
-                    if (showCallFlashRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.FlashOn,
-                            title = "Call Flash Alert",
-                            subtitle = "Rapidly blink rear LED flash during incoming calls until answered",
-                            checked = prefs.callFlashAlertEnabled,
-                            accent = if (prefs.callFlashAlertEnabled) NeonMagenta else TextSecondary,
-                            testTag = "settings_call_flash_alert",
-                            onCheckedChange = { viewModel.setCallFlashAlertEnabled(it) }
-                        )
-                    }
-                    if (showCallFlashRow && (showMessageFlashRow || showVipFriendsRow)) SettingsRowDivider()
-                    if (showMessageFlashRow) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.NotificationsActive,
-                            title = "Message Flash Alert",
-                            subtitle = "Quick 3-flash rear LED burst on new messages (never on Reels)",
-                            checked = prefs.messageFlashAlertEnabled,
-                            accent = if (prefs.messageFlashAlertEnabled) NeonMint else TextSecondary,
-                            testTag = "settings_message_flash_alert",
-                            onCheckedChange = { viewModel.setMessageFlashAlertEnabled(it) }
-                        )
-                    }
-                    if (showMessageFlashRow && showVipFriendsRow) SettingsRowDivider()
-                    if (showVipFriendsRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Vibration,
-                            title = "VIP Friend Light & Vibe",
-                            subtitle = "${prefs.contactAlertStyles.size} custom friend alerts configured",
-                            accent = NeonMagenta,
-                            testTag = "settings_vip_friend_alerts",
-                            onClick = { showVipAlertsSheet = true }
-                        )
-                    }
-                }
-            }
-
-            // APPEARANCE & CUSTOM THEMES
-            val showThemeRow = matchesQuery(
-                "Dark Neon Themes",
-                "Cyberpunk Cyan-Magenta Pure AMOLED Pitch Black Matrix Emerald Green Royal Purple-Gold Crimson Blood Neon Midnight Electric Blue appearance color"
-            )
-            val showWallpaperRow = matchesQuery(
-                "Set Custom Chat/App Wallpaper",
-                "background photo gallery blur dimness reset appearance"
-            )
-            if (showThemeRow || showWallpaperRow) {
-                val activeTheme = com.arshfaris.xflox.ui.theme.XfloxAppTheme.fromId(prefs.appThemeId)
-                SettingsSectionCard(title = "APPEARANCE & CUSTOM THEMES", accent = activeTheme.primaryAccent) {
-                    if (showThemeRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "Dark Neon Themes (6 Modes)",
-                            subtitle = "${activeTheme.label} • ${activeTheme.description}",
-                            accent = activeTheme.primaryAccent,
-                            testTag = "settings_app_theme",
-                            onClick = { activeSheet = ActiveSettingsSheet.APPEARANCE_THEME }
-                        )
-                        // Quick horizontal neon swatch selector directly in Settings
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            com.arshfaris.xflox.ui.theme.XfloxAppTheme.entries.forEach { mode ->
-                                val isSelected = activeTheme == mode
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { viewModel.setAppTheme(mode.id) }
-                                        .testTag("settings_quick_theme_${mode.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(mode.bgTop)
-                                            .border(
-                                                width = if (isSelected) 2.4.dp else 1.dp,
-                                                brush = Brush.linearGradient(
-                                                    if (isSelected) listOf(mode.primaryAccent, mode.secondaryAccent)
-                                                    else listOf(GlassBorderLight, GlassBorderLight)
-                                                ),
-                                                shape = CircleShape
-                                            )
-                                            .padding(4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(CircleShape)
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        listOf(mode.primaryAccent, mode.secondaryAccent)
-                                                    )
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (showThemeRow && showWallpaperRow) SettingsRowDivider()
-                    if (showWallpaperRow) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.PhotoLibrary,
-                            title = "Set Custom Chat/App Wallpaper",
-                            subtitle = if (prefs.customWallpaperPath.isNotBlank()) {
-                                "Photo active • ${prefs.wallpaperBlurDp.toInt()}dp blur • ${(prefs.wallpaperDimAlpha * 100).toInt()}% dim"
-                            } else {
-                                "Pick gallery photo, adjust blur/dimness or reset"
-                            },
-                            accent = activeTheme.secondaryAccent,
-                            testTag = "settings_custom_wallpaper",
-                            onClick = { activeSheet = ActiveSettingsSheet.CUSTOM_WALLPAPER }
-                        )
-                    }
-                }
-            }
-
-            // TOUCHLESS AIR GESTURES (shared single CameraX session with Anti-Peeping Shield)
-            val showAirGesturesMaster = matchesQuery(
-                "Touchless Air Gestures",
-                "hand wave fist thumbs up camera voice note reaction"
-            )
-            if (showAirGesturesMaster) {
-                SettingsSectionCard(title = "TOUCHLESS AIR GESTURES", accent = NeonCyan) {
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "Master Air Gestures",
-                        subtitle = if (prefs.touchlessAirGesturesEnabled) {
-                            "Active • Safely shares CameraX with Privacy Shield"
-                        } else {
-                            "Control chats hands-free using the front camera"
-                        },
-                        checked = prefs.touchlessAirGesturesEnabled,
-                        accent = NeonCyan,
-                        testTag = "settings_air_gestures_master",
-                        onCheckedChange = { viewModel.setTouchlessAirGesturesEnabled(it) }
-                    )
-                    if (prefs.touchlessAirGesturesEnabled) {
-                        SettingsRowDivider()
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.SwipeRight,
-                            title = "Open Palm Wave",
-                            subtitle = "Wave to switch chat",
-                            checked = prefs.airGesturePalmWaveEnabled,
-                            accent = NeonCyan,
-                            testTag = "settings_air_gesture_palm_wave",
-                            onCheckedChange = { viewModel.setAirGesturePalmWaveEnabled(it) }
-                        )
-                        SettingsRowDivider()
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Mic,
-                            title = "Closed Fist Voice Note",
-                            subtitle = "Hold to record • Open to send",
-                            checked = prefs.airGestureClosedFistEnabled,
-                            accent = NeonMagenta,
-                            testTag = "settings_air_gesture_closed_fist",
-                            onCheckedChange = { viewModel.setAirGestureClosedFistEnabled(it) }
-                        )
-                        SettingsRowDivider()
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.ThumbUp,
-                            title = "Thumbs Up Like",
-                            subtitle = "Send Like reaction",
-                            checked = prefs.airGestureThumbsUpEnabled,
-                            accent = NeonMint,
-                            testTag = "settings_air_gesture_thumbs_up",
-                            onCheckedChange = { viewModel.setAirGestureThumbsUpEnabled(it) }
-                        )
-                    }
-                }
-            }
-
-            // CALL EFFECTS & WATCH PARTY
-            val showVoiceChanger = matchesQuery(
-                "In-Call Voice Changer",
-                "Normal Deep Bass Cyber Robot Chipmunk voice audio effects"
-            )
-            val showWatchTogether = matchesQuery(
-                "Watch Together / Screen Share",
-                "screen share watch party call overlay"
-            )
-            if (showVoiceChanger || showWatchTogether) {
-                SettingsSectionCard(title = "CALL EFFECTS & WATCH PARTY", accent = NeonMagenta) {
-                    if (showVoiceChanger) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = "In-Call Voice Changer",
-                            subtitle = "Normal • Bass • Robot • Chipmunk",
-                            checked = prefs.callVoiceChangerEnabled,
-                            accent = NeonViolet,
-                            testTag = "settings_call_voice_changer",
-                            onCheckedChange = { viewModel.setCallVoiceChangerEnabled(it) }
-                        )
-                    }
-                    if (showVoiceChanger && showWatchTogether) SettingsRowDivider()
-                    if (showWatchTogether) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Videocam,
-                            title = "Watch Together / Screen Share",
-                            subtitle = "In-call screen share",
-                            checked = prefs.callWatchTogetherEnabled,
-                            accent = NeonCyan,
-                            testTag = "settings_call_watch_together",
-                            onCheckedChange = { viewModel.setCallWatchTogetherEnabled(it) }
-                        )
-                    }
-                }
-            }
-
-            // PERFORMANCE -> SMART BATTERY & DATA SAVER MODE
-            val showSmartBatteryRow = matchesQuery(
-                "Smart Battery & Data Saver Mode",
-                "performance battery 20% low power glow bitrate camera sensors data saver"
-            )
-            if (showSmartBatteryRow) {
-                val batteryStatus = com.arshfaris.xflox.security.LocalDeviceBatteryStatus.current
-                val powerSaveNow = com.arshfaris.xflox.security.LocalSmartPowerSaveActive.current
-                SettingsSectionCard(title = "PERFORMANCE", accent = NeonMint) {
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.BatterySaver,
-                        title = "Smart Battery & Data Saver Mode",
-                        subtitle = if (powerSaveNow) {
-                            "ACTIVE NOW (${batteryStatus.levelPercent}%) • Glows reduced, bitrate lowered & cameras paused"
-                        } else {
-                            "Battery: ${batteryStatus.levelPercent}% • Auto-triggers below 20% (reduces glows, lowers bitrate & pauses cameras)"
-                        },
-                        checked = prefs.smartBatterySaverEnabled,
-                        accent = if (powerSaveNow) NeonOrange else NeonMint,
-                        testTag = "settings_smart_battery_saver",
-                        onCheckedChange = { viewModel.setSmartBatterySaverEnabled(it) }
-                    )
-                }
-            }
-
-            // CHATS & STORAGE -> ENCRYPTED LOCAL CHAT BACKUP
-            val showEncryptedBackupRow = matchesQuery(
-                "Encrypted Local Chat Backup",
-                "chats storage export restore backup history AES-256 local file"
-            )
-            if (showEncryptedBackupRow) {
-                val lastBackupSummary = remember(prefs.lastBackupTimestampMs, prefs.lastBackupMessageCount, backupStatusNote) {
-                    backupStatusNote ?: if (prefs.lastBackupTimestampMs > 0L) {
-                        val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-                        "Last backup: ${fmt.format(Date(prefs.lastBackupTimestampMs))} • ${prefs.lastBackupMessageCount} messages"
-                    } else {
-                        "AES-256-GCM encrypted local backup (.xfloxbak) • No cloud upload"
-                    }
-                }
-                SettingsSectionCard(title = "CHATS & STORAGE", accent = NeonCyan) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NeonCyan.copy(alpha = 0.16f))
-                                    .border(1.dp, NeonCyan.copy(alpha = 0.50f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Backup,
-                                    contentDescription = "Encrypted Local Chat Backup",
-                                    tint = NeonCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Encrypted Local Chat Backup",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = lastBackupSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (backupStatusNote != null) NeonMint else TextSecondary
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                onClick = {
-                                    isExportBackupFlow = true
-                                    backupDialogError = null
-                                    showBackupPassphraseDialog = true
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = NeonCyan.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_export_backup_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Backup,
-                                        contentDescription = "Export Backup",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Export Backup",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = TextPrimary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    openBackupLauncher.launch(arrayOf("*/*"))
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = NeonMint.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.60f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_restore_backup_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CloudDownload,
-                                        contentDescription = "Restore Backup",
-                                        tint = NeonMint,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Restore Backup",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = TextPrimary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // INTERACTIONS
-            val showHiddenWords = matchesQuery("Hidden Words", "filtered words")
-            val showInviteFriends = matchesQuery("Follow & Invite Friends", "share xflox")
-            if (showHiddenWords || showInviteFriends) {
-                SettingsSectionCard(title = "INTERACTIONS", accent = NeonCyan) {
-                    if (showHiddenWords) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.FilterList,
-                            title = "Hidden Words",
-                            subtitle = "${prefs.hiddenWords.size} filtered terms active",
-                            accent = NeonCyan,
-                            testTag = "settings_hidden_words",
-                            onClick = { activeSheet = ActiveSettingsSheet.HIDDEN_WORDS }
-                        )
-                    }
-                    if (showHiddenWords && showInviteFriends) SettingsRowDivider()
-                    if (showInviteFriends) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Share,
-                            title = "Follow & Invite Friends",
-                            subtitle = "Share X Flox invite via native share sheet",
-                            accent = NeonMagenta,
-                            testTag = "settings_invite_friends",
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "Join me on X Flox (${profile.handle.ifBlank { profile.shortCode }}) for mutual-follow encrypted chats, 24h Stories & HD calls!"
-                                    )
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Invite Friends to X Flox"))
-                            }
-                        )
-                    }
-                }
-            }
-
-            // WHAT YOU SEE & APP MEDIA
-            val mediaItemsVisible = listOf(
-                matchesQuery("Favorites"),
-                matchesQuery("Muted Accounts"),
-                matchesQuery("Content Preferences"),
-                matchesQuery("Like & Share Counts"),
-                matchesQuery("Device Permissions"),
-                matchesQuery("Archiving & Downloading"),
-                matchesQuery("Accessibility"),
-                matchesQuery("Language & Translations"),
-                matchesQuery("Data Usage & Media Quality", "Data Saver ExoPlayer"),
-                matchesQuery("Reels Voice & Hand Gesture", "voice command hand gesture scroll next back upar"),
-                matchesQuery("Supervision for Teen Accounts")
-            ).any { it }
-
-            if (mediaItemsVisible) {
-                SettingsSectionCard(title = "WHAT YOU SEE & APP MEDIA", accent = NeonMagenta) {
-                    if (matchesQuery("Favorites")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.StarBorder,
-                            title = "Favorites",
-                            subtitle = "${prefs.favoritesUids.size} creators prioritized",
-                            accent = NeonGold,
-                            onClick = { activeSheet = ActiveSettingsSheet.FAVORITES }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Muted Accounts")) {
-                        SettingsActionRow(
-                            icon = Icons.AutoMirrored.Rounded.VolumeOff,
-                            title = "Muted Accounts",
-                            subtitle = "${prefs.mutedUids.size} muted profiles",
-                            accent = NeonOrange,
-                            onClick = { activeSheet = ActiveSettingsSheet.MUTED_ACCOUNTS }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Content Preferences")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Tune,
-                            title = "Content Preferences",
-                            subtitle = prefs.contentPreferenceMode,
-                            accent = NeonCyan,
-                            onClick = { activeSheet = ActiveSettingsSheet.CONTENT_PREFERENCES }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Like & Share Counts")) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.FavoriteBorder,
-                            title = "Like & Share Counts",
-                            subtitle = "Show like counts on Reels",
-                            checked = prefs.showLikeShareCounts,
-                            accent = NeonMagenta,
-                            testTag = "toggle_like_counts",
-                            onCheckedChange = { viewModel.setShowLikeShareCounts(it) }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Device Permissions")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.PermDeviceInformation,
-                            title = "Device Permissions",
-                            subtitle = "Open Android system app permissions",
-                            accent = NeonMint,
-                            testTag = "settings_device_permissions",
-                            onClick = {
-                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                                context.startActivity(intent)
-                            }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Archiving & Downloading")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Archive,
-                            title = "Archiving & Downloading",
-                            subtitle = if (prefs.allowDownloads) "Downloads enabled" else "Downloads off",
-                            accent = NeonCyan,
-                            onClick = { activeSheet = ActiveSettingsSheet.ARCHIVING_DOWNLOADS }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Accessibility")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.AccessibilityNew,
-                            title = "Accessibility",
-                            subtitle = if (prefs.highContrastCaptions) "High-contrast captions on" else "Standard captions",
-                            accent = NeonMint,
-                            onClick = { activeSheet = ActiveSettingsSheet.ACCESSIBILITY }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Language & Translations")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Language,
-                            title = "Language & Translations",
-                            subtitle = prefs.languageLabel,
-                            accent = NeonCyan,
-                            onClick = { activeSheet = ActiveSettingsSheet.LANGUAGE }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Data Usage & Media Quality", "Data Saver ExoPlayer")) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.DataUsage,
-                            title = "Data Usage & Media Quality",
-                            subtitle = if (prefs.dataSaverEnabled) "Data Saver ON" else "Full HD Reels streaming",
-                            checked = prefs.dataSaverEnabled,
-                            accent = NeonOrange,
-                            testTag = "toggle_data_saver",
-                            onCheckedChange = { viewModel.setDataSaver(it) }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Reels Voice & Hand Gesture", "voice command hand gesture scroll next back upar")) {
-                        val voiceLabel = if (prefs.reelsVoiceControlEnabled) "Voice ON" else "Voice OFF"
-                        val gestureLabel = if (prefs.reelsHandGestureEnabled) "Gesture ON" else "Gesture OFF"
-                        SettingsActionRow(
-                            icon = Icons.Rounded.RecordVoiceOver,
-                            title = "Reels Voice & Hand Gesture",
-                            subtitle = "$voiceLabel • $gestureLabel",
-                            accent = NeonCyan,
-                            testTag = "settings_reels_hands_free",
-                            onClick = { activeSheet = ActiveSettingsSheet.REELS_HANDS_FREE }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Supervision for Teen Accounts")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.FamilyRestroom,
-                            title = "Supervision for Teen Accounts",
-                            subtitle = if (prefs.teenSupervisionEnabled) "Teen Safety Guard active" else "Configure family safety",
-                            accent = NeonMint,
-                            onClick = { activeSheet = ActiveSettingsSheet.TEEN_SUPERVISION }
-                        )
-                    }
-                }
-            }
-
-            // INSIGHTS, SUPPORT & XAI
-            val insightsVisible = listOf(
-                matchesQuery("Your Dashboard"),
-                matchesQuery("Account Type & Tools"),
-                matchesQuery("Orders & Payments"),
-                matchesQuery("Help & Support"),
-                matchesQuery("XAI Support Assistant", "Gemini AI"),
-                matchesQuery("AI Voice Calculator", "calculator hisaab mic voice math gemini"),
-                matchesQuery("My Apps • App Store", "Creator Apps Download APK"),
-                matchesQuery("Privacy Center"),
-                matchesQuery("Account Status"),
-                matchesQuery("About X Flox"),
-                matchesQuery("Add Account")
-            ).any { it }
-
-            if (insightsVisible) {
-                SettingsSectionCard(title = "INSIGHTS, SUPPORT & XAI", accent = NeonGold) {
-                    if (matchesQuery("Your Dashboard")) {
-                        val dashFollowersText = formatCompactCount(
-                            viewModel.totalFollowersFor(profile, realFollowersOverride = followers.size)
-                        )
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Analytics,
-                            title = "Your Dashboard",
-                            subtitle = "$dashFollowersText followers • ${formatCompactCount(following.size)} following",
-                            accent = NeonOrange,
-                            onClick = { activeSheet = ActiveSettingsSheet.YOUR_DASHBOARD }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Account Type & Tools")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Badge,
-                            title = "Account Type & Tools",
-                            subtitle = "${prefs.accountType} Account",
-                            accent = NeonMagenta,
-                            onClick = { activeSheet = ActiveSettingsSheet.ACCOUNT_TYPE }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Orders & Payments")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Payment,
-                            title = "Orders & Payments",
-                            subtitle = "Creator payouts & billing status",
-                            accent = NeonGold,
-                            onClick = { activeSheet = ActiveSettingsSheet.ORDERS_PAYMENTS }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Help & Support")) {
-                        SettingsActionRow(
-                            icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                            title = "Help & Support",
-                            subtitle = "Tickets & Chat",
-                            accent = NeonMint,
-                            testTag = "settings_help_support",
-                            onClick = { activeSheet = ActiveSettingsSheet.HELP_SUPPORT }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("XAI Support Assistant", "Gemini AI")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "XAI Support Assistant",
-                            subtitle = "AI Assistant",
-                            accent = NeonCyan,
-                            testTag = "xai_assistant_button",
-                            onClick = { showXaiAssistant = true }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("AI Voice Calculator", "calculator hisaab mic voice math gemini")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Calculate,
-                            title = "AI Voice Calculator",
-                            subtitle = "Speak or type math • Writes steps & speaks answer",
-                            accent = NeonMint,
-                            testTag = "settings_ai_calculator",
-                            onClick = { activeSheet = ActiveSettingsSheet.CALCULATOR }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("My Apps • App Store", "Creator Apps Download APK")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Storefront,
-                            title = "My Apps • App Store",
-                            subtitle = if (myApps.isEmpty()) "Browse & install creator apps" else "${myApps.size} creator app${if (myApps.size == 1) "" else "s"} ready",
-                            accent = NeonMagenta,
-                            testTag = "settings_my_apps_button",
-                            onClick = { showMyAppsStore = true }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Privacy Center")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.PrivacyTip,
-                            title = "Privacy Center",
-                            subtitle = "Encryption & timers",
-                            accent = NeonCyan,
-                            onClick = { activeSheet = ActiveSettingsSheet.PRIVACY_CENTER }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Account Status")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.VerifiedUser,
-                            title = "Account Status",
-                            subtitle = if (profile.isSuspended) "Suspended" else "In good standing",
-                            accent = NeonMint,
-                            onClick = { activeSheet = ActiveSettingsSheet.ACCOUNT_STATUS }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("About X Flox")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Info,
-                            title = "About X Flox",
-                            subtitle = "Version 1.0",
-                            accent = NeonViolet,
-                            onClick = { activeSheet = ActiveSettingsSheet.ABOUT_XFLOX }
-                        )
-                        SettingsRowDivider()
-                    }
-                    if (matchesQuery("Add Account")) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.PersonAdd,
-                            title = "Add Account",
-                            subtitle = "Switch or add up to 5 accounts",
-                            accent = NeonCyan,
-                            testTag = "settings_add_account",
-                            onClick = onOpenAccountSwitcher
-                        )
-                    }
-                }
-            }
-
-                // Log Out
-                OutlinedButton(
-                    onClick = onSignOut,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("sign_out_button"),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.5f))
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = NeonDanger)
-                    Spacer(modifier = Modifier.size(10.dp))
-                    Text(
-                        text = com.arshfaris.xflox.model.tr("Log Out"),
-                        color = NeonDanger,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
         }
         }
+    }
+
+    if (showStoryPrivacyDialog) {
+        StoryPrivacyDialog(
+            viewModel = viewModel,
+            onDismiss = { showStoryPrivacyDialog = false }
+        )
+    }
+    if (showProfileVisitorsDialog) {
+        ProfileVisitorsDialog(
+            viewModel = viewModel,
+            onSelectVisitor = { visitorUid ->
+                showProfileVisitorsDialog = false
+                inspectedUserUid = visitorUid
+            },
+            onDismiss = { showProfileVisitorsDialog = false }
+        )
     }
 
     if (showEditDialog) {
@@ -2432,7 +1448,7 @@ fun ProfileSettingsScreen(
 }
 
 @Composable
-private fun VipYellowTickCard(
+internal fun VipYellowTickCard(
     vipUntilMs: Long,
     viewModel: XfloxViewModel,
     testTag: String
