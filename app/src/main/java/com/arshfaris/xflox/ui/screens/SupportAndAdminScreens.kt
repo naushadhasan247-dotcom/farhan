@@ -86,7 +86,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Verified
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
@@ -321,8 +325,8 @@ fun AdminControlCenterDialog(
     viewModel: XfloxViewModel,
     onDismiss: () -> Unit
 ) {
-    val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
-    if (!isAdminUser) {
+    val isStrictAdmin = remember(viewModel) { viewModel.isStrictStoreAdmin() }
+    if (!isStrictAdmin) {
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
@@ -346,6 +350,8 @@ fun AdminControlCenterDialog(
     var activeReplyThreadUid by remember { mutableStateOf<String?>(null) }
     var activeReplyTitle by remember { mutableStateOf<String?>(null) }
     var editingFollowersUser by remember { mutableStateOf<UserProfile?>(null) }
+    var showPublishAppDialog by remember { mutableStateOf(false) }
+    val isStrictStoreAdmin = remember(viewModel) { viewModel.isStrictStoreAdmin() }
 
     val userByUid = remember(allUsers) { allUsers.associateBy { it.uid } }
 
@@ -451,7 +457,25 @@ fun AdminControlCenterDialog(
                             )
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isStrictStoreAdmin) {
+                            OutlinedButton(
+                                onClick = { showPublishAppDialog = true },
+                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.75f)),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_add_app_button")
+                            ) {
+                                Text(
+                                    text = com.arshfaris.xflox.model.tr("+ Add App"),
+                                    color = NeonCyan,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = { viewModel.refreshAdminDashboard() },
                             modifier = Modifier.testTag("admin_refresh_button")
@@ -523,6 +547,29 @@ fun AdminControlCenterDialog(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminKpiCard(
+                            label = "VIP Ads Today",
+                            value = adminSnapshot.vipAdsToday.toString(),
+                            accent = Color(0xFFFFD60A),
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Active VIP",
+                            value = adminSnapshot.activeVipUsers.toString(),
+                            accent = NeonCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AdminKpiCard(
+                            label = "Reports",
+                            value = adminSnapshot.reports.size.toString(),
+                            accent = NeonDanger,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 if (!adminSnapshot.error.isNullOrBlank()) {
@@ -589,6 +636,20 @@ fun AdminControlCenterDialog(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("admin_tab_update")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = activeTab == 4,
+                            onClick = { activeTab = 4 },
+                            label = { Text("Reports (${adminSnapshot.reports.size})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonDanger.copy(alpha = 0.25f),
+                                selectedLabelColor = NeonDanger
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_reports")
                         )
                     }
                 }
@@ -666,13 +727,22 @@ fun AdminControlCenterDialog(
                                         ) {
                                             UserAvatar(photoUrl = user.photoUrl, displayName = user.displayName, size = 46.dp)
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = user.displayName.ifBlank { user.handle },
-                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                    color = TextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = user.displayName.ifBlank { user.handle },
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (user.isVipActive) {
+                                                        com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
+                                                    }
+                                                }
                                                 Text(
                                                     text = "${user.handle.trim().removePrefix("@").ifBlank { "user" }} • ID: ${user.shortCode.ifBlank { "XF-${user.uid.take(5).uppercase()}" }}",
                                                     style = MaterialTheme.typography.labelSmall,
@@ -842,6 +912,38 @@ fun AdminControlCenterDialog(
                                                 border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
                                             ) {
                                                 Icon(Icons.Rounded.SupportAgent, contentDescription = "Support chat with ${user.displayName}", tint = NeonCyan)
+                                            }
+                                        }
+
+                                        // VIP Tick Management Row (Grant 24h VIP / Revoke VIP)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.adminGrantVip24h(user.uid) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_grant_vip_${user.uid}"),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, Color(0xFFFFD60A).copy(alpha = 0.85f))
+                                            ) {
+                                                Icon(Icons.Rounded.Verified, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Grant 24h VIP", color = Color(0xFFFFD60A), fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                            if (user.isVipActive) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.adminRevokeVip(user.uid) },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("admin_revoke_vip_${user.uid}"),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.7f))
+                                                ) {
+                                                    Text("Revoke VIP", color = NeonDanger, maxLines = 1)
+                                                }
                                             }
                                         }
                                     }
@@ -1120,6 +1222,105 @@ fun AdminControlCenterDialog(
                             }
                         }
                     }
+                } else if (activeTab == 4) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (adminSnapshot.reports.isEmpty()) {
+                            item {
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text("No User Reports", color = NeonMint, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "User complaints from chats will appear here in real time from Supabase user_reports.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(adminSnapshot.reports, key = { it.id }) { report ->
+                                val reportedUser = userByUid[report.reportedUid]
+                                val reporterUser = userByUid[report.reporterUid]
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Flag, contentDescription = null, tint = NeonDanger, modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Reported: ${reportedUser?.displayName ?: report.reportedUid.take(10)}",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = TextPrimary
+                                                )
+                                                Text(
+                                                    text = "By: ${reporterUser?.displayName ?: report.reporterUid.take(10)} • ${report.reason}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = NeonOrange
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { viewModel.adminDismissReport(report.id) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Dismiss", color = TextSecondary)
+                                            }
+                                        }
+                                        if (report.details.isNotBlank()) {
+                                            Text(
+                                                text = report.details,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { viewModel.adminDeleteAllDirtyChats(report.reportedUid) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = NeonDanger),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_delete_dirty_chats_${report.reportedUid}")
+                                            ) {
+                                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Delete All Dirty Chats", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            val isBanned = reportedUser?.isSuspended == true
+                                            OutlinedButton(
+                                                onClick = { viewModel.toggleUserSuspended(report.reportedUid, !isBanned) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, if (isBanned) NeonMint else NeonOrange),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_report_block_${report.reportedUid}")
+                                            ) {
+                                                Text(
+                                                    text = if (isBanned) "Unblock" else "Block User",
+                                                    color = if (isBanned) NeonMint else NeonOrange,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
                     var minVersionText by remember(updatePolicy.minRequiredVersionCode) {
                         mutableStateOf(updatePolicy.minRequiredVersionCode.toString())
@@ -1319,6 +1520,13 @@ fun AdminControlCenterDialog(
             threadUid = replyTarget,
             titleOverride = activeReplyTitle,
             onDismiss = { activeReplyThreadUid = null }
+        )
+    }
+
+    if (showPublishAppDialog && isStrictStoreAdmin) {
+        AdminPublishAppDialog(
+            viewModel = viewModel,
+            onDismiss = { showPublishAppDialog = false }
         )
     }
 

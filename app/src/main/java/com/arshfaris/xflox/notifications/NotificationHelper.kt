@@ -22,7 +22,7 @@ object NotificationHelper {
 
     const val CHANNEL_INCOMING_CALLS = "xflox_incoming_calls"
     const val CHANNEL_ONGOING_CALLS = "xflox_ongoing_calls"
-    const val CHANNEL_MESSAGES = "xflox_messages"
+    const val CHANNEL_MESSAGES = "xflox_messages_v2"
     const val CHANNEL_MISSED_CALLS = "xflox_missed_calls"
     const val CHANNEL_SOCIAL = "xflox_social_alerts"
 
@@ -66,7 +66,7 @@ object NotificationHelper {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        val messageSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val messageSoundUri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.tiktok_chime}")
         val messageAttr = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)

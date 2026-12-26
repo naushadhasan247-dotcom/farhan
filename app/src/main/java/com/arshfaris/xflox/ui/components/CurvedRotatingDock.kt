@@ -710,6 +710,7 @@ private fun MinimalDockNavItem(
         label = "minimalDockGlow"
     )
 
+    val localizedLabel = com.arshfaris.xflox.model.tr(tab.label)
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
@@ -718,7 +719,7 @@ private fun MinimalDockNavItem(
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Tab
-                contentDescription = tab.label
+                contentDescription = localizedLabel
             }
             .testTag("dock_tab_${tab.route}"),
         contentAlignment = Alignment.Center

@@ -135,17 +135,41 @@ object CallRingtoneManager {
         chimeJob = soundScope.launch {
             var playedTone = false
             try {
-                val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 78)
-                try {
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
-                    delay(210L)
-                    tg.startTone(ToneGenerator.TONE_PROP_ACK, 160)
-                    delay(180L)
+                val mp = android.media.MediaPlayer.create(appCtx, com.arshfaris.xflox.R.raw.tiktok_chime)
+                if (mp != null) {
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    mp.setOnCompletionListener { player ->
+                        runCatching { player.release() }
+                    }
+                    mp.setOnErrorListener { player, _, _ ->
+                        runCatching { player.release() }
+                        true
+                    }
+                    mp.start()
                     playedTone = true
-                } finally {
-                    tg.release()
                 }
             } catch (_: Throwable) {
+            }
+
+            if (!playedTone) {
+                try {
+                    val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 78)
+                    try {
+                        tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
+                        delay(210L)
+                        tg.startTone(ToneGenerator.TONE_PROP_ACK, 160)
+                        delay(180L)
+                        playedTone = true
+                    } finally {
+                        tg.release()
+                    }
+                } catch (_: Throwable) {
+                }
             }
 
             if (!playedTone) {

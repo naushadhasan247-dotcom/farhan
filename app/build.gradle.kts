@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.arshfaris.xflox"
+    applicationId = "com.arshfaris.vvziwp"
     minSdk = 24
     targetSdk = 36
     versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 1
@@ -106,9 +106,15 @@ android {
       ?.trim().orEmpty()
     val adminEmails = (System.getenv("ADMIN_EMAILS") ?: dotEnvProps.getProperty("ADMIN_EMAILS"))
       ?.trim().orEmpty()
+    val zegoAppId = (System.getenv("ZEGO_APP_ID") ?: dotEnvProps.getProperty("ZEGO_APP_ID"))
+      ?.trim().orEmpty()
+    val zegoAppSign = (System.getenv("ZEGO_APP_SIGN") ?: dotEnvProps.getProperty("ZEGO_APP_SIGN"))
+      ?.trim().orEmpty()
     buildConfigField("String", "GEMINI_API_KEY", "\"${escapeBuildConfigString(geminiApiKey)}\"")
     buildConfigField("String", "GEMINI_API_KEY_2", "\"${escapeBuildConfigString(geminiApiKey2)}\"")
     buildConfigField("String", "ADMIN_EMAILS", "\"${escapeBuildConfigString(adminEmails)}\"")
+    buildConfigField("String", "ZEGO_APP_ID", "\"${escapeBuildConfigString(zegoAppId)}\"")
+    buildConfigField("String", "ZEGO_APP_SIGN", "\"${escapeBuildConfigString(zegoAppSign)}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -185,6 +191,8 @@ secrets {
   ignoreList.add("GEMINI_API_KEY")
   ignoreList.add("GEMINI_API_KEY_2")
   ignoreList.add("ADMIN_EMAILS")
+  ignoreList.add("ZEGO_APP_ID")
+  ignoreList.add("ZEGO_APP_SIGN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -212,6 +220,7 @@ dependencies {
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
+  implementation(libs.androidx.lifecycle.process)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
@@ -275,6 +284,8 @@ dependencies {
     exclude(group = "io.agora.rtc", module = "full-video-av1-codec-enc")
     exclude(group = "io.agora.rtc", module = "full-video-av1-codec-dec")
   }
+  // ZegoCloud Express Video SDK (backup 10,000 mins dual-provider calling; initialized only when Agora threshold reached or Agora fails)
+  implementation(libs.zego.express)
 
   // Multi-Network Ads (activated only when real IDs are configured)
   implementation(libs.play.services.ads)

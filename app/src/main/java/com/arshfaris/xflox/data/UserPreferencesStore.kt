@@ -69,6 +69,7 @@ class UserPreferencesStore(private val context: Context) {
         val STEALTH_PRIVATE_CHATS_ENABLED = booleanPreferencesKey("stealth_private_chats_enabled")
         val FLAT_TABLE_AUTO_HIDE_ENABLED = booleanPreferencesKey("flat_table_auto_hide_enabled")
         val WRIST_FLICK_PRIVATE_REVEAL_ENABLED = booleanPreferencesKey("wrist_flick_private_reveal_enabled")
+        val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
     }
 
     val preferences: Flow<UserAppPreferences> = context.xfloxDataStore.data
@@ -172,7 +173,16 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setLanguageLabel(label: String) {
         context.xfloxDataStore.edit { it[Keys.LANGUAGE_LABEL] = label }
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LANGUAGE_LABEL, label)
+            .apply()
     }
+
+    fun getSavedLanguageLabelSync(): String =
+        context.getSharedPreferences(PRIVACY_SYNC_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_LANGUAGE_LABEL, "English (Auto-Translate)")
+            ?: "English (Auto-Translate)"
 
     suspend fun setTeenSupervision(enabled: Boolean) {
         context.xfloxDataStore.edit { it[Keys.TEEN_SUPERVISION] = enabled }
@@ -243,6 +253,7 @@ class UserPreferencesStore(private val context: Context) {
         const val PRIVACY_SYNC_PREFS = "xflox_privacy_sync"
         const val KEY_OWNER_HIDE_NOTIFICATIONS = "owner_hide_notifications"
         const val KEY_OWNER_SHIELD_ENABLED = "owner_shield_enabled"
+        const val KEY_LANGUAGE_LABEL = "language_label"
         const val KEY_REELS_EDGE_GLOW = "reels_edge_glow_enabled"
         const val KEY_BEAT_REACTIVE_EDGE_GLOW = "beat_reactive_edge_glow_enabled"
         const val KEY_CALL_FLASH_ALERT = "call_flash_alert_enabled"
@@ -506,4 +517,53 @@ class UserPreferencesStore(private val context: Context) {
             prefs[extraKey] = (prefs[extraKey] ?: 0) + 1
         }
     }
+
+    val recentSearches: Flow<List<String>> = context.xfloxDataStore.data
+        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .map { prefs -> parseRecentSearches(prefs[Keys.RECENT_SEARCHES_JSON]) }
+
+    suspend fun saveRecentSearch(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.length < 2) return
+        context.xfloxDataStore.edit { prefs ->
+            val current = parseRecentSearches(prefs[Keys.RECENT_SEARCHES_JSON]).toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            current.add(0, clean)
+            val trimmed = current.take(10)
+            val arr = org.json.JSONArray()
+            trimmed.forEach { arr.put(it) }
+            prefs[Keys.RECENT_SEARCHES_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun removeRecentSearch(rawQuery: String) {
+        val clean = rawQuery.trim()
+        context.xfloxDataStore.edit { prefs ->
+            val current = parseRecentSearches(prefs[Keys.RECENT_SEARCHES_JSON])
+                .filterNot { it.equals(clean, ignoreCase = true) }
+            val arr = org.json.JSONArray()
+            current.forEach { arr.put(it) }
+            prefs[Keys.RECENT_SEARCHES_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.xfloxDataStore.edit { prefs ->
+            prefs[Keys.RECENT_SEARCHES_JSON] = "[]"
+        }
+    }
+
+    private fun parseRecentSearches(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }
+

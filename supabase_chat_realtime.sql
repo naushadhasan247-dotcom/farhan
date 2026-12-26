@@ -349,3 +349,244 @@ begin
     alter publication supabase_realtime add table public.notifications;
   end if;
 end $$;
+
+-- ============================================================================
+-- FEATURE 2: REAL-TIME ONLINE & LIVE LAST SEEN PRESENCE
+-- ============================================================================
+
+alter table public.profiles
+  add column if not exists is_online boolean not null default false,
+  add column if not exists last_seen bigint not null default 0;
+
+-- ============================================================================
+-- FEATURE 3: 20,000-MIN DUAL-PROVIDER CALL USAGE (AGORA + ZEGOCLOUD)
+-- ============================================================================
+
+create table if not exists public.call_usage (
+  month_key text primary key,
+  used_minutes integer not null default 0,
+  updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.call_usage enable row level security;
+
+drop policy if exists "call_usage_select_auth" on public.call_usage;
+create policy "call_usage_select_auth"
+  on public.call_usage for select
+  to authenticated
+  using (true);
+
+create or replace function public.add_call_minutes(mins integer)
+returns void
+language plpgsql
+security definer
+as $$
+declare
+  v_month text := to_char(now() at time zone 'UTC', 'YYYY-MM');
+  v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+  insert into public.call_usage (month_key, used_minutes, updated_at)
+  values (v_month, greatest(1, coalesce(mins, 1)), v_now)
+  on conflict (month_key) do update
+    set used_minutes = public.call_usage.used_minutes + greatest(1, coalesce(mins, 1)),
+        updated_at = v_now;
+end;
+$$;
+
+grant execute on function public.add_call_minutes(integer) to authenticated;
+
+-- ============================================================================
+-- FEATURE 5: MINI STORE (my_apps) & STORAGE BUCKET (store_assets)
+-- Strictly writable ONLY by arshfaris23@gmail.com
+-- ============================================================================
+
+create table if not exists public.my_apps (
+  id text primary key,
+  name text not null,
+  tagline text not null default '',
+  description text not null default '',
+  version_name text not null default '1.0.0',
+  file_size text not null default '',
+  category text not null default 'App',
+  rating_label text not null default '5.0',
+  icon_url text not null default '',
+  apk_url text not null default '',
+  download_url text not null default '',
+  package_name text not null default '',
+  screenshot_urls jsonb not null default '[]'::jsonb,
+  updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.my_apps
+  add column if not exists download_url text not null default '';
+
+alter table public.my_apps enable row level security;
+
+drop policy if exists "my_apps_read_all" on public.my_apps;
+create policy "my_apps_read_all"
+  on public.my_apps for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "my_apps_admin_write" on public.my_apps;
+create policy "my_apps_admin_write"
+  on public.my_apps for all
+  to authenticated
+  using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com')
+  with check (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com');
+
+alter table public.my_apps replica identity full;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'my_apps'
+  ) then
+    alter publication supabase_realtime add table public.my_apps;
+  end if;
+end $$;
+
+insert into storage.buckets (id, name, public)
+values ('store_assets', 'store_assets', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "store_assets_public_read" on storage.objects;
+create policy "store_assets_public_read"
+  on storage.objects for select
+  to anon, authenticated
+  using (bucket_id = 'store_assets');
+
+drop policy if exists "store_assets_admin_upload" on storage.objects;
+create policy "store_assets_admin_upload"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'store_assets'
+    and lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com'
+  );
+
+drop policy if exists "store_assets_admin_delete" on storage.objects;
+create policy "store_assets_admin_delete"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'store_assets'
+    and lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com'
+  );
+
+-- ============================================================================
+-- VIP Yellow Tick, AI Image Quota, Reports & Admin Dirty-Chat Cleaner
+-- ============================================================================
+alter table public.profiles
+  add column if not exists vip_until bigint not null default 0;
+
+alter table public.profiles
+  add column if not exists ai_images_used integer not null default 0;
+
+create table if not exists public.vip_ad_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null,
+  granted_hours integer not null default 24,
+  created_at bigint not null default (floor(extract(epoch from now()) * 1000))::bigint
+);
+
+alter table public.vip_ad_logs enable row level security;
+
+drop policy if exists "vip_ad_logs_read_own_or_admin" on public.vip_ad_logs;
+create policy "vip_ad_logs_read_own_or_admin"
+  on public.vip_ad_logs for select
+  to authenticated
+  using (
+    user_id = auth.uid()::text
+    or lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com'
+  );
+
+drop policy if exists "vip_ad_logs_insert_own" on public.vip_ad_logs;
+create policy "vip_ad_logs_insert_own"
+  on public.vip_ad_logs for insert
+  to authenticated
+  with check (user_id = auth.uid()::text);
+
+-- Rewarded Ad VIP Tick RPC: 1st ad today = 24h, 2nd ad today = 48h, 3rd+ daily ads = 24h each
+create or replace function public.grant_vip_tick(p_user_id text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_now_ms bigint := (floor(extract(epoch from now()) * 1000))::bigint;
+  v_start_of_day_ms bigint := (floor(extract(epoch from date_trunc('day', now() at time zone 'UTC')) * 1000))::bigint;
+  v_ads_today integer := 0;
+  v_hours integer := 24;
+  v_current_vip bigint := 0;
+  v_new_vip bigint := 0;
+begin
+  select count(*)::integer into v_ads_today
+  from public.vip_ad_logs
+  where user_id = p_user_id
+    and created_at >= v_start_of_day_ms;
+
+  if v_ads_today = 1 then
+    v_hours := 48;
+  else
+    v_hours := 24;
+  end if;
+
+  select coalesce(vip_until, 0) into v_current_vip
+  from public.profiles
+  where id = p_user_id;
+
+  v_new_vip := greatest(v_now_ms, coalesce(v_current_vip, 0)) + (v_hours::bigint * 3600000);
+
+  update public.profiles
+  set vip_until = v_new_vip,
+      updated_at = v_now_ms
+  where id = p_user_id;
+
+  insert into public.vip_ad_logs (user_id, granted_hours, created_at)
+  values (p_user_id, v_hours, v_now_ms);
+
+  return jsonb_build_object(
+    'user_id', p_user_id,
+    'granted_hours', v_hours,
+    'ads_today', v_ads_today + 1,
+    'vip_until', v_new_vip
+  );
+end;
+$$;
+
+grant execute on function public.grant_vip_tick(text) to authenticated;
+
+create table if not exists public.user_reports (
+  id text primary key,
+  reporter_uid text not null default '',
+  reported_uid text not null,
+  reason text not null default 'Abusive chat',
+  details text not null default '',
+  created_at bigint not null default (floor(extract(epoch from now()) * 1000))::bigint
+);
+
+alter table public.user_reports enable row level security;
+
+drop policy if exists "user_reports_insert_authenticated" on public.user_reports;
+create policy "user_reports_insert_authenticated"
+  on public.user_reports for insert
+  to authenticated
+  with check (true);
+
+drop policy if exists "user_reports_admin_read_delete" on public.user_reports;
+create policy "user_reports_admin_read_delete"
+  on public.user_reports for all
+  to authenticated
+  using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com')
+  with check (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com');
+
+-- Strict admin-only message deletion for 1-click Abusive Chat Cleaner
+drop policy if exists "messages_admin_delete_all" on public.messages;
+create policy "messages_admin_delete_all"
+  on public.messages for delete
+  to authenticated
+  using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com');
+
+

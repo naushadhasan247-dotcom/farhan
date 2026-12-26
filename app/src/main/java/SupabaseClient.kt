@@ -208,6 +208,47 @@ object SupabaseClient {
     }
 
     /**
+     * Uploads an app icon or APK [Uri] into the public Supabase bucket named "store_assets"
+     * and returns its permanent public URL.
+     */
+    suspend fun uploadStoreAsset(
+        context: Context,
+        uri: Uri,
+        folder: String = "apps",
+        fallbackMimeType: String = "application/octet-stream",
+        extension: String = "apk"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!isConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase is not configured yet.")
+                )
+            }
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: fallbackMimeType
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Unable to read selected file.")
+                )
+            val safeFolder = folder.trim('/').replace(Regex("[^a-zA-Z0-9/_-]"), "_").ifBlank { "apps" }
+            val safeExt = extension.trim('.').lowercase().ifBlank { "apk" }
+            val objectPath = "$safeFolder/${UUID.randomUUID()}.$safeExt"
+            val bucket = storage.from("store_assets")
+            val parsedContentType = runCatching { ContentType.parse(mimeType) }
+                .getOrDefault(ContentType.Application.OctetStream)
+            bucket.upload(path = objectPath, data = bytes) {
+                upsert = true
+                contentType = parsedContentType
+            }
+            Result.success(bucket.publicUrl(objectPath))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Resolves the public URL for an object stored in the public Supabase "media" bucket.
      */
     fun getPublicUrl(objectPath: String): String {

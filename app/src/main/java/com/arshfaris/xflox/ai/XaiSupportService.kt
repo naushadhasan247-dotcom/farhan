@@ -108,11 +108,21 @@ class XaiSupportService {
          * 3rd Backup Fallback: gemini-3.8-flash and gemini-3.5-flash-lite
          */
         val GEMINI_CHAT_MODEL_CHAIN: List<String> = listOf(
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
             "gemini-helium",
-            "gemini-hydrogen",
-            "gemini-3.8-flash",
-            "gemini-3.5-flash-lite"
+            "gemini-hydrogen"
         )
+
+        fun modelChainWithPreference(preferredModelId: String?): List<String> {
+            val clean = preferredModelId?.trim().orEmpty()
+            return if (clean.isNotBlank()) {
+                listOf(clean) + GEMINI_CHAT_MODEL_CHAIN.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                GEMINI_CHAT_MODEL_CHAIN
+            }
+        }
 
         fun isKeyRejectedHttpError(statusCode: Int, errorMessage: String): Boolean {
             if (statusCode !in listOf(400, 401, 403)) return false
@@ -493,7 +503,8 @@ class XaiSupportService {
 
     fun streamReply(
         historyPairs: List<Pair<Boolean, String>>,
-        userMessage: String
+        userMessage: String,
+        preferredModelId: String? = null
     ): Flow<String> = flow {
         matchOwnerIdentityReply(userMessage)?.let { fixedReply ->
             emit(fixedReply)
@@ -507,7 +518,7 @@ class XaiSupportService {
                 val parts = JSONArray().put(JSONObject().put("text", userMessage))
                 val (reply, _) = callGeminiRestWithKeyFallback(
                     apiKeys = apiKeys,
-                    models = GEMINI_CHAT_MODEL_CHAIN,
+                    models = modelChainWithPreference(preferredModelId),
                     historyPairs = historyPairs,
                     currentParts = parts,
                     requestImageOutput = false
@@ -571,7 +582,8 @@ class XaiSupportService {
         userMessage: String,
         attachmentUri: Uri?,
         attachmentIsVideo: Boolean,
-        requestedType: XaiMediaRequestType
+        requestedType: XaiMediaRequestType,
+        preferredModelId: String? = null
     ): XaiMediaReply = withContext(Dispatchers.IO) {
         if (attachmentUri == null && requestedType == XaiMediaRequestType.CHAT_ONLY) {
             matchOwnerIdentityReply(userMessage)?.let { fixed ->
@@ -642,7 +654,7 @@ class XaiSupportService {
                         if (apiKeys.isNotEmpty()) {
                             callGeminiRestWithKeyFallback(
                                 apiKeys = apiKeys,
-                                models = GEMINI_CHAT_MODEL_CHAIN,
+                                models = modelChainWithPreference(preferredModelId),
                                 historyPairs = historyPairs,
                                 currentParts = parts,
                                 requestImageOutput = false
@@ -678,7 +690,7 @@ class XaiSupportService {
                     if (apiKeys.isNotEmpty()) {
                         callGeminiRestWithKeyFallback(
                             apiKeys = apiKeys,
-                            models = GEMINI_CHAT_MODEL_CHAIN,
+                            models = modelChainWithPreference(preferredModelId),
                             historyPairs = historyPairs,
                             currentParts = parts,
                             requestImageOutput = false

@@ -77,10 +77,12 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import com.arshfaris.xflox.model.isVipActive
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
@@ -290,6 +292,9 @@ fun ChatScreen(
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
     var showOwnerShieldSettings by remember { mutableStateOf(false) }
     var showOwnerFaceScanner by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
+    var reportReason by remember { mutableStateOf("Abusive chat") }
+    var reportDetails by remember { mutableStateOf("") }
     var isPanicScratchpadVisible by rememberSaveable { mutableStateOf(false) }
     var cameraGuardStatus by remember { mutableStateOf("") }
     var isDarkFlashActive by remember { mutableStateOf(false) }
@@ -921,7 +926,7 @@ fun ChatScreen(
                                 size = 35.dp
                             )
                         }
-                        if (isMutualUnlocked) {
+                        if (peer.isOnline) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -933,6 +938,25 @@ fun ChatScreen(
                                     .background(Color(0xFF22C55E))
                             )
                         }
+                    }
+
+                    var presenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                    LaunchedEffect(peer.uid, peer.isOnline, peer.lastSeen) {
+                        while (true) {
+                            presenceNowMs = System.currentTimeMillis()
+                            kotlinx.coroutines.delay(1_000L)
+                        }
+                    }
+                    val appLang = com.arshfaris.xflox.model.LocalAppLanguage.current
+                    val livePresenceText = if (isSelfChat) {
+                        com.arshfaris.xflox.model.AppLocalization.translate("Online", appLang)
+                    } else {
+                        com.arshfaris.xflox.model.AppLocalization.formatLivePresence(
+                            isOnline = peer.isOnline,
+                            lastSeenMillis = peer.lastSeen,
+                            nowMillis = presenceNowMs,
+                            languageLabel = appLang
+                        )
                     }
 
                     Column(
@@ -955,12 +979,16 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = "Verified",
-                                tint = Color(0xFF7DD3FC),
-                                modifier = Modifier.size(15.dp)
-                            )
+                            if (peer.isVipActive) {
+                                com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 17.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = "Verified",
+                                    tint = Color(0xFF7DD3FC),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                         val activeBadges = buildList {
                             if (mySettings.antiScreenshot) add("Shield On")
@@ -969,12 +997,19 @@ fun ChatScreen(
                             }
                             if (callsLocked) add("Calls Locked")
                         }
+                        val subtitleText = when {
+                            activeBadges.isNotEmpty() -> "$livePresenceText • ${activeBadges.joinToString(" • ")}"
+                            !isSelfChat && !isMutualUnlocked -> "$livePresenceText • Mutual Lock"
+                            else -> livePresenceText
+                        }
                         Text(
-                            text = if (activeBadges.isNotEmpty()) activeBadges.joinToString(" • ")
-                            else if (isSelfChat) "Personal Notes • Active"
-                            else if (isMutualUnlocked) "Active now" else "Mutual Lock",
+                            text = subtitleText,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = if (isMutualUnlocked) Color(0xFF8C9AB8) else NeonOrange,
+                            color = when {
+                                peer.isOnline || isSelfChat -> Color(0xFF22C55E)
+                                !isMutualUnlocked -> NeonOrange
+                                else -> Color(0xFF8C9AB8)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1224,6 +1259,21 @@ fun ChatScreen(
                                 }
                             )
                             HorizontalDivider(color = GlassBorderLight)
+                            if (!isSelfChat) {
+                                DropdownMenuItem(
+                                    text = { Text("Report User", color = NeonOrange) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Flag, null, tint = NeonOrange)
+                                    },
+                                    modifier = Modifier.testTag("chat_menu_report_user"),
+                                    onClick = {
+                                        menuExpanded = false
+                                        reportReason = "Abusive chat"
+                                        reportDetails = ""
+                                        showReportDialog = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Clear Chat History", color = NeonDanger) },
                                 leadingIcon = {
@@ -2174,6 +2224,76 @@ fun ChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showReportDialog) {
+        val reasons = listOf("Abusive chat", "Harassment", "Spam / Scam", "Inappropriate content")
+        AlertDialog(
+            onDismissRequest = { showReportDialog = false },
+            containerColor = GlassSurfaceElevated,
+            title = {
+                Text(
+                    text = "Report ${peer.displayName.ifBlank { "User" }}",
+                    color = NeonOrange,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Select a reason to send this complaint to the Admin Control Center.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(reasons) { reason ->
+                            FilterChip(
+                                selected = reportReason == reason,
+                                onClick = { reportReason = reason },
+                                label = { Text(reason, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NeonOrange.copy(alpha = 0.24f),
+                                    selectedLabelColor = NeonOrange
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reportDetails,
+                        onValueChange = { reportDetails = it },
+                        label = { Text("Details (optional)", color = TextSecondary) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("report_user_details_input"),
+                        maxLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.reportUser(
+                            reportedUid = peerUid,
+                            reason = reportReason,
+                            details = reportDetails
+                        )
+                        showReportDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonOrange),
+                    modifier = Modifier.testTag("report_user_submit_button")
+                ) {
+                    Text("Submit Report", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportDialog = false }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

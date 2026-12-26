@@ -133,6 +133,7 @@ import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
+import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.sync.NetworkGenerationTier
@@ -184,6 +185,7 @@ fun ReelsScreen(
     onImmersiveChromeHiddenChanged: (Boolean) -> Unit = {}
 ) {
     val allReels by viewModel.reels.collectAsStateWithLifecycle()
+    val allUsers by viewModel.users.collectAsStateWithLifecycle()
     val followers by viewModel.followers.collectAsStateWithLifecycle()
     val following by viewModel.following.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -503,6 +505,9 @@ fun ReelsScreen(
                 val reelComments by remember(reel.id) {
                     viewModel.observeReelComments(reel.id)
                 }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val isAuthorVip = remember(allUsers, reel.authorUid) {
+                    allUsers.firstOrNull { it.uid == reel.authorUid }?.isVipActive == true
+                }
                 ReelVideoPage(
                     reel = reel,
                     isActive = isCurrentPage,
@@ -513,6 +518,7 @@ fun ReelsScreen(
                     zenModeEnabled = zenModeEnabled,
                     pocketModeEnabled = pocketModeEnabled,
                     isOwnReel = reel.authorUid == viewModel.currentUserId,
+                    isAuthorVip = isAuthorVip,
                     isLiked = viewModel.currentUserId in reel.likes,
                     isSaved = isSaved,
                     commentCount = reelComments.size,
@@ -1226,6 +1232,7 @@ private fun ReelVideoPage(
     zenModeEnabled: Boolean,
     pocketModeEnabled: Boolean,
     isOwnReel: Boolean,
+    isAuthorVip: Boolean = false,
     isLiked: Boolean,
     isSaved: Boolean,
     commentCount: Int,
@@ -1499,6 +1506,9 @@ private fun ReelVideoPage(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isAuthorVip) {
+                                        com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
+                                    }
                                 }
                                 if (!isOwnReel) {
                                     FollowActionButton(

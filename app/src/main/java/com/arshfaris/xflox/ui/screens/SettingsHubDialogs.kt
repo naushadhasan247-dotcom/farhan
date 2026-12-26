@@ -377,39 +377,83 @@ private fun AccessibilityDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit
 @Composable
 private fun LanguageDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val languages = listOf(
-        "English (Auto-Translate)",
-        "Hindi (हिन्दी)",
-        "Spanish (Español)",
-        "French (Français)",
-        "Arabic (العربية)",
-        "Japanese (日本語)"
-    )
+    val languages = com.arshfaris.xflox.model.AppLocalization.supportedLanguages
+    var selectedLang by remember(prefs.languageLabel) { mutableStateOf(prefs.languageLabel) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = GlassSurfaceElevated,
-        title = { Text("Language & Translations", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                text = com.arshfaris.xflox.model.AppLocalization.translate("Language & Translations", selectedLang),
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 languages.forEach { lang ->
+                    val isSelected = selectedLang == lang
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable { viewModel.setLanguageLabel(lang) },
+                            .background(
+                                color = if (isSelected) NeonCyan.copy(alpha = 0.14f) else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { selectedLang = lang }
+                            .padding(horizontal = 4.dp)
+                            .testTag("lang_option_${lang.substringBefore(" ").lowercase()}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
-                            selected = prefs.languageLabel == lang,
-                            onClick = { viewModel.setLanguageLabel(lang) },
+                            selected = isSelected,
+                            onClick = { selectedLang = lang },
                             colors = RadioButtonDefaults.colors(selectedColor = NeonCyan)
                         )
-                        Text(lang, color = TextPrimary)
+                        Text(
+                            text = lang,
+                            color = if (isSelected) NeonCyan else TextPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        )
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Apply", color = NeonCyan) } }
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = com.arshfaris.xflox.model.AppLocalization.translate("Cancel", selectedLang),
+                    color = TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    viewModel.setLanguageLabel(selectedLang)
+                    viewModel.postStatusMessage(
+                        com.arshfaris.xflox.model.AppLocalization.translate("Language updated", selectedLang)
+                    )
+                    onDismiss()
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("lang_apply_button")
+            ) {
+                Text(
+                    text = com.arshfaris.xflox.model.AppLocalization.translate("Apply", selectedLang),
+                    color = NeonCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     )
 }
 

@@ -46,6 +46,7 @@ import com.arshfaris.xflox.model.UserAppPreferences
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.VaultRecoveryPayload
 import com.arshfaris.xflox.model.XaiChatMessage
+import com.arshfaris.xflox.model.XaiModelOption
 import com.arshfaris.xflox.model.XaiUsageQuota
 import com.arshfaris.xflox.model.computeChatId
 import com.arshfaris.xflox.model.formatCompactCount
@@ -216,9 +217,36 @@ class XfloxViewModel(
     private val _xaiStreaming = MutableStateFlow(false)
     val xaiStreaming: StateFlow<Boolean> = _xaiStreaming.asStateFlow()
 
-    val xaiQuota: StateFlow<XaiUsageQuota> =
-        preferencesStore.observeXaiQuota(currentUserId)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), XaiUsageQuota())
+    private val _selectedXaiModel = MutableStateFlow(XaiModelOption.PRO_HELIUM)
+    val selectedXaiModel: StateFlow<XaiModelOption> = _selectedXaiModel.asStateFlow()
+
+    fun selectXaiModel(model: XaiModelOption) {
+        _selectedXaiModel.value = model
+    }
+
+    val recentSearches: StateFlow<List<String>> =
+        preferencesStore.recentSearches
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun saveRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        viewModelScope.launch {
+            preferencesStore.saveRecentSearch(clean)
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch {
+            preferencesStore.removeRecentSearch(query)
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch {
+            preferencesStore.clearRecentSearches()
+        }
+    }
 
     private val _xaiPendingAdGateForVideo = MutableStateFlow<Boolean?>(null)
     val xaiPendingAdGateForVideo: StateFlow<Boolean?> = _xaiPendingAdGateForVideo.asStateFlow()
@@ -474,9 +502,20 @@ class XfloxViewModel(
             list.firstOrNull { it.uid == currentUserId } ?: defaultSessionProfile
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), defaultSessionProfile)
 
+    val xaiQuota: StateFlow<XaiUsageQuota> =
+        combine(
+            preferencesStore.observeXaiQuota(currentUserId),
+            currentUserProfile
+        ) { local, profile ->
+            local.copy(
+                freePhotosUsed = maxOf(local.freePhotosUsed, profile.aiImagesUsed),
+                freePhotoLimit = 5
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), XaiUsageQuota())
+
     val isAdminUser: StateFlow<Boolean> =
         currentUserProfile
-            .map { it.isAdmin || AppConfig.isAdminEmail(sessionEmail) }
+            .map { AppConfig.isStrictStoreAdmin(sessionEmail) }
             .distinctUntilChanged()
             .onEach { admin ->
                 repository.setActiveUserIsAdmin(admin)
@@ -485,7 +524,7 @@ class XfloxViewModel(
             .stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(5000L),
-                AppConfig.isAdminEmail(sessionEmail)
+                AppConfig.isStrictStoreAdmin(sessionEmail)
             )
 
     val supportTickets: StateFlow<List<SupportTicket>> =
@@ -615,6 +654,11 @@ class XfloxViewModel(
             email = sessionEmail,
             photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
         )
+        supabaseRealtime?.let { sb ->
+            com.arshfaris.xflox.data.AppPresenceTracker.bind(currentUserId) { uid, online ->
+                sb.updatePresence(uid, online)
+            }
+        }
         viewModelScope.launch {
             if (firebaseUser != null) {
                 repository.ensureCurrentUserProfile(firebaseUser)
@@ -740,12 +784,20 @@ class XfloxViewModel(
                 }
             }
         }
-        // Notify user immediately about newly arrived missed calls after sync/reconnect
+        // Notify user immediately about newly arrived missed calls & log them in chat history
         viewModelScope.launch {
             missedCalls.collect { list ->
                 val ctx = appContext ?: return@collect
                 for (missed in list) {
                     if (missed.createdAt >= sessionStartedAtMs - 86_400_000L && seenMissedCallIds.add(missed.callId)) {
+                        runCatching {
+                            supabaseRealtime?.logMissedCallMessage(
+                                callId = missed.callId,
+                                callerUid = missed.callerUid,
+                                calleeUid = missed.calleeUid,
+                                isVideo = missed.videoCall
+                            )
+                        }
                         if (missed.createdAt >= sessionStartedAtMs - 5_000L) {
                             NotificationHelper.showMissedCallNotification(
                                 context = ctx,
@@ -1941,8 +1993,13 @@ class XfloxViewModel(
 
         viewModelScope.launch {
             try {
+                val chosenModelId = _selectedXaiModel.value.modelId
                 if (attachmentUri == null && detectedType == com.arshfaris.xflox.ai.XaiMediaRequestType.CHAT_ONLY) {
-                    xaiSupportService.streamReply(priorHistory, prompt).collect { partial ->
+                    xaiSupportService.streamReply(
+                        historyPairs = priorHistory,
+                        userMessage = prompt,
+                        preferredModelId = chosenModelId
+                    ).collect { partial ->
                         _xaiMessages.update { list ->
                             list.map { msg ->
                                 if (msg.id == assistantMsgId) msg.copy(text = partial) else msg
@@ -1957,10 +2014,16 @@ class XfloxViewModel(
                         userMessage = prompt,
                         attachmentUri = attachmentUri,
                         attachmentIsVideo = attachmentIsVideo,
-                        requestedType = detectedType
+                        requestedType = detectedType,
+                        preferredModelId = chosenModelId
                     )
                     if (mediaReply.mediaTypeConsumed == com.arshfaris.xflox.ai.XaiMediaRequestType.PHOTO_GEN_OR_EDIT) {
+                        val nextTotal = maxOf(
+                            xaiQuota.value.freePhotosUsed,
+                            currentUserProfile.value.aiImagesUsed
+                        ) + 1
                         preferencesStore.consumeXaiMediaUsage(currentUserId, isVideo = false)
+                        supabaseRealtime?.incrementAiImagesUsed(currentUserId, nextTotal)
                     } else if (mediaReply.mediaTypeConsumed == com.arshfaris.xflox.ai.XaiMediaRequestType.VIDEO_GEN_OR_EDIT) {
                         preferencesStore.consumeXaiMediaUsage(currentUserId, isVideo = true)
                     }
@@ -2889,6 +2952,19 @@ class XfloxViewModel(
         }
     }
 
+    @Volatile
+    private var activeCallStartedAtMs: Long = 0L
+
+    private fun currentCallMonthKey(): String =
+        java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
+
+    private suspend fun resolvePreferredCallProvider(): String {
+        val usedMinutes = supabaseRealtime
+            ?.fetchMonthlyCallUsedMinutes(currentCallMonthKey())
+            ?.getOrDefault(0) ?: 0
+        return if (usedMinutes >= 9800) "zego" else "agora"
+    }
+
     fun startCall(peer: UserProfile, isVideo: Boolean) {
         if (followStatusFor(peer.uid) != FollowStatus.MUTUAL) {
             _statusMessage.value = "Mutual follow-back is required to start a call"
@@ -2903,10 +2979,17 @@ class XfloxViewModel(
             return
         }
         viewModelScope.launch {
-            repository.startCall(currentUserProfile.value, peer, isVideo)
+            val provider = resolvePreferredCallProvider()
+            repository.startCall(currentUserProfile.value, peer, isVideo, provider = provider)
                 .onSuccess { session ->
+                    activeCallStartedAtMs = System.currentTimeMillis()
                     _activeCallId.value = session.callId
-                    agoraCallManager.joinCall(session.channelName, isVideo, currentUserId)
+                    agoraCallManager.joinCall(
+                        channelName = session.channelName,
+                        isVideo = isVideo,
+                        localUidSeed = currentUserId,
+                        preferredProvider = session.provider.ifBlank { provider }
+                    )
                 }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to initiate call" }
         }
@@ -2917,9 +3000,16 @@ class XfloxViewModel(
         CallRingtoneManager.stopRinging(appContext)
         lastAlertedCallId = null
         viewModelScope.launch {
+            val provider = call.provider.trim().lowercase().ifBlank { resolvePreferredCallProvider() }
             repository.updateCallStatus(call.callId, call.callerUid, call.calleeUid, "accepted")
+            activeCallStartedAtMs = System.currentTimeMillis()
             _activeCallId.value = call.callId
-            agoraCallManager.joinCall(call.channelName, call.videoCall, currentUserId)
+            agoraCallManager.joinCall(
+                channelName = call.channelName,
+                isVideo = call.videoCall,
+                localUidSeed = currentUserId,
+                preferredProvider = provider
+            )
         }
     }
 
@@ -2929,11 +3019,21 @@ class XfloxViewModel(
         lastAlertedCallId = null
         viewModelScope.launch {
             repository.updateCallStatus(call.callId, call.callerUid, call.calleeUid, "declined")
+            runCatching {
+                supabaseRealtime?.logMissedCallMessage(
+                    callId = call.callId,
+                    callerUid = call.callerUid,
+                    calleeUid = call.calleeUid,
+                    isVideo = call.videoCall
+                )
+            }
         }
     }
 
     fun endActiveCall() {
         val call = activeCall.value
+        val startedAt = activeCallStartedAtMs
+        activeCallStartedAtMs = 0L
         appContext?.let { IncomingCallForegroundService.stop(it) }
         CallRingtoneManager.stopRinging(appContext)
         lastAlertedCallId = null
@@ -2942,6 +3042,11 @@ class XfloxViewModel(
         if (call != null) {
             viewModelScope.launch {
                 repository.updateCallStatus(call.callId, call.callerUid, call.calleeUid, "ended")
+                if (startedAt > 0L) {
+                    val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1_000L)
+                    val mins = kotlin.math.ceil(elapsedMs / 60_000.0).toInt().coerceAtLeast(1)
+                    runCatching { supabaseRealtime?.addCallMinutes(mins) }
+                }
             }
         }
     }
@@ -3374,8 +3479,171 @@ class XfloxViewModel(
         }
     }
 
+    fun isStrictStoreAdmin(): Boolean =
+        com.arshfaris.xflox.config.AppConfig.isStrictStoreAdmin(sessionEmail)
+
+    suspend fun uploadStoreAssetToSupabase(
+        uri: Uri,
+        folder: String,
+        mimeType: String,
+        extension: String
+    ): Result<String> {
+        val ctx = appContext ?: return Result.failure(IllegalStateException("Context unavailable"))
+        return com.arshfaris.xflox.data.SupabaseStorageService.uploadStoreAsset(
+            context = ctx,
+            uri = uri,
+            folder = folder,
+            mimeType = mimeType,
+            extension = extension
+        )
+    }
+
+    fun publishMyApp(
+        app: MyAppListing,
+        downloadUrl: String = app.apkUrl,
+        onComplete: (Result<Unit>) -> Unit = {}
+    ) {
+        if (!isStrictStoreAdmin()) {
+            val err = SecurityException("Only arshfaris23@gmail.com can publish apps.")
+            _statusMessage.value = err.message
+            onComplete(Result.failure(err))
+            return
+        }
+        viewModelScope.launch {
+            val sb = supabaseRealtime
+            if (sb == null) {
+                val err = IllegalStateException("Supabase is not connected")
+                _statusMessage.value = err.message
+                onComplete(Result.failure(err))
+                return@launch
+            }
+            val res = sb.publishMyApp(app, downloadUrl)
+            res.onSuccess {
+                _statusMessage.value = "Published ${app.name}"
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to publish app"
+            }
+            onComplete(res)
+        }
+    }
+
+    fun deleteMyApp(appId: String, onComplete: (Result<Unit>) -> Unit = {}) {
+        if (!isStrictStoreAdmin()) {
+            val err = SecurityException("Only arshfaris23@gmail.com can delete apps.")
+            _statusMessage.value = err.message
+            onComplete(Result.failure(err))
+            return
+        }
+        viewModelScope.launch {
+            val sb = supabaseRealtime ?: return@launch
+            val res = sb.deleteMyApp(appId)
+            res.onSuccess {
+                _statusMessage.value = "App removed from Mini Store"
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to delete app"
+            }
+            onComplete(res)
+        }
+    }
+
+    fun claimVipTickReward(onComplete: (Result<Long>) -> Unit = {}) {
+        viewModelScope.launch {
+            val sb = supabaseRealtime
+            if (sb == null) {
+                val err = IllegalStateException("Supabase is not connected")
+                _statusMessage.value = err.message
+                onComplete(Result.failure(err))
+                return@launch
+            }
+            val res = sb.grantVipTick(currentUserId)
+            res.onSuccess {
+                _statusMessage.value = "VIP Yellow Tick activated!"
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to activate VIP Tick"
+            }
+            onComplete(res)
+        }
+    }
+
+    fun adminGrantVip24h(targetUid: String) {
+        if (!isStrictStoreAdmin()) return
+        viewModelScope.launch {
+            val existing = users.value.firstOrNull { it.uid == targetUid }?.vipUntil ?: 0L
+            val base = maxOf(existing, System.currentTimeMillis())
+            val next = base + 24L * 3600_000L
+            supabaseRealtime?.adminSetVip(targetUid, next)
+                ?.onSuccess {
+                    _statusMessage.value = "Granted +24h VIP Yellow Tick"
+                    supabaseRealtime?.fetchAdminDashboardStats()
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to grant VIP"
+                }
+        }
+    }
+
+    fun adminRevokeVip(targetUid: String) {
+        if (!isStrictStoreAdmin()) return
+        viewModelScope.launch {
+            supabaseRealtime?.adminSetVip(targetUid, 0L)
+                ?.onSuccess {
+                    _statusMessage.value = "VIP Tick revoked"
+                    supabaseRealtime?.fetchAdminDashboardStats()
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to revoke VIP"
+                }
+        }
+    }
+
+    fun reportUser(reportedUid: String, reason: String, details: String = "", onDone: (Boolean) -> Unit = {}) {
+        if (reportedUid.isBlank()) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val res = supabaseRealtime?.submitUserReport(
+                reporterUid = currentUserId,
+                reportedUid = reportedUid,
+                reason = reason,
+                details = details
+            )
+            if (res?.isSuccess == true) {
+                _statusMessage.value = "Report submitted to X Flox Admin"
+                onDone(true)
+            } else {
+                _statusMessage.value = res?.exceptionOrNull()?.localizedMessage ?: "Failed to submit report"
+                onDone(false)
+            }
+        }
+    }
+
+    fun adminDeleteAllDirtyChats(targetUid: String) {
+        if (!isStrictStoreAdmin()) return
+        viewModelScope.launch {
+            supabaseRealtime?.deleteAllDirtyChatsForUser(targetUid)
+                ?.onSuccess {
+                    _statusMessage.value = "All messages for user deleted from Supabase"
+                    supabaseRealtime?.fetchAdminDashboardStats()
+                }
+                ?.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to delete user chats"
+                }
+        }
+    }
+
+    fun adminDismissReport(reportId: String) {
+        if (!isStrictStoreAdmin()) return
+        viewModelScope.launch {
+            supabaseRealtime?.dismissUserReport(reportId)
+                ?.onSuccess { _statusMessage.value = "Report dismissed" }
+                ?.onFailure { err -> _statusMessage.value = err.localizedMessage ?: "Failed to dismiss report" }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        com.arshfaris.xflox.data.AppPresenceTracker.unbindAndGoOffline()
         networkMonitor?.stop()
         supabaseRealtime?.stop()
         chatAlertJobs.values.forEach { it.cancel() }

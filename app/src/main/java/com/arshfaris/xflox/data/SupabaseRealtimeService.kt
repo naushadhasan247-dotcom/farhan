@@ -13,6 +13,7 @@ import com.arshfaris.xflox.model.MyAppListing
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.UserReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -155,7 +156,7 @@ class SupabaseRealtimeService(private val context: Context) {
     }
 
     private fun isAdminSession(): Boolean =
-        currentUserIsAdminFlag || AppConfig.isAdminEmail(currentUserEmail)
+        AppConfig.isStrictStoreAdmin(currentUserEmail)
 
     fun clearBannedLogoutEvent() {
         _bannedLogoutEvent.value = null
@@ -436,11 +437,24 @@ class SupabaseRealtimeService(private val context: Context) {
 
             when (table) {
                 "profiles" -> {
-                    if (record != null && record.optString("id") == myUid) {
-                        val isBannedNow = record.optBoolean("is_banned", false) ||
-                            record.optBoolean("is_suspended", false)
-                        if (isBannedNow && !isAdminSession()) {
-                            _bannedLogoutEvent.value = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                    if (record != null) {
+                        val recUid = record.optString("id")
+                        if (recUid == myUid) {
+                            val isBannedNow = record.optBoolean("is_banned", false) ||
+                                record.optBoolean("is_suspended", false)
+                            if (isBannedNow && !isAdminSession()) {
+                                _bannedLogoutEvent.value = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                            }
+                        }
+                        if (recUid.isNotBlank() && (record.has("is_online") || record.has("last_seen"))) {
+                            val onlineFlag = record.optBoolean("is_online", false)
+                            val lastSeenMs = parseTimestampMillis(record.opt("last_seen"))
+                            _profilesFlow.value = _profilesFlow.value.map { p ->
+                                if (p.uid == recUid) p.copy(
+                                    isOnline = if (record.has("is_online")) onlineFlag else p.isOnline,
+                                    lastSeen = if (lastSeenMs > 0L) lastSeenMs else p.lastSeen
+                                ) else p
+                            }
                         }
                     }
                     scope.launch {
@@ -1190,6 +1204,22 @@ class SupabaseRealtimeService(private val context: Context) {
             )
         }
 
+        val nowMs = System.currentTimeMillis()
+        val startOfUtcDayMs = java.time.Instant.ofEpochMilli(nowMs)
+            .atZone(java.time.ZoneOffset.UTC)
+            .toLocalDate()
+            .atStartOfDay(java.time.ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+        val vipLogsRaw = executeRest("vip_ad_logs?select=id,created_at&created_at=gte.$startOfUtcDayMs&limit=5000").getOrNull()
+        val vipAdsToday = if (!vipLogsRaw.isNullOrBlank()) {
+            runCatching { JSONArray(vipLogsRaw).length() }.getOrDefault(0)
+        } else {
+            0
+        }
+        val activeVipUsers = profiles.count { it.vipUntil > nowMs }
+        val reportsList = fetchUserReports().getOrDefault(emptyList())
+
         val bannedCount = profiles.count { it.isSuspended }
         val snapshot = AdminDashboardSnapshot(
             totalUsers = profiles.size,
@@ -1198,10 +1228,13 @@ class SupabaseRealtimeService(private val context: Context) {
             totalMessages = totalMessages,
             totalFollows = totalFollows,
             totalBlocks = blockPairs.size,
+            vipAdsToday = vipAdsToday,
+            activeVipUsers = activeVipUsers,
             userActivity = activityMap,
             blockPairs = blockPairs.sortedByDescending { it.createdAt },
+            reports = reportsList,
             isLoading = false,
-            lastSyncedAt = System.currentTimeMillis(),
+            lastSyncedAt = nowMs,
             error = null
         )
         _adminSnapshotFlow.value = snapshot
@@ -1277,9 +1310,31 @@ class SupabaseRealtimeService(private val context: Context) {
             extraUsernameCredits = obj.optInt("extra_username_credits", 0),
             supabaseUserId = uid,
             faceVerified = obj.optBoolean("face_verified", false),
-            createdAt = obj.optLong("created_at", 0L),
-            updatedAt = obj.optLong("updated_at", 0L)
+            isOnline = obj.optBoolean("is_online", false),
+            lastSeen = parseTimestampMillis(obj.opt("last_seen")),
+            vipUntil = parseTimestampMillis(obj.opt("vip_until")),
+            aiImagesUsed = obj.optInt("ai_images_used", 0).coerceAtLeast(0),
+            createdAt = parseTimestampMillis(obj.opt("created_at")),
+            updatedAt = parseTimestampMillis(obj.opt("updated_at"))
         )
+    }
+
+    private fun parseTimestampMillis(raw: Any?): Long {
+        if (raw == null || raw == JSONObject.NULL) return 0L
+        if (raw is Number) {
+            val v = raw.toLong()
+            return if (v in 1L..9_999_999_999L) v * 1000L else v.coerceAtLeast(0L)
+        }
+        val s = raw.toString().trim()
+        if (s.isBlank() || s.equals("null", ignoreCase = true)) return 0L
+        s.toLongOrNull()?.let { v ->
+            return if (v in 1L..9_999_999_999L) v * 1000L else v.coerceAtLeast(0L)
+        }
+        return runCatching {
+            java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli()
+        }.getOrElse {
+            runCatching { java.time.Instant.parse(s).toEpochMilli() }.getOrDefault(0L)
+        }
     }
 
     private fun parseMessage(obj: JSONObject): ChatMessage {
@@ -1538,6 +1593,263 @@ class SupabaseRealtimeService(private val context: Context) {
             _myAppsFlow.value = list
             list
         }
+
+    suspend fun publishMyApp(
+        app: MyAppListing,
+        downloadUrl: String = app.apkUrl
+    ): Result<Unit> {
+        if (!com.arshfaris.xflox.config.AppConfig.isStrictStoreAdmin(currentUserEmail)) {
+            return Result.failure(SecurityException("Only arshfaris23@gmail.com can publish apps."))
+        }
+        val resolvedId = app.id.trim().ifBlank {
+            app.name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                .ifBlank { "app_${System.currentTimeMillis()}" }
+        }
+        val cleanApk = app.apkUrl.trim().ifBlank { downloadUrl.trim() }
+        val cleanDownload = downloadUrl.trim().ifBlank { cleanApk }
+        val body = JSONObject().apply {
+            put("id", resolvedId)
+            put("name", app.name.trim())
+            put("tagline", app.tagline.trim())
+            put("description", app.description.trim())
+            put("version_name", app.versionName.trim().ifBlank { "1.0" })
+            put("file_size", app.fileSizeLabel.trim())
+            put("category", app.category.trim().ifBlank { "App" })
+            put("rating_label", app.ratingLabel.trim().ifBlank { "5.0" })
+            put("icon_url", app.iconUrl.trim())
+            put("apk_url", cleanApk)
+            put("download_url", cleanDownload)
+            put("package_name", app.packageName.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "my_apps",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchMyApps()
+        }
+    }
+
+    suspend fun deleteMyApp(appId: String): Result<Unit> {
+        if (!com.arshfaris.xflox.config.AppConfig.isStrictStoreAdmin(currentUserEmail)) {
+            return Result.failure(SecurityException("Only arshfaris23@gmail.com can delete apps."))
+        }
+        if (appId.isBlank()) return Result.failure(IllegalArgumentException("Missing app ID"))
+        return executeRest(
+            pathAndQuery = "my_apps?id=eq.${enc(appId)}",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map {
+            _myAppsFlow.value = _myAppsFlow.value.filterNot { it.id == appId }
+        }
+    }
+
+    suspend fun updatePresence(uid: String, isOnline: Boolean): Result<Unit> {
+        val targetUid = uid.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(Unit)
+        val nowMs = System.currentTimeMillis()
+        _profilesFlow.value = _profilesFlow.value.map { p ->
+            if (p.uid == targetUid) p.copy(isOnline = isOnline, lastSeen = nowMs) else p
+        }
+        val body = JSONObject().apply {
+            put("is_online", isOnline)
+            put("last_seen", nowMs)
+            put("updated_at", nowMs)
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun fetchMonthlyCallUsedMinutes(monthKey: String): Result<Int> =
+        executeRest("call_usage?select=used_minutes&month_key=eq.${enc(monthKey)}&limit=1").mapCatching { raw ->
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            if (arr.length() > 0) arr.optJSONObject(0)?.optInt("used_minutes", 0) ?: 0 else 0
+        }
+
+    suspend fun addCallMinutes(mins: Int): Result<Unit> {
+        val safeMins = mins.coerceAtLeast(1)
+        return executeRest(
+            pathAndQuery = "rpc/add_call_minutes",
+            method = "POST",
+            bodyJson = JSONObject().put("mins", safeMins).toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun logMissedCallMessage(
+        callId: String,
+        callerUid: String,
+        calleeUid: String,
+        isVideo: Boolean
+    ): Result<Unit> {
+        if (callerUid.isBlank() || calleeUid.isBlank() || callId.isBlank()) return Result.success(Unit)
+        val msgId = "missed_call_$callId"
+        val label = if (isVideo) "Missed video call" else "Missed voice call"
+        val chatId = listOf(callerUid, calleeUid).sorted().joinToString("_")
+        val body = JSONObject().apply {
+            put("id", msgId)
+            put("chat_id", chatId)
+            put("sender_id", callerUid)
+            put("receiver_id", calleeUid)
+            put("body", label)
+            put("encrypted_text", "")
+            put("message_type", "MISSED_CALL")
+            put("is_read", false)
+            put("created_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "messages",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=ignore-duplicates,return=minimal"
+        ).map { }
+    }
+
+    suspend fun grantVipTick(userId: String): Result<Long> {
+        val targetUid = userId.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.failure(IllegalArgumentException("Missing user ID"))
+        val payload = JSONObject().put("p_user_id", targetUid).toString()
+        return executeRest(
+            pathAndQuery = "rpc/grant_vip_tick",
+            method = "POST",
+            bodyJson = payload
+        ).mapCatching { raw ->
+            val trimmed = raw.trim()
+            val newVipUntil = when {
+                trimmed.startsWith("{") -> {
+                    val obj = JSONObject(trimmed)
+                    parseTimestampMillis(obj.opt("vip_until"))
+                }
+                else -> parseTimestampMillis(trimmed.removeSurrounding("\""))
+            }
+            if (newVipUntil > 0L) {
+                _profilesFlow.value = _profilesFlow.value.map { p ->
+                    if (p.uid == targetUid) p.copy(vipUntil = newVipUntil) else p
+                }
+            }
+            newVipUntil
+        }
+    }
+
+    suspend fun adminSetVip(targetUid: String, vipUntilMs: Long): Result<Unit> {
+        if (!isAdminSession()) {
+            return Result.failure(SecurityException("Only arshfaris23@gmail.com can manage VIP status."))
+        }
+        val body = JSONObject().apply {
+            put("vip_until", vipUntilMs.coerceAtLeast(0L))
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            _profilesFlow.value = _profilesFlow.value.map { p ->
+                if (p.uid == targetUid) p.copy(vipUntil = vipUntilMs.coerceAtLeast(0L)) else p
+            }
+        }
+    }
+
+    suspend fun incrementAiImagesUsed(userId: String, nextTotal: Int): Result<Unit> {
+        val targetUid = userId.trim().ifBlank { currentUserId }
+        if (targetUid.isBlank()) return Result.success(Unit)
+        val safeTotal = nextTotal.coerceAtLeast(0)
+        _profilesFlow.value = _profilesFlow.value.map { p ->
+            if (p.uid == targetUid) p.copy(aiImagesUsed = safeTotal) else p
+        }
+        val body = JSONObject().apply {
+            put("ai_images_used", safeTotal)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "profiles?id=eq.${enc(targetUid)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun submitUserReport(
+        reporterUid: String,
+        reportedUid: String,
+        reason: String,
+        details: String
+    ): Result<Unit> {
+        if (reportedUid.isBlank()) return Result.failure(IllegalArgumentException("Missing reported user"))
+        val nowMs = System.currentTimeMillis()
+        val id = "rep_${java.util.UUID.randomUUID().toString().take(12)}"
+        val body = JSONObject().apply {
+            put("id", id)
+            put("reporter_uid", reporterUid.ifBlank { currentUserId })
+            put("reported_uid", reportedUid)
+            put("reason", reason.trim().ifBlank { "Abusive chat" })
+            put("details", details.trim().take(600))
+            put("created_at", nowMs)
+        }
+        return executeRest(
+            pathAndQuery = "user_reports",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun fetchUserReports(): Result<List<UserReport>> {
+        if (!isAdminSession()) return Result.success(emptyList())
+        return executeRest("user_reports?select=*&order=created_at.desc&limit=200").mapCatching { raw ->
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        UserReport(
+                            id = obj.text("id"),
+                            reporterUid = obj.text("reporter_uid"),
+                            reportedUid = obj.text("reported_uid"),
+                            reason = obj.text("reason").ifBlank { "Abusive chat" },
+                            details = obj.text("details"),
+                            createdAt = parseTimestampMillis(obj.opt("created_at"))
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun deleteAllDirtyChatsForUser(targetUid: String): Result<Unit> {
+        if (!isAdminSession()) {
+            return Result.failure(SecurityException("Only arshfaris23@gmail.com can delete user chats."))
+        }
+        if (targetUid.isBlank()) return Result.failure(IllegalArgumentException("Missing user ID"))
+        val filter = "or=(sender_id.eq.${enc(targetUid)},receiver_id.eq.${enc(targetUid)})"
+        return executeRest(
+            pathAndQuery = "messages?$filter",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun dismissUserReport(reportId: String): Result<Unit> {
+        if (!isAdminSession()) {
+            return Result.failure(SecurityException("Only arshfaris23@gmail.com can dismiss reports."))
+        }
+        return executeRest(
+            pathAndQuery = "user_reports?id=eq.${enc(reportId)}",
+            method = "DELETE",
+            prefer = "return=minimal"
+        ).map {
+            _adminSnapshotFlow.value = _adminSnapshotFlow.value.copy(
+                reports = _adminSnapshotFlow.value.reports.filterNot { it.id == reportId }
+            )
+        }
+    }
 
     private fun JSONObject.toBooleanMap(field: String): Map<String, Boolean> {
         val obj = optJSONObject(field) ?: return emptyMap()

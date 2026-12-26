@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -48,10 +49,12 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
+import com.arshfaris.xflox.model.isVipActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -167,6 +171,7 @@ fun HomeScreen(
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -451,32 +456,176 @@ fun HomeScreen(
                 }
             }
 
-            // Expandable Search Field
+            // Expandable Search Field + Local Recent Search History + Matching Users
             item {
                 AnimatedVisibility(
                     visible = showSearchBar,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .typingLoveBubbleAnchor(searchQuery)
-                            .testTag("discover_search_input"),
-                        placeholder = { Text("Search @username, posts, or XF-ID", color = TextSecondary) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CyberCyan) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyberCyan,
-                            unfocusedBorderColor = GlassBorderLight,
-                            focusedContainerColor = Color(0xC20E1422),
-                            unfocusedContainerColor = Color(0x990E1422),
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .typingLoveBubbleAnchor(searchQuery)
+                                .testTag("discover_search_input"),
+                            placeholder = { Text("Search @username, posts, or XF-ID", color = TextSecondary) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CyberCyan) },
+                            trailingIcon = {
+                                if (searchQuery.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.testTag("discover_search_clear_input")
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = TextSecondary)
+                                    }
+                                }
+                            },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onSearch = { viewModel.saveRecentSearch(searchQuery) }
+                            ),
+                            singleLine = true,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyberCyan,
+                                unfocusedBorderColor = GlassBorderLight,
+                                focusedContainerColor = Color(0xC20E1422),
+                                unfocusedContainerColor = Color(0x990E1422),
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
                         )
-                    )
+
+                        // Recent Searches (saved locally)
+                        if (recentSearches.isNotEmpty() && searchQuery.isBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Recent Searches",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextSecondary
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.clearRecentSearches() },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("clear_recent_searches_button")
+                                    ) {
+                                        Text("Clear", style = MaterialTheme.typography.labelSmall, color = CyberCyan)
+                                    }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(recentSearches, key = { it }) { savedQuery ->
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0xCC12192B),
+                                            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clickable {
+                                                    searchQuery = savedQuery
+                                                    viewModel.saveRecentSearch(savedQuery)
+                                                }
+                                                .testTag("recent_search_chip_$savedQuery")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.History,
+                                                    contentDescription = null,
+                                                    tint = CyberCyan,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = savedQuery,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = TextPrimary,
+                                                    maxLines = 1
+                                                )
+                                                IconButton(
+                                                    onClick = { viewModel.removeRecentSearch(savedQuery) },
+                                                    modifier = Modifier.size(48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Remove $savedQuery",
+                                                        tint = TextSecondary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Live matching users (usernames / XF-IDs)
+                        if (searchQuery.isNotBlank() && otherUsers.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                otherUsers.take(6).forEach { match ->
+                                    Surface(
+                                        onClick = {
+                                            val token = match.handle.trim().removePrefix("@").ifBlank { match.shortCode }
+                                            viewModel.saveRecentSearch(token.ifBlank { searchQuery })
+                                            inspectedUserUid = match.uid
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xD4101627),
+                                        border = BorderStroke(1.dp, GlassBorderLight.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = match.photoUrl,
+                                                displayName = match.displayName,
+                                                size = 38.dp
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = match.displayName.ifBlank { "X Flox User" },
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (match.isVipActive) {
+                                                        com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 15.dp)
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "${match.handle.trim().removePrefix("@")} • ${match.shortCode}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CyberCyan
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -511,10 +660,14 @@ fun HomeScreen(
                                 allUsers.filter { it.uid in post.likes }.take(3)
                             }
                             val isSaved = post.id in savedItems
+                            val isAuthorVip = remember(allUsers, post.authorUid) {
+                                allUsers.firstOrNull { it.uid == post.authorUid }?.isVipActive == true
+                            }
                             HyperImmersiveWavePostCard(
                                 post = post,
                                 isLiked = currentUser.uid in post.likes,
                                 isSaved = isSaved,
+                                isAuthorVip = isAuthorVip,
                                 showLikeCount = prefs.showLikeShareCounts,
                                 likerProfiles = likerProfiles,
                                 wavePhase = wavePhase,
@@ -1537,6 +1690,7 @@ private fun HyperImmersiveWavePostCard(
     post: FeedPost,
     isLiked: Boolean,
     isSaved: Boolean,
+    isAuthorVip: Boolean = false,
     showLikeCount: Boolean,
     likerProfiles: List<UserProfile>,
     wavePhase: Float,
@@ -1624,12 +1778,16 @@ private fun HyperImmersiveWavePostCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Verified",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(15.dp)
-                        )
+                        if (isAuthorVip) {
+                            com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = "Verified",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                     Text(
                         text = timeAgo,

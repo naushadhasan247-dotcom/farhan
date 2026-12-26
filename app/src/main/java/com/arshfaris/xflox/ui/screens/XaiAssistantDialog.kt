@@ -87,6 +87,7 @@ import coil.compose.AsyncImage
 import com.arshfaris.xflox.ads.AdManager
 import com.arshfaris.xflox.ai.XaiMediaRequestType
 import com.arshfaris.xflox.model.AdNetworkType
+import com.arshfaris.xflox.model.XaiModelOption
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
@@ -117,6 +118,7 @@ fun XaiSupportAssistantDialog(
     val isStreaming by viewModel.xaiStreaming.collectAsStateWithLifecycle()
     val quota by viewModel.xaiQuota.collectAsStateWithLifecycle()
     val pendingAdGateForVideo by viewModel.xaiPendingAdGateForVideo.collectAsStateWithLifecycle()
+    val selectedModel by viewModel.selectedXaiModel.collectAsStateWithLifecycle()
 
     var input by remember { mutableStateOf("") }
     var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
@@ -224,6 +226,34 @@ fun XaiSupportAssistantDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                // Gemini Model Switcher (Gemini Pro (Helium) / Gemini Flash / Gemini Flash-Lite)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(XaiModelOption.entries) { modelOption ->
+                        val isSelected = selectedModel == modelOption
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { viewModel.selectXaiModel(modelOption) },
+                            label = {
+                                Text(
+                                    text = modelOption.displayName,
+                                    maxLines = 1,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonGold.copy(alpha = 0.24f),
+                                selectedLabelColor = NeonGold,
+                                labelColor = TextSecondary
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("xai_model_chip_${modelOption.modelId}")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 // Creation mode chips + Quick prompts
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -240,6 +270,11 @@ fun XaiSupportAssistantDialog(
                         )
                     }
                     item {
+                        val photoLabel = if (quota.freePhotosRemaining > 0) {
+                            "AI Photo Creator (${quota.freePhotosRemaining}/5 free)"
+                        } else {
+                            "AI Photo Creator (Watch Ad)"
+                        }
                         FilterChip(
                             selected = explicitMode == XaiMediaRequestType.PHOTO_GEN_OR_EDIT,
                             onClick = {
@@ -247,13 +282,15 @@ fun XaiSupportAssistantDialog(
                                 else XaiMediaRequestType.PHOTO_GEN_OR_EDIT
                             },
                             leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Photo AI") },
+                            label = { Text(photoLabel, maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = NeonMagenta.copy(alpha = 0.24f),
                                 selectedLabelColor = Color.White,
                                 labelColor = TextSecondary
                             ),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("xai_photo_creator_chip")
                         )
                     }
                     item {
@@ -663,9 +700,8 @@ fun XaiSupportAssistantDialog(
                         if (activity == null) {
                             adStatusNote = "Unable to launch ad from this screen"
                         } else {
-                            AdManager.showRewarded(
+                            AdManager.showFirstConfiguredRewarded(
                                 activity = activity,
-                                network = AdNetworkType.ADMOB,
                                 onReward = {
                                     adStatusNote = null
                                     viewModel.grantXaiAdReward(isVideo = gateForVideo)
@@ -681,7 +717,7 @@ fun XaiSupportAssistantDialog(
                 ) {
                     Icon(Icons.Rounded.OndemandVideo, contentDescription = null, tint = Color.Black)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Watch AdMob Ad (+1)", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text("Watch Rewarded Ad (+1)", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

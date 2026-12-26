@@ -60,8 +60,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.arshfaris.xflox.model.AppLocalization
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -995,9 +999,14 @@ private fun AuthenticatedXfloxShell(
         !isInPipMode &&
         !(isReelsTabVisible && reelsImmersiveChromeHidden)
 
-    CosmicBackdrop {
-        com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost {
-        Box(modifier = Modifier.fillMaxSize()) {
+    val isRtl = AppLocalization.isRtl(appPrefs.languageLabel)
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        com.arshfaris.xflox.model.LocalAppLanguage provides appPrefs.languageLabel
+    ) {
+        CosmicBackdrop {
+            com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost {
+            Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = "main",
@@ -1200,6 +1209,7 @@ private fun AuthenticatedXfloxShell(
                     .padding(bottom = if (showCurvedDock) 104.dp else 16.dp, start = 16.dp, end = 16.dp)
             )
         }
-        }
+      }
     }
+  }
 }

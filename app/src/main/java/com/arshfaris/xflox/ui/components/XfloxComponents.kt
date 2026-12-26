@@ -1,8 +1,14 @@
 package com.arshfaris.xflox.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,8 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,13 +38,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -401,23 +413,25 @@ fun CyberGlassPillToggle(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     accentStart: Color = Color(0xFF00F0FF),
-    accentEnd: Color = Color(0xFFFF1E86),
+    accentEnd: Color = Color(0xFFFFD60A),
     testTag: String? = null
 ) {
+    val haptics = LocalHapticFeedback.current
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = 0.68f,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "cyberToggleThumb"
     )
     val clampedProgress = thumbProgress.coerceIn(0f, 1f)
 
-    val offTrackLeft = Color(0xFF232B3E)
-    val offTrackMid = Color(0xFF1E2536)
-    val offTrackRight = Color(0xFF181E2D)
-    val onTrackMid = lerp(accentStart, accentEnd, 0.48f)
+    // Sleek dark metallic track when OFF -> glowing cyan/gold gradient track when ON
+    val offTrackLeft = Color(0xFF1E2433)
+    val offTrackMid = Color(0xFF161B27)
+    val offTrackRight = Color(0xFF0F131E)
+    val onTrackMid = lerp(accentStart, accentEnd, 0.52f)
 
     val trackBrush = Brush.horizontalGradient(
         colors = listOf(
@@ -428,22 +442,22 @@ fun CyberGlassPillToggle(
     )
 
     val borderColor = lerp(
-        Color(0xFF475569).copy(alpha = 0.80f),
-        Color.White.copy(alpha = 0.36f),
+        Color(0xFF64748B).copy(alpha = 0.55f),
+        accentEnd.copy(alpha = 0.80f),
         clampedProgress
     )
 
-    val thumbTopColor = lerp(Color(0xFFE6ECF5), Color.White, clampedProgress)
-    val thumbBottomColor = lerp(Color(0xFFC2CEDD), Color(0xFFF1F5F9), clampedProgress)
+    val thumbTopColor = lerp(Color(0xFFEFF3F8), Color(0xFFFFFFFF), clampedProgress)
+    val thumbBottomColor = lerp(Color(0xFFB3C0D1), Color(0xFFFFF8DC), clampedProgress)
     val thumbRimColor = lerp(
-        Color.White.copy(alpha = 0.60f),
-        Color.White,
+        Color.White.copy(alpha = 0.55f),
+        accentEnd.copy(alpha = 0.90f),
         clampedProgress
     )
 
     val density = LocalDensity.current
-    // Track 52.dp wide, 3.dp horizontal padding each side, 24.dp thumb -> 22.dp exact travel
-    val thumbTravelPx = with(density) { 22.dp.toPx() }
+    // Track 56.dp wide, 3.dp horizontal padding each side, 26.dp thumb -> 24.dp exact travel
+    val thumbTravelPx = with(density) { 24.dp.toPx() }
     val pillShape = RoundedCornerShape(999.dp)
 
     Box(
@@ -453,20 +467,23 @@ fun CyberGlassPillToggle(
             .toggleable(
                 value = checked,
                 role = Role.Switch,
-                onValueChange = onCheckedChange
+                onValueChange = { next ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(next)
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(width = 52.dp, height = 30.dp)
+                .size(width = 56.dp, height = 32.dp)
                 .then(
                     if (clampedProgress > 0.05f) {
                         Modifier.shadow(
-                            elevation = (6f * clampedProgress).dp,
+                            elevation = (10f * clampedProgress).dp,
                             shape = pillShape,
-                            ambientColor = accentStart.copy(alpha = 0.35f * clampedProgress),
-                            spotColor = accentEnd.copy(alpha = 0.35f * clampedProgress)
+                            ambientColor = accentStart.copy(alpha = 0.55f * clampedProgress),
+                            spotColor = accentEnd.copy(alpha = 0.55f * clampedProgress)
                         )
                     } else {
                         Modifier
@@ -503,12 +520,12 @@ fun CyberGlassPillToggle(
                             y = 0
                         )
                     }
-                    .size(24.dp)
+                    .size(26.dp)
                     .shadow(
-                        elevation = if (checked) 4.dp else 3.dp,
+                        elevation = if (checked) 5.dp else 3.dp,
                         shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.45f),
-                        spotColor = Color.Black.copy(alpha = 0.45f)
+                        ambientColor = Color.Black.copy(alpha = 0.55f),
+                        spotColor = Color.Black.copy(alpha = 0.55f)
                     )
                     .clip(CircleShape)
                     .background(
@@ -517,7 +534,7 @@ fun CyberGlassPillToggle(
                         )
                     )
                     .border(
-                        width = 0.6.dp,
+                        width = 0.8.dp,
                         color = thumbRimColor,
                         shape = CircleShape
                     )
@@ -525,4 +542,58 @@ fun CyberGlassPillToggle(
         }
     }
 }
+
+@Composable
+fun GlowingVipTickBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 17.dp
+) {
+    val infinite = rememberInfiniteTransition(label = "vipTickGlow")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "vipPulse"
+    )
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "vipAlpha"
+    )
+    Box(
+        modifier = modifier
+            .size(size + 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .scale(pulse)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFE66D).copy(alpha = glowAlpha),
+                            Color(0xFFFFB703).copy(alpha = glowAlpha * 0.45f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Icon(
+            imageVector = Icons.Rounded.Verified,
+            contentDescription = "VIP Yellow Tick",
+            tint = Color(0xFFFFD60A),
+            modifier = Modifier.size(size)
+        )
+    }
+}
+
 

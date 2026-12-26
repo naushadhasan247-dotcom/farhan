@@ -51,9 +51,16 @@ data class UserProfile(
     val extraUsernameCredits: Int = 0,
     val supabaseUserId: String = "",
     val faceVerified: Boolean = false,
+    val isOnline: Boolean = false,
+    val lastSeen: Long = 0L,
+    val vipUntil: Long = 0L,
+    val aiImagesUsed: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
+
+val UserProfile.isVipActive: Boolean
+    get() = vipUntil > System.currentTimeMillis()
 
 fun String.cleanDisplayUsername(): String = trim().removePrefix("@")
 
@@ -361,6 +368,7 @@ data class CallSession(
     val calleePhotoUrl: String = "",
     val videoCall: Boolean = true,
     val status: String = "ringing",
+    val provider: String = "agora",
     val createdAt: Long = 0L
 )
 
@@ -748,6 +756,21 @@ data class AdminBlockPair(
     val createdAt: Long = 0L
 )
 
+data class UserReport(
+    val id: String = "",
+    val reporterUid: String = "",
+    val reportedUid: String = "",
+    val reason: String = "Abusive chat",
+    val details: String = "",
+    val createdAt: Long = 0L
+)
+
+enum class XaiModelOption(val displayName: String, val modelId: String, val shortLabel: String) {
+    PRO_HELIUM("Gemini Pro (Helium)", "gemini-2.5-pro", "Pro (Helium)"),
+    FLASH("Gemini Flash", "gemini-2.5-flash", "Flash"),
+    FLASH_LITE("Gemini Flash-Lite", "gemini-2.5-flash-lite", "Flash-Lite")
+}
+
 data class AdminDashboardSnapshot(
     val totalUsers: Int = 0,
     val activeUsers: Int = 0,
@@ -755,8 +778,11 @@ data class AdminDashboardSnapshot(
     val totalMessages: Int = 0,
     val totalFollows: Int = 0,
     val totalBlocks: Int = 0,
+    val vipAdsToday: Int = 0,
+    val activeVipUsers: Int = 0,
     val userActivity: Map<String, AdminUserActivity> = emptyMap(),
     val blockPairs: List<AdminBlockPair> = emptyList(),
+    val reports: List<UserReport> = emptyList(),
     val isLoading: Boolean = false,
     val lastSyncedAt: Long = 0L,
     val error: String? = null

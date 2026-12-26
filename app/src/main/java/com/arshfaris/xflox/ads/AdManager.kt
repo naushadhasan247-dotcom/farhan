@@ -273,6 +273,30 @@ object AdManager {
         }
     }
 
+    fun showFirstConfiguredRewarded(
+        activity: Activity,
+        onReward: (String) -> Unit,
+        onStatus: (String) -> Unit
+    ) {
+        val preferredOrder = listOf(AdNetworkType.ADMOB, AdNetworkType.UNITY, AdNetworkType.STARTIO)
+        val available = preferredOrder.firstOrNull { network ->
+            when (network) {
+                AdNetworkType.ADMOB -> AppConfig.isAdMobRewardedConfigured() || AppConfig.isAdMobConfigured()
+                else -> AppConfig.isAdsConfiguredFor(network)
+            }
+        }
+        if (available == null) {
+            onStatus("No rewarded ad network configured yet. Set AdMob, Unity, or Start.io IDs in Secrets.")
+            return
+        }
+        showRewarded(
+            activity = activity,
+            network = available,
+            onReward = onReward,
+            onStatus = onStatus
+        )
+    }
+
     fun showRewarded(
         activity: Activity,
         network: AdNetworkType,

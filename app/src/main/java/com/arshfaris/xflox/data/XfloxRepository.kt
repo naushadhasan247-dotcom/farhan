@@ -1119,7 +1119,8 @@ class XfloxRepository(
     suspend fun startCall(
         caller: UserProfile,
         callee: UserProfile,
-        isVideo: Boolean
+        isVideo: Boolean,
+        provider: String = "agora"
     ): Result<CallSession> = try {
         val myUid = requireUid()
         val callId = database.getReference("calls").push().key ?: UUID.randomUUID().toString()
@@ -1137,6 +1138,7 @@ class XfloxRepository(
             calleePhotoUrl = callee.photoUrl,
             videoCall = isVideo,
             status = "ringing",
+            provider = provider,
             createdAt = System.currentTimeMillis()
         )
         val updates = mapOf(

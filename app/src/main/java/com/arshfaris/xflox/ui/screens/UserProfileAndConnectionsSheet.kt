@@ -51,8 +51,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
@@ -425,7 +428,9 @@ fun FollowersFollowingSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (user.faceVerified) {
+                                            if (user.isVipActive) {
+                                                com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 15.dp)
+                                            } else if (user.faceVerified) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Verified,
                                                     contentDescription = "Verified",
@@ -608,12 +613,16 @@ fun OtherUserProfileDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = null,
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (user.isVipActive) {
+                            com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 20.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -640,12 +649,38 @@ fun OtherUserProfileDialog(
                             displayName = user.displayName,
                             size = 78.dp
                         )
+                        if (user.isOnline) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(CosmicBgTop)
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                            )
+                        }
                     }
 
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        var profilePresenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(user.uid, user.isOnline, user.lastSeen) {
+                            while (true) {
+                                profilePresenceNowMs = System.currentTimeMillis()
+                                kotlinx.coroutines.delay(1_000L)
+                            }
+                        }
+                        val profileLang = com.arshfaris.xflox.model.LocalAppLanguage.current
+                        val profilePresenceText = com.arshfaris.xflox.model.AppLocalization.formatLivePresence(
+                            isOnline = user.isOnline,
+                            lastSeenMillis = user.lastSeen,
+                            nowMillis = profilePresenceNowMs,
+                            languageLabel = profileLang
+                        )
                         Text(
                             text = user.displayName.ifBlank { "Xflox Creator" },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -653,6 +688,24 @@ fun OtherUserProfileDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (user.isOnline) Color(0xFF22C55E) else TextSecondary.copy(alpha = 0.6f))
+                            )
+                            Text(
+                                text = profilePresenceText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (user.isOnline) Color(0xFF22C55E) else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -663,19 +716,19 @@ fun OtherUserProfileDialog(
                             )
                             ClickableStatBlock(
                                 countText = formatCompactCount(userPosts.size + userReels.size),
-                                label = "posts",
+                                label = com.arshfaris.xflox.model.tr("posts"),
                                 testTag = "other_profile_posts_stat",
                                 onClick = { selectedTab = 0 }
                             )
                             ClickableStatBlock(
                                 countText = formatCompactCount(totalFollowersCount),
-                                label = "followers",
+                                label = com.arshfaris.xflox.model.tr("followers"),
                                 testTag = "other_profile_followers_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWERS }
                             )
                             ClickableStatBlock(
                                 countText = formatCompactCount(targetFollowing.size),
-                                label = "following",
+                                label = com.arshfaris.xflox.model.tr("following"),
                                 testTag = "other_profile_following_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
                             )
@@ -790,7 +843,7 @@ fun OtherUserProfileDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isMutual) "Message" else "Locked",
+                                text = if (isMutual) com.arshfaris.xflox.model.tr("Message") else com.arshfaris.xflox.model.tr("Locked"),
                                 color = if (isMutual) NeonCyan else TextSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )

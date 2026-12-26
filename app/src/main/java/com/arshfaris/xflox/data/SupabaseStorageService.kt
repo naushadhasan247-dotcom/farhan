@@ -250,4 +250,20 @@ class SupabaseStorageService(private val context: Context) {
         fallbackMimeType = fallbackMimeType,
         extension = extension
     )
+
+    companion object {
+        suspend fun uploadStoreAsset(
+            context: Context,
+            uri: Uri,
+            folder: String,
+            mimeType: String,
+            extension: String
+        ): Result<String> = SupabaseClient.uploadStoreAsset(
+            context = context,
+            uri = uri,
+            folder = folder,
+            fallbackMimeType = mimeType,
+            extension = extension
+        )
+    }
 }

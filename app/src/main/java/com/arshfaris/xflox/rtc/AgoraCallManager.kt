@@ -42,7 +42,8 @@ data class AgoraCallUiState(
     val isScreenSharing: Boolean = false,
     val isLowBitrateMode: Boolean = false,
     val voiceChangerPreset: AgoraVoiceChangerPreset = AgoraVoiceChangerPreset.NORMAL,
-    val statusNote: String = "Connecting..."
+    val statusNote: String = "Connecting...",
+    val activeProvider: String = "agora"
 )
 
 class AgoraCallManager(private val context: Context) {
@@ -65,11 +66,44 @@ class AgoraCallManager(private val context: Context) {
     }
 
     private var rtcEngine: RtcEngine? = null
+    private var zegoManager: ZegoCallManager? = null
+    @Volatile
+    private var usingZego: Boolean = false
     private var activeMediaProjection: MediaProjection? = null
     private var mediaProjectionCallback: MediaProjection.Callback? = null
 
     private val _state = MutableStateFlow(AgoraCallUiState())
     val state: StateFlow<AgoraCallUiState> = _state.asStateFlow()
+
+    private fun destroyAgoraOnly() {
+        try {
+            stopScreenCapture()
+            rtcEngine?.stopPreview()
+            rtcEngine?.leaveChannel()
+            RtcEngine.destroy()
+        } catch (_: Throwable) {
+        } finally {
+            rtcEngine = null
+        }
+    }
+
+    private fun destroyZegoOnly() {
+        try {
+            zegoManager?.leaveAndDestroy()
+        } catch (_: Throwable) {
+        } finally {
+            zegoManager = null
+            usingZego = false
+        }
+    }
+
+    private fun ensureZegoAndJoin(channelName: String, isVideo: Boolean, localUidSeed: String) {
+        destroyAgoraOnly()
+        usingZego = true
+        val zm = zegoManager ?: ZegoCallManager(context.applicationContext).also { zegoManager = it }
+        zm.joinCall(channelName, isVideo, localUidSeed)
+        _state.value = zm.state.value.copy(activeProvider = "zego")
+    }
 
     private val eventHandler = object : IRtcEngineEventHandler() {
         override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
@@ -110,9 +144,25 @@ class AgoraCallManager(private val context: Context) {
         }
     }
 
-    fun joinCall(channelName: String, isVideo: Boolean, localUidSeed: String) {
+    fun joinCall(
+        channelName: String,
+        isVideo: Boolean,
+        localUidSeed: String,
+        preferredProvider: String = "agora"
+    ) {
         activeRef = WeakReference(this)
+        val useZegoRequested = preferredProvider.equals("zego", ignoreCase = true)
+        if (useZegoRequested) {
+            ensureZegoAndJoin(channelName, isVideo, localUidSeed)
+            return
+        }
+        // Strictly destroy Zego before touching Agora
+        destroyZegoOnly()
         if (!AppConfig.isAgoraConfigured()) {
+            if (AppConfig.isZegoConfigured()) {
+                ensureZegoAndJoin(channelName, isVideo, localUidSeed)
+                return
+            }
             _state.update {
                 it.copy(
                     isEngineReady = false,
@@ -120,6 +170,7 @@ class AgoraCallManager(private val context: Context) {
                     isCameraOff = !isVideo,
                     isSpeakerOn = isVideo,
                     isScreenSharing = false,
+                    activeProvider = "agora",
                     statusNote = "Connecting..."
                 )
             }
@@ -135,7 +186,12 @@ class AgoraCallManager(private val context: Context) {
                 rtcEngine = RtcEngine.create(config)
             }
 
-            val engine = rtcEngine ?: return
+            val engine = rtcEngine ?: run {
+                if (AppConfig.isZegoConfigured()) {
+                    ensureZegoAndJoin(channelName, isVideo, localUidSeed)
+                }
+                return
+            }
             engine.setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION)
             engine.enableAudio()
             if (isVideo) {
@@ -162,7 +218,11 @@ class AgoraCallManager(private val context: Context) {
                 clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
             }
             val uidInt = (kotlin.math.abs(localUidSeed.hashCode()) % 900_000) + 100_000
-            engine.joinChannel(null, channelName, uidInt, options)
+            val joinCode = engine.joinChannel(null, channelName, uidInt, options)
+            if (joinCode != 0 && AppConfig.isZegoConfigured()) {
+                ensureZegoAndJoin(channelName, isVideo, localUidSeed)
+                return
+            }
 
             _state.update {
                 it.copy(
@@ -170,12 +230,20 @@ class AgoraCallManager(private val context: Context) {
                     isCameraOff = !isVideo,
                     isSpeakerOn = isVideo,
                     isScreenSharing = false,
+                    activeProvider = "agora",
                     statusNote = "Joining channel..."
                 )
             }
         } catch (e: Throwable) {
-            _state.update {
-                it.copy(statusNote = e.localizedMessage ?: "Unable to start call")
+            if (AppConfig.isZegoConfigured()) {
+                ensureZegoAndJoin(channelName, isVideo, localUidSeed)
+            } else {
+                _state.update {
+                    it.copy(
+                        activeProvider = "agora",
+                        statusNote = e.localizedMessage ?: "Unable to start call"
+                    )
+                }
             }
         }
     }
@@ -185,6 +253,11 @@ class AgoraCallManager(private val context: Context) {
         isFrontCamera: Boolean = _state.value.isFrontCamera,
         isOverlay: Boolean = true
     ) {
+        if (usingZego) {
+            surfaceView.setZOrderMediaOverlay(isOverlay)
+            zegoManager?.attachLocalView(surfaceView)
+            return
+        }
         val engine = rtcEngine ?: return
         surfaceView.setZOrderMediaOverlay(isOverlay)
         val mirrorMode = if (isFrontCamera) {
@@ -200,6 +273,11 @@ class AgoraCallManager(private val context: Context) {
     }
 
     fun attachRemoteView(surfaceView: SurfaceView, remoteUid: Int) {
+        if (usingZego) {
+            surfaceView.setZOrderMediaOverlay(false)
+            zegoManager?.attachRemoteView(surfaceView)
+            return
+        }
         val engine = rtcEngine ?: return
         surfaceView.setZOrderMediaOverlay(false)
         engine.setupRemoteVideo(
@@ -210,12 +288,26 @@ class AgoraCallManager(private val context: Context) {
     }
 
     fun toggleMute() {
+        if (usingZego) {
+            zegoManager?.let {
+                it.toggleMute()
+                _state.value = it.state.value.copy(activeProvider = "zego")
+            }
+            return
+        }
         val next = !_state.value.isMuted
         rtcEngine?.muteLocalAudioStream(next)
         _state.update { it.copy(isMuted = next) }
     }
 
     fun toggleCamera() {
+        if (usingZego) {
+            zegoManager?.let {
+                it.toggleCamera()
+                _state.value = it.state.value.copy(activeProvider = "zego")
+            }
+            return
+        }
         val nextCameraOff = !_state.value.isCameraOff
         if (!nextCameraOff) {
             runCatching {
@@ -245,6 +337,13 @@ class AgoraCallManager(private val context: Context) {
     }
 
     fun switchCamera() {
+        if (usingZego) {
+            zegoManager?.let {
+                it.switchCamera()
+                _state.value = it.state.value.copy(activeProvider = "zego")
+            }
+            return
+        }
         rtcEngine?.switchCamera()
         _state.update { it.copy(isFrontCamera = !it.isFrontCamera) }
     }
@@ -254,6 +353,13 @@ class AgoraCallManager(private val context: Context) {
     }
 
     fun toggleSpeaker() {
+        if (usingZego) {
+            zegoManager?.let {
+                it.toggleSpeaker()
+                _state.value = it.state.value.copy(activeProvider = "zego")
+            }
+            return
+        }
         val next = !_state.value.isSpeakerOn
         rtcEngine?.setEnableSpeakerphone(next)
         _state.update { it.copy(isSpeakerOn = next) }
@@ -427,16 +533,13 @@ class AgoraCallManager(private val context: Context) {
 
     fun leaveAndDestroy() {
         try {
-            stopScreenCapture()
-            rtcEngine?.stopPreview()
-            rtcEngine?.leaveChannel()
-            RtcEngine.destroy()
+            destroyZegoOnly()
+            destroyAgoraOnly()
         } catch (_: Throwable) {
         } finally {
             if (activeRef?.get() === this) {
                 activeRef = null
             }
-            rtcEngine = null
             _state.value = AgoraCallUiState()
         }
     }

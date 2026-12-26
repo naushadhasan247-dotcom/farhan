@@ -133,12 +133,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.arshfaris.xflox.ads.AdManager
+import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.GlowingVipTickBadge
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
@@ -469,13 +473,22 @@ fun ProfileSettingsScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = profile.displayName.ifBlank { "X Flox User" },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = profile.displayName.ifBlank { "X Flox User" },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (profile.isVipActive) {
+                                GlowingVipTickBadge(size = 18.dp)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -536,7 +549,7 @@ fun ProfileSettingsScreen(
                                 .testTag("copy_id_button")
                         ) {
                             Text(
-                                text = "ID: ${profile.shortCode}  •  Copy",
+                                text = "ID: ${profile.shortCode}  •  ${com.arshfaris.xflox.model.tr("Copy")}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = NeonCyan,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -568,7 +581,7 @@ fun ProfileSettingsScreen(
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Text("Edit profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(com.arshfaris.xflox.model.tr("Edit profile"), color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -584,7 +597,7 @@ fun ProfileSettingsScreen(
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Text("Share profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(com.arshfaris.xflox.model.tr("Share profile"), color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -613,6 +626,13 @@ fun ProfileSettingsScreen(
                         )
                     }
                 }
+
+                // Rewarded-Ad-Powered Glowing Yellow VIP Tick Card
+                VipYellowTickCard(
+                    vipUntilMs = profile.vipUntil,
+                    viewModel = viewModel,
+                    testTag = "profile_get_vip_card"
+                )
 
                 // Quick Shortcut Banner to Full Settings
                 GlassCard(
@@ -1005,25 +1025,47 @@ fun ProfileSettingsScreen(
 
                 // Compact Identity Card inside Settings
                 if (searchQuery.isBlank()) {
-                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 22.dp,
+                        borderBrush = Brush.linearGradient(
+                            listOf(NeonCyan.copy(alpha = 0.55f), NeonGold.copy(alpha = 0.35f), NeonMagenta.copy(alpha = 0.40f))
+                        )
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xD90E1628), Color(0xCC141B31), Color(0xD90B1020))
+                                    )
+                                )
+                                .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             UserAvatar(
                                 photoUrl = profile.photoUrl,
                                 displayName = profile.displayName,
-                                size = 48.dp
+                                size = 52.dp
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = profile.displayName.ifBlank { "X Flox User" },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = TextPrimary
-                                )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = profile.displayName.ifBlank { "X Flox User" },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (profile.isVipActive) {
+                                        GlowingVipTickBadge(size = 17.dp)
+                                    }
+                                }
                                 Text(
                                     text = "${profile.handle.trim().removePrefix("@").ifBlank { profile.displayName }} • ${profile.shortCode}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -1032,18 +1074,28 @@ fun ProfileSettingsScreen(
                             }
                             OutlinedButton(
                                 onClick = { showEditDialog = true },
-                                modifier = Modifier.heightIn(min = 42.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.6f))
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = NeonGold.copy(alpha = 0.08f)
+                                )
                             ) {
-                                Text("Edit", color = TextPrimary)
+                                Text("Edit", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
+
+                    // Get VIP Yellow Tick Luxury Card
+                    VipYellowTickCard(
+                        vipUntilMs = profile.vipUntil,
+                        viewModel = viewModel,
+                        testTag = "settings_get_vip_card"
+                    )
                 }
 
-            // Admin Dashboard (dynamically visible when DB isAdmin == true or ADMIN_EMAILS secret matches)
-            if (isAdminUser && matchesQuery("Admin Dashboard Control Center", "Ban unban users activity blocks support")) {
+            // Admin Dashboard (strictly visible ONLY for arshfaris23@gmail.com)
+            if (isAdminUser && matchesQuery("Admin Dashboard Control Center", "Ban unban users activity blocks support vip reports")) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -1946,7 +1998,7 @@ fun ProfileSettingsScreen(
                     Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = NeonDanger)
                     Spacer(modifier = Modifier.size(10.dp))
                     Text(
-                        text = "Log Out",
+                        text = com.arshfaris.xflox.model.tr("Log Out"),
                         color = NeonDanger,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -2285,19 +2337,226 @@ fun ProfileSettingsScreen(
 }
 
 @Composable
+private fun VipYellowTickCard(
+    vipUntilMs: Long,
+    viewModel: XfloxViewModel,
+    testTag: String
+) {
+    val context = LocalContext.current
+    val activity = remember(context) {
+        var c: android.content.Context? = context
+        while (c is android.content.ContextWrapper) {
+            if (c is android.app.Activity) break
+            c = c.baseContext
+        }
+        c as? android.app.Activity
+    }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var adStatus by remember { mutableStateOf<String?>(null) }
+    var isClaiming by remember { mutableStateOf(false) }
+
+    LaunchedEffect(vipUntilMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000L)
+        }
+    }
+
+    val remainingMs = (vipUntilMs - nowMs).coerceAtLeast(0L)
+    val isActive = remainingMs > 0L
+    val remainingLabel = remember(remainingMs) {
+        val totalSec = remainingMs / 1000L
+        val days = totalSec / 86400L
+        val hrs = (totalSec % 86400L) / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        if (days > 0) "${days}d %02dh %02dm %02ds".format(hrs, mins, secs)
+        else "%02dh %02dm %02ds".format(hrs, mins, secs)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.25.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color(0xFFFFD60A).copy(alpha = if (isActive) 0.90f else 0.55f),
+                    NeonCyan.copy(alpha = 0.55f),
+                    Color(0xFFFF9F1C).copy(alpha = 0.70f)
+                )
+            )
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color(0xF2171204),
+                            Color(0xED131826),
+                            Color(0xF20B1020)
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0x55FFD60A), Color(0x18FFD60A))
+                            )
+                        )
+                        .border(1.dp, Color(0x88FFD60A), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlowingVipTickBadge(size = 24.dp)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (isActive) "VIP Yellow Tick Active" else "Get VIP Yellow Tick",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color(0xFFFFD60A)
+                    )
+                    Text(
+                        text = if (isActive) {
+                            "Remaining: $remainingLabel • Watch ad to extend"
+                        } else {
+                            "1st ad: 24h • 2nd ad: 48h • 3rd+: +24h each"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActive) NeonMint else TextSecondary
+                    )
+                }
+            }
+            if (!adStatus.isNullOrBlank()) {
+                Text(
+                    text = adStatus.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonCyan
+                )
+            }
+            androidx.compose.material3.Button(
+                enabled = !isClaiming,
+                onClick = {
+                    val host = activity
+                    if (host == null) {
+                        adStatus = "Unable to open ad from this view"
+                        return@Button
+                    }
+                    isClaiming = true
+                    adStatus = "Loading rewarded video ad..."
+                    AdManager.showFirstConfiguredRewarded(
+                        activity = host,
+                        onReward = {
+                            adStatus = "Activating VIP Yellow Tick..."
+                            viewModel.claimVipTickReward { res ->
+                                isClaiming = false
+                                adStatus = if (res.isSuccess) "VIP Yellow Tick unlocked!" else res.exceptionOrNull()?.localizedMessage
+                            }
+                        },
+                        onStatus = { status ->
+                            adStatus = status
+                            if (!status.startsWith("Loading", ignoreCase = true)) {
+                                isClaiming = false
+                            }
+                        }
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("${testTag}_watch_ad_button"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .background(
+                            Brush.horizontalGradient(listOf(Color(0xFFFFD60A), Color(0xFFFF9F1C))),
+                            RoundedCornerShape(14.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = when {
+                            isClaiming -> "Loading Reward..."
+                            isActive -> "Watch Ad to Extend VIP"
+                            else -> "Watch Ad • Unlock Yellow Tick"
+                        },
+                        color = Color(0xFF1A1200),
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsSectionCard(
     title: String,
     accent: Color,
     content: @Composable () -> Unit
 ) {
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(vertical = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = accent,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 14.dp,
+                shape = RoundedCornerShape(22.dp),
+                ambientColor = accent.copy(alpha = 0.14f),
+                spotColor = accent.copy(alpha = 0.18f)
+            ),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xD90D1221),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    accent.copy(alpha = 0.52f),
+                    Color.White.copy(alpha = 0.12f),
+                    Color(0xFFFFD60A).copy(alpha = 0.18f)
+                )
             )
+        )
+    ) {
+        Column(modifier = Modifier.padding(vertical = 14.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.5.dp, height = 13.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                )
+                Text(
+                    text = com.arshfaris.xflox.model.tr(title),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.1.sp
+                    ),
+                    color = accent
+                )
+            }
             content()
         }
     }
@@ -2315,19 +2574,40 @@ private fun SettingsActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 62.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Cyber3DNeonBadge(icon = icon, accent = accent)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = com.arshfaris.xflox.model.tr(title),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary
+            )
+            Text(
+                text = com.arshfaris.xflox.model.tr(subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary.copy(alpha = 0.88f)
+            )
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.05f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = accent.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -2344,19 +2624,29 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .heightIn(min = 62.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Cyber3DNeonBadge(icon = icon, accent = accent)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Cyber3DNeonBadge(icon = icon, accent = if (checked) accent else TextSecondary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = com.arshfaris.xflox.model.tr(title),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary
+            )
+            Text(
+                text = com.arshfaris.xflox.model.tr(subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary.copy(alpha = 0.88f)
+            )
         }
         CyberGlassPillToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            accentStart = accent,
+            accentEnd = NeonGold,
             testTag = testTag
         )
     }
@@ -2365,7 +2655,8 @@ private fun SettingsSwitchRow(
 @Composable
 private fun SettingsRowDivider() {
     HorizontalDivider(
-        color = GlassBorderLight.copy(alpha = 0.35f),
+        color = Color.White.copy(alpha = 0.07f),
+        thickness = 0.75.dp,
         modifier = Modifier.padding(horizontal = 18.dp)
     )
 }
@@ -2400,7 +2691,7 @@ private fun ProfileStatColumn(
             color = TextPrimary
         )
         Text(
-            text = label,
+            text = com.arshfaris.xflox.model.tr(label),
             style = MaterialTheme.typography.labelSmall,
             color = if (onClick != null) NeonCyan else TextSecondary
         )
@@ -2429,12 +2720,12 @@ private fun ProfileMediaTab(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = com.arshfaris.xflox.model.tr(label),
                 tint = if (selected) NeonCyan else TextSecondary,
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = label,
+                text = com.arshfaris.xflox.model.tr(label),
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),

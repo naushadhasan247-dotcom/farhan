@@ -88,6 +88,12 @@ class XfloxApplication : Application(), ImageLoaderFactory {
         } catch (_: Throwable) {
         }
 
+        // Foreground/background presence observer (sets profiles.is_online / last_seen)
+        try {
+            com.arshfaris.xflox.data.AppPresenceTracker.register()
+        } catch (_: Throwable) {
+        }
+
         // Defensive guards for optional startup warmup (never throws before UI opens)
         try {
             Class.forName("com.arshfaris.xflox.data.SupabaseClient")

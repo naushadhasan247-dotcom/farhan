@@ -31,9 +31,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -119,6 +122,8 @@ fun MyAppsStoreDialog(
     val isRefreshing by viewModel.isRefreshingMyApps.collectAsStateWithLifecycle()
     val downloadStates = remember { mutableStateMapOf<String, ApkDownloadState>() }
     var screenshotPreview by remember { mutableStateOf<MediaViewerPayload?>(null) }
+    val isStrictStoreAdmin = remember(viewModel) { viewModel.isStrictStoreAdmin() }
+    var showPublishDialog by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -172,6 +177,32 @@ fun MyAppsStoreDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    if (isStrictStoreAdmin) {
+                        Button(
+                            onClick = { showPublishDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("my_apps_add_app_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add App",
+                                tint = Color.Black,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = com.arshfaris.xflox.model.tr("Add App"),
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     IconButton(
@@ -247,9 +278,24 @@ fun MyAppsStoreDialog(
                                         textAlign = TextAlign.Center
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
+                                    if (isStrictStoreAdmin) {
+                                        Button(
+                                            onClick = { showPublishDialog = true },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("my_apps_empty_add_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(com.arshfaris.xflox.model.tr("+ Add App"), color = Color.Black, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                     OutlinedButton(
                                         onClick = { viewModel.refreshMyApps() },
-                                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f))
+                                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
@@ -278,6 +324,10 @@ fun MyAppsStoreDialog(
                                 app = app,
                                 isInstalled = launchIntent != null,
                                 downloadState = downloadState,
+                                canDelete = isStrictStoreAdmin,
+                                onDeleteApp = if (isStrictStoreAdmin) {
+                                    { viewModel.deleteMyApp(app.id) }
+                                } else null,
                                 onScreenshotClick = { shotUrl ->
                                     screenshotPreview = MediaViewerPayload(
                                         url = shotUrl,
@@ -348,6 +398,13 @@ fun MyAppsStoreDialog(
             onDismiss = { screenshotPreview = null }
         )
     }
+
+    if (showPublishDialog && isStrictStoreAdmin) {
+        AdminPublishAppDialog(
+            viewModel = viewModel,
+            onDismiss = { showPublishDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -355,6 +412,8 @@ private fun MyAppStoreListingCard(
     app: MyAppListing,
     isInstalled: Boolean,
     downloadState: ApkDownloadState,
+    canDelete: Boolean = false,
+    onDeleteApp: (() -> Unit)? = null,
     onScreenshotClick: (String) -> Unit,
     onOpenInstalled: () -> Unit,
     onInstallOrDownload: () -> Unit
@@ -442,6 +501,19 @@ private fun MyAppStoreListingCard(
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (canDelete && onDeleteApp != null) {
+                    IconButton(
+                        onClick = onDeleteApp,
+                        modifier = Modifier.testTag("my_app_delete_${app.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete ${app.name}",
+                            tint = Color(0xFFFF5C7A)
                         )
                     }
                 }

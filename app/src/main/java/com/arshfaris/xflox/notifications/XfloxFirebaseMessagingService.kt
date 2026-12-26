@@ -19,14 +19,49 @@ class XfloxFirebaseMessagingService : FirebaseMessagingService() {
         super.onNewToken(token)
         if (token.isBlank()) return
         try {
-            val uid = Firebase.auth.currentUser?.uid ?: return
-            val db = AppConfig.firebaseDatabase(applicationContext)
-            db.getReference("users").child(uid).updateChildren(
-                mapOf(
-                    "fcmToken" to token,
-                    "updatedAt" to System.currentTimeMillis()
+            applicationContext.getSharedPreferences("xflox_fcm_sync", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("pending_fcm_token", token)
+                .apply()
+        } catch (_: Throwable) {
+        }
+        try {
+            val uid = Firebase.auth.currentUser?.uid
+            if (!uid.isNullOrBlank()) {
+                val db = AppConfig.firebaseDatabase(applicationContext)
+                db.getReference("users").child(uid).updateChildren(
+                    mapOf(
+                        "fcmToken" to token,
+                        "updatedAt" to System.currentTimeMillis()
+                    )
                 )
-            )
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val session = kotlinx.coroutines.runBlocking {
+                com.arshfaris.xflox.data.SupabaseSessionStore(applicationContext).loadSession()
+            }
+            if (session != null && AppConfig.isSupabaseConfigured() && session.userId.isNotBlank()) {
+                val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+                val encUid = java.net.URLEncoder.encode(session.userId, "UTF-8")
+                val url = "$baseUrl/rest/v1/profiles?id=eq.$encUid"
+                val json = org.json.JSONObject()
+                    .put("fcm_token", token)
+                    .put("updated_at", System.currentTimeMillis())
+                    .toString()
+                val mediaType = okhttp3.MediaType.Companion.run { "application/json".toMediaType() }
+                val body = okhttp3.RequestBody.Companion.run { json.toRequestBody(mediaType) }
+                val req = okhttp3.Request.Builder()
+                    .url(url)
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken.ifBlank { AppConfig.SUPABASE_ANON_KEY }}")
+                    .addHeader("Content-Type", "application/json")
+                    .addHeader("Prefer", "return=minimal")
+                    .patch(body)
+                    .build()
+                okhttp3.OkHttpClient().newCall(req).execute().close()
+            }
         } catch (_: Throwable) {
         }
     }

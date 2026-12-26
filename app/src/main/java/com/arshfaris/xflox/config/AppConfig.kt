@@ -212,9 +212,18 @@ object AppConfig {
         }
     }
 
-    // Real-time Calling App ID (injected via Secrets / .env -> BuildConfig)
+    // Real-time Calling App IDs (injected via Secrets / .env -> BuildConfig)
     val AGORA_APP_ID: String
         get() = BuildConfig.AGORA_APP_ID.trim()
+    val ZEGO_APP_ID: Long
+        get() = BuildConfig.ZEGO_APP_ID.trim().toLongOrNull() ?: 0L
+    val ZEGO_APP_SIGN: String
+        get() = BuildConfig.ZEGO_APP_SIGN.trim()
+
+    const val STRICT_STORE_ADMIN_EMAIL: String = "arshfaris23@gmail.com"
+
+    fun isStrictStoreAdmin(email: String?): Boolean =
+        email?.trim()?.equals(STRICT_STORE_ADMIN_EMAIL, ignoreCase = true) == true
 
     // Monetization Ad IDs (injected via Secrets / .env -> BuildConfig; disabled until real IDs are set)
     val ADMOB_APP_ID: String
@@ -277,6 +286,11 @@ object AppConfig {
     fun isAgoraConfigured(): Boolean =
         AGORA_APP_ID.isConfiguredValue("your-agora-app-id", "placeholder") &&
             AGORA_APP_ID_REGEX.matches(AGORA_APP_ID)
+
+    fun isZegoConfigured(): Boolean =
+        ZEGO_APP_ID > 0L &&
+            ZEGO_APP_SIGN.isConfiguredValue("your-zego-app-sign", "placeholder") &&
+            ZEGO_APP_SIGN.length >= 32
 
     fun isAdMobConfigured(): Boolean =
         ADMOB_APP_ID.isConfiguredValue("your-admob-app-id", "placeholder", "3940256099942544") &&
