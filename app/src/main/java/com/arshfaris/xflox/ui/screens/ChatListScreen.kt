@@ -164,6 +164,7 @@ fun ChatListScreen(
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val ownerReverifyNonce by viewModel.ownerReverifyNonce.collectAsStateWithLifecycle()
+    val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
 
     var showMutualOnly by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -368,7 +369,8 @@ fun ChatListScreen(
         users
             .filter { it.uid != viewModel.currentUserId && !it.isSuspended }
             .filter { user ->
-                searchQuery.isBlank() ||
+                (searchQuery.isNotBlank() && com.arshfaris.xflox.ui.components.isFounderAdminProfile(user)) ||
+                    searchQuery.isBlank() ||
                     user.displayName.contains(searchQuery, ignoreCase = true) ||
                     user.handle.contains(searchQuery, ignoreCase = true) ||
                     user.shortCode.contains(searchQuery, ignoreCase = true)
@@ -377,7 +379,13 @@ fun ChatListScreen(
                 if (!showMutualOnly) true
                 else (user.uid in following && user.uid in followers)
             }
-            .sortedByDescending { (it.uid in following && it.uid in followers) }
+            .sortedWith(
+                compareByDescending<UserProfile> {
+                    searchQuery.isNotBlank() && com.arshfaris.xflox.ui.components.isFounderAdminProfile(it)
+                }.thenByDescending {
+                    it.uid in following && it.uid in followers
+                }
+            )
     }
 
     val lockedPeers = remember(users, vaultState.lockedPeerUids, viewModel.currentUserId) {
@@ -468,6 +476,18 @@ fun ChatListScreen(
                         onClick = onOpenProfile,
                         testTag = "top_profile_button"
                     )
+                }
+            }
+
+            // Subtle Founder Online Pulse Pill
+            val activeFounder = founderProfile
+            if (activeFounder != null && activeFounder.isOnline && activeFounder.uid != viewModel.currentUserId) {
+                item(key = "chat_founder_online_pill") {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        com.arshfaris.xflox.ui.components.FounderOnlinePulsePill(
+                            onClick = { inspectedProfileUid = activeFounder.uid }
+                        )
+                    }
                 }
             }
 
@@ -872,19 +892,22 @@ fun ChatListScreen(
                     val isBlocked = peer.uid in blockedUsers
                     val isMutual = status == FollowStatus.MUTUAL && !isBlocked
 
+                    val isPeerFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(peer)
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
                             .clickable { onOpenChat(peer.uid) }
                             .testTag("chat_list_item_${peer.uid}"),
-                        borderBrush = Brush.linearGradient(
-                            if (isMutual) {
+                        borderBrush = when {
+                            isPeerFounder -> com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldLinearBrush
+                            isMutual -> Brush.linearGradient(
                                 listOf(ChatCyberCyan.copy(alpha = 0.78f), NeonViolet.copy(alpha = 0.45f), ChatCyberMagenta.copy(alpha = 0.78f))
-                            } else {
+                            )
+                            else -> Brush.linearGradient(
                                 listOf(ChatCyberCyan.copy(alpha = 0.44f), ChatCyberMagenta.copy(alpha = 0.40f))
-                            }
-                        )
+                            )
+                        }
                     ) {
                         Column(
                             modifier = Modifier
@@ -897,27 +920,46 @@ fun ChatListScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (isMutual) 1.8.dp else 1.2.dp,
-                                            brush = Brush.sweepGradient(
-                                                listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
-                                            ),
-                                            shape = CircleShape
+                                if (isPeerFounder) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { inspectedProfileUid = peer.uid }
+                                            .testTag("chat_peer_avatar_${peer.uid}")
+                                    ) {
+                                        com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                            avatarSize = 48.dp,
+                                            ringWidth = 2.2.dp
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = peer.photoUrl,
+                                                displayName = peer.displayName,
+                                                size = 48.dp
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = if (isMutual) 1.8.dp else 1.2.dp,
+                                                brush = Brush.sweepGradient(
+                                                    listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
+                                                ),
+                                                shape = CircleShape
+                                            )
+                                            .padding(2.5.dp)
+                                            .clickable { inspectedProfileUid = peer.uid }
+                                            .testTag("chat_peer_avatar_${peer.uid}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = peer.photoUrl,
+                                            displayName = peer.displayName,
+                                            size = 48.dp
                                         )
-                                        .padding(2.5.dp)
-                                        .clickable { inspectedProfileUid = peer.uid }
-                                        .testTag("chat_peer_avatar_${peer.uid}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    UserAvatar(
-                                        photoUrl = peer.photoUrl,
-                                        displayName = peer.displayName,
-                                        size = 48.dp
-                                    )
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -927,12 +969,15 @@ fun ChatListScreen(
                                         Text(
                                             text = peer.displayName,
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = TextPrimary,
+                                            color = if (isPeerFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         UserVerificationBadge(user = peer, size = 15.dp)
+                                        if (isPeerFounder) {
+                                            com.arshfaris.xflox.ui.components.OfficialCreatorChip()
+                                        }
                                     }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

@@ -213,10 +213,18 @@ import com.arshfaris.xflox.security.SecretTripleTapDetector
 import com.arshfaris.xflox.security.StudyNotesScratchpadOverlay
 import com.arshfaris.xflox.security.TouchlessAirGestureCameraGuard
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
+import com.arshfaris.xflox.ui.components.FOUNDER_CROWN_REACTION
+import com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing
+import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.GoldenCrownGlyph
+import com.arshfaris.xflox.ui.components.LikedByFounderPill
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
+import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
 import com.arshfaris.xflox.ui.components.UserAvatar
+import com.arshfaris.xflox.ui.components.hasFounderCrownReaction
+import com.arshfaris.xflox.ui.components.isFounderAdminProfile
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import androidx.compose.ui.draw.blur
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
@@ -283,8 +291,16 @@ fun ChatScreen(
     val isSelfChat = peerUid.isNotBlank() && peerUid == viewModel.currentUserId
     val isThisChatLocked = !isSelfChat && peerUid in vaultState.lockedPeerUids
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
+    val typingPeers by viewModel.typingPeers.collectAsStateWithLifecycle()
     val peer = remember(users, peerUid, currentUserProfile, isSelfChat) {
         if (isSelfChat) currentUserProfile else viewModel.resolvePeerProfile(peerUid)
+    }
+    val isPeerFounder = isFounderAdminProfile(peer)
+    val isCurrentUserFounder = isFounderAdminProfile(currentUserProfile)
+
+    LaunchedEffect(peerUid, messages.size) {
+        viewModel.markChatReadIfAllowed(peerUid)
     }
 
     var showVaultSetupForChat by remember { mutableStateOf(false) }
@@ -676,9 +692,24 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    LaunchedEffect(peerUid, messageDraft) {
+        if (!isSelfChat && peerUid.isNotBlank()) {
+            if (messageDraft.isNotBlank()) {
+                viewModel.sendTypingIndicator(peerUid, isTyping = true)
+                delay(2800L)
+                viewModel.sendTypingIndicator(peerUid, isTyping = false)
+            } else {
+                viewModel.sendTypingIndicator(peerUid, isTyping = false)
+            }
+        }
+    }
+
+    DisposableEffect(peerUid) {
         onDispose {
             releaseRecorder(deleteFile = true)
+            if (peerUid.isNotBlank()) {
+                viewModel.sendTypingIndicator(peerUid, isTyping = false)
+            }
         }
     }
 
@@ -900,31 +931,41 @@ fun ChatScreen(
 
                     Spacer(modifier = Modifier.width(4.dp))
 
-                    Box(modifier = Modifier.size(40.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .border(
-                                    width = 1.8.dp,
-                                    brush = Brush.sweepGradient(
-                                        listOf(
-                                            NeonCyan,
-                                            NeonViolet,
-                                            NeonMagenta,
-                                            NeonCyan
-                                        )
-                                    ),
-                                    shape = CircleShape
+                    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        if (isPeerFounder) {
+                            FounderAnimatedGoldAvatarRing(avatarSize = 35.dp) {
+                                UserAvatar(
+                                    photoUrl = peer.photoUrl,
+                                    displayName = peer.displayName,
+                                    size = 35.dp
                                 )
-                                .padding(2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            UserAvatar(
-                                photoUrl = peer.photoUrl,
-                                displayName = peer.displayName,
-                                size = 35.dp
-                            )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 1.8.dp,
+                                        brush = Brush.sweepGradient(
+                                            listOf(
+                                                NeonCyan,
+                                                NeonViolet,
+                                                NeonMagenta,
+                                                NeonCyan
+                                            )
+                                        ),
+                                        shape = CircleShape
+                                    )
+                                    .padding(2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                UserAvatar(
+                                    photoUrl = peer.photoUrl,
+                                    displayName = peer.displayName,
+                                    size = 35.dp
+                                )
+                            }
                         }
                         if (peer.isOnline) {
                             Box(
@@ -958,6 +999,7 @@ fun ChatScreen(
                             languageLabel = appLang
                         )
                     }
+                    val isPeerTyping = !isSelfChat && (typingPeers[peerUid] ?: 0L) > nowMillis
 
                     Column(
                         modifier = Modifier
@@ -974,12 +1016,14 @@ fun ChatScreen(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = Color.White,
+                                color = if (isPeerFounder) ObsidianGoldPalette.GoldBright else Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (peer.isVipActive) {
+                            if (isPeerFounder) {
+                                FounderCrownVerifiedBadge(size = 17.dp)
+                            } else if (peer.isVipActive) {
                                 com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 17.dp)
                             } else {
                                 Icon(
@@ -998,14 +1042,21 @@ fun ChatScreen(
                             if (callsLocked) add("Calls Locked")
                         }
                         val subtitleText = when {
+                            isPeerTyping && isPeerFounder -> "Xflox Founder is typing..."
+                            isPeerTyping -> "typing..."
                             activeBadges.isNotEmpty() -> "$livePresenceText • ${activeBadges.joinToString(" • ")}"
                             !isSelfChat && !isMutualUnlocked -> "$livePresenceText • Mutual Lock"
                             else -> livePresenceText
                         }
                         Text(
                             text = subtitleText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (isPeerTyping) FontWeight.Bold else FontWeight.Normal
+                            ),
                             color = when {
+                                isPeerTyping && isPeerFounder -> ObsidianGoldPalette.GoldBright
+                                isPeerTyping -> NeonCyan
                                 peer.isOnline || isSelfChat -> Color(0xFF22C55E)
                                 !isMutualUnlocked -> NeonOrange
                                 else -> Color(0xFF8C9AB8)
@@ -1495,9 +1546,15 @@ fun ChatScreen(
                                     .padding(top = 6.dp, bottom = 6.dp)
                             )
                         }
+                        val msgIsMine = msg.senderUid == viewModel.currentUserId
+                        val senderUser = if (msgIsMine) currentUserProfile else peer
+                        val isOwnerSender = isFounderAdminProfile(senderUser) ||
+                            (!founderProfile?.uid.isNullOrBlank() && msg.senderUid == founderProfile?.uid)
                         ChatMessageBubble(
                             message = msg,
-                            isMine = msg.senderUid == viewModel.currentUserId,
+                            isMine = msgIsMine,
+                            isOwnerSender = isOwnerSender,
+                            founderUid = founderProfile?.uid.orEmpty(),
                             myUid = viewModel.currentUserId,
                             nowMillis = nowMillis,
                             translation = messageTranslations[msg.id],
@@ -2343,6 +2400,7 @@ fun ChatScreen(
                 message = menuTarget,
                 isMine = targetIsMine,
                 myUid = viewModel.currentUserId,
+                isCurrentUserFounder = isCurrentUserFounder,
                 onDismiss = { selectedMessage = null },
                 onReact = { emoji ->
                     viewModel.toggleMessageReaction(peerUid, menuTarget, emoji)
@@ -2623,6 +2681,8 @@ private fun NeonMutualLockBanner(
 private fun ChatMessageBubble(
     message: ChatMessage,
     isMine: Boolean,
+    isOwnerSender: Boolean = false,
+    founderUid: String = "",
     myUid: String,
     nowMillis: Long,
     translation: String?,
@@ -2652,10 +2712,18 @@ private fun ChatMessageBubble(
             modifier = Modifier
                 .widthIn(max = 286.dp)
                 .shadow(
-                    elevation = if (isMine) 12.dp else 8.dp,
+                    elevation = if (isOwnerSender || isMine) 12.dp else 8.dp,
                     shape = bubbleShape,
-                    ambientColor = if (isMine) NeonMagenta.copy(alpha = 0.42f) else NeonCyan.copy(alpha = 0.24f),
-                    spotColor = if (isMine) NeonCyan.copy(alpha = 0.35f) else NeonViolet.copy(alpha = 0.22f)
+                    ambientColor = when {
+                        isOwnerSender -> ObsidianGoldPalette.GoldPrimary.copy(alpha = 0.45f)
+                        isMine -> NeonMagenta.copy(alpha = 0.42f)
+                        else -> NeonCyan.copy(alpha = 0.24f)
+                    },
+                    spotColor = when {
+                        isOwnerSender -> ObsidianGoldPalette.GoldBright.copy(alpha = 0.40f)
+                        isMine -> NeonCyan.copy(alpha = 0.35f)
+                        else -> NeonViolet.copy(alpha = 0.22f)
+                    }
                 )
                 .clip(bubbleShape)
                 .combinedClickable(
@@ -2664,31 +2732,35 @@ private fun ChatMessageBubble(
                     onLongClick = onLongPress
                 )
                 .background(
-                    if (isMine) Brush.linearGradient(
-                        listOf(
-                            Color(0xE81C1130),
-                            Color(0xEB10172D),
-                            Color(0xEE0B1424)
+                    when {
+                        isOwnerSender -> ObsidianGoldPalette.BubbleGradient
+                        isMine -> Brush.linearGradient(
+                            listOf(
+                                Color(0xE81C1130),
+                                Color(0xEB10172D),
+                                Color(0xEE0B1424)
+                            )
                         )
-                    ) else Brush.linearGradient(
-                        listOf(
-                            Color(0xDF0B1222),
-                            Color(0xE8070B16)
+                        else -> Brush.linearGradient(
+                            listOf(
+                                Color(0xDF0B1222),
+                                Color(0xE8070B16)
+                            )
                         )
-                    )
+                    }
                 )
                 .border(
-                    width = if (isMine) 1.25.dp else 1.0.dp,
-                    brush = if (isMine) {
-                        Brush.linearGradient(
+                    width = if (isOwnerSender || isMine) 1.25.dp else 1.0.dp,
+                    brush = when {
+                        isOwnerSender -> ObsidianGoldPalette.GoldLinearBrush
+                        isMine -> Brush.linearGradient(
                             listOf(
                                 NeonMagenta.copy(alpha = 0.88f),
                                 NeonViolet.copy(alpha = 0.68f),
                                 NeonCyan.copy(alpha = 0.85f)
                             )
                         )
-                    } else {
-                        Brush.linearGradient(
+                        else -> Brush.linearGradient(
                             listOf(
                                 NeonCyan.copy(alpha = 0.56f),
                                 NeonViolet.copy(alpha = 0.32f),
@@ -2701,6 +2773,27 @@ private fun ChatMessageBubble(
                 .padding(horizontal = 15.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (isOwnerSender) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(ObsidianGoldPalette.ObsidianCard.copy(alpha = 0.92f))
+                        .border(0.75.dp, ObsidianGoldPalette.GoldLinearBrush, RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    GoldenCrownGlyph(modifier = Modifier.size(10.dp))
+                    Text(
+                        text = "Owner",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = ObsidianGoldPalette.GoldBright
+                    )
+                }
+            }
             if (message.replyToText.isNotBlank()) {
                 Row(
                     modifier = Modifier
@@ -2985,12 +3078,17 @@ private fun ChatMessageBubble(
         }
 
         // Real emoji reaction pills attached cleanly right under the bubble
+        val founderCrowned = hasFounderCrownReaction(message.reactions, founderUid.ifBlank { null })
         if (message.reactions.isNotEmpty()) {
             val grouped = message.reactions.entries.groupBy { it.value }
             Row(
                 modifier = Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                if (founderCrowned) {
+                    LikedByFounderPill()
+                }
                 grouped.forEach { (emoji, entries) ->
                     val reactedByMe = entries.any { it.key == myUid }
                     Surface(
@@ -3326,6 +3424,7 @@ private fun MessageLongPressActionOverlay(
     message: ChatMessage,
     isMine: Boolean,
     myUid: String,
+    isCurrentUserFounder: Boolean = false,
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
@@ -3336,7 +3435,11 @@ private fun MessageLongPressActionOverlay(
     onUnsend: () -> Unit,
     onShare: () -> Unit
 ) {
-    val primaryEmojis = listOf("❤️", "😂", "😮", "😢", "😡", "👍")
+    val primaryEmojis = if (isCurrentUserFounder) {
+        listOf(FOUNDER_CROWN_REACTION, "❤️", "😂", "😮", "😢", "👍")
+    } else {
+        listOf("❤️", "😂", "😮", "😢", "😡", "👍")
+    }
     val extraEmojis = listOf("🔥", "✨", "🙏", "💯", "🥺", "🎉")
     var showExtraEmojis by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }

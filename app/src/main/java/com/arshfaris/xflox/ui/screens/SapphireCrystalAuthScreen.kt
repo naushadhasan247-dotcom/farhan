@@ -131,6 +131,7 @@ internal fun SapphireCrystalAuthView(
     onBiometricClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
+    onPasswordlessOtpClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
     errorMessage: String? = null,
@@ -431,7 +432,7 @@ internal fun SapphireCrystalAuthView(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Email,
-                                contentDescription = "Email",
+                                contentDescription = "Email or Username",
                                 tint = if (emailFocused) Color.White else Color(0xFFD8E6F7),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -442,7 +443,7 @@ internal fun SapphireCrystalAuthView(
                             ) {
                                 if (email.isEmpty()) {
                                     Text(
-                                        text = "Enter your email address",
+                                        text = "Email or Username",
                                         fontFamily = PlusJakartaSansFamily,
                                         fontWeight = FontWeight.Light,
                                         color = Color(0xFFC2D4EA),
@@ -462,7 +463,7 @@ internal fun SapphireCrystalAuthView(
                                         color = IceDiamondWhite,
                                         fontSize = 13.sp
                                     ),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                                     cursorBrush = SolidColor(SapphireGlow),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -803,6 +804,51 @@ internal fun SapphireCrystalAuthView(
                                             offset = Offset.Zero,
                                             blurRadius = 8f
                                         )
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0x66121C33),
+                                            Color(0x881A2744),
+                                            Color(0x66121C33)
+                                        )
+                                    )
+                                )
+                                .clickable(enabled = !isLoading) { onPasswordlessOtpClick() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("passwordless_otp_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Email,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Continue with Email Code (No Password)",
+                                    style = TextStyle(
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        letterSpacing = 0.3.sp,
+                                        color = DiamondIceBlue
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

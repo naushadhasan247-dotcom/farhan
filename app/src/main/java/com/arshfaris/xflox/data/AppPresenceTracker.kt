@@ -29,10 +29,25 @@ object AppPresenceTracker : DefaultLifecycleObserver {
     @Volatile
     private var presenceUpdater: (suspend (uid: String, isOnline: Boolean) -> Unit)? = null
 
+    @Volatile
+    private var ghostModeEnabled: Boolean = false
+
     fun register() {
         if (registered.compareAndSet(false, true)) {
             runCatching {
                 ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+            }
+        }
+    }
+
+    fun setGhostMode(enabled: Boolean) {
+        ghostModeEnabled = enabled
+        val uid = activeUid
+        if (uid.isNotBlank()) {
+            if (enabled) {
+                pushPresence(uid, false)
+            } else if (_isForeground.value) {
+                pushPresence(uid, true)
             }
         }
     }
@@ -44,8 +59,10 @@ object AppPresenceTracker : DefaultLifecycleObserver {
         register()
         activeUid = uid.trim()
         presenceUpdater = updater
-        if (activeUid.isNotBlank() && _isForeground.value) {
+        if (activeUid.isNotBlank() && _isForeground.value && !ghostModeEnabled) {
             pushPresence(activeUid, true)
+        } else if (activeUid.isNotBlank() && ghostModeEnabled) {
+            pushPresence(activeUid, false)
         }
     }
 
@@ -55,6 +72,7 @@ object AppPresenceTracker : DefaultLifecycleObserver {
             pushPresence(uid, false)
         }
         activeUid = ""
+        ghostModeEnabled = false
     }
 
     fun forceOfflineNow() {
@@ -68,7 +86,7 @@ object AppPresenceTracker : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         _isForeground.value = true
         val uid = activeUid
-        if (uid.isNotBlank()) {
+        if (uid.isNotBlank() && !ghostModeEnabled) {
             pushPresence(uid, true)
         }
     }
@@ -83,8 +101,9 @@ object AppPresenceTracker : DefaultLifecycleObserver {
 
     private fun pushPresence(uid: String, online: Boolean) {
         val updater = presenceUpdater ?: return
+        val effectiveOnline = online && !ghostModeEnabled
         scope.launch {
-            runCatching { updater(uid, online) }
+            runCatching { updater(uid, effectiveOnline) }
         }
     }
 }

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,19 +26,27 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.draw.clip
@@ -84,9 +93,11 @@ import com.arshfaris.xflox.ai.XaiSupportService
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.config.configureAppCheck
 import com.arshfaris.xflox.data.AuthHelper
+import com.arshfaris.xflox.data.SavedAccountEntry
 import com.arshfaris.xflox.data.SupabaseAuthService
 import com.arshfaris.xflox.data.SupabaseAuthStateEvent
 import com.arshfaris.xflox.data.SupabaseClient
+import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.SupabaseStorageService
@@ -110,11 +121,13 @@ import com.arshfaris.xflox.ui.components.CurvedRotatingDock
 import com.arshfaris.xflox.ui.components.DockTab
 import com.arshfaris.xflox.ui.components.EdgeLightingMode
 import com.arshfaris.xflox.ui.components.SmartEdgeLightingOverlay
+import com.arshfaris.xflox.ui.screens.AccountSwitcherBottomSheet
 import com.arshfaris.xflox.ui.screens.AdminControlCenterDialog
 import com.arshfaris.xflox.ui.screens.AgoraCallOverlay
 import com.arshfaris.xflox.ui.screens.AuthScreen
 import com.arshfaris.xflox.ui.screens.ChatListScreen
 import com.arshfaris.xflox.ui.screens.ChatScreen
+import com.arshfaris.xflox.ui.screens.CompleteProfileOnboardingDialog
 import com.arshfaris.xflox.ui.screens.CreateScreen
 import com.arshfaris.xflox.ui.screens.FaceVerificationScreen
 import com.arshfaris.xflox.ui.screens.ForceUpdateGateScreen
@@ -132,9 +145,11 @@ import com.arshfaris.xflox.update.AutoUpdateManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
     private val latestNotificationIntent = MutableStateFlow<Intent?>(null)
@@ -376,11 +391,73 @@ fun XfloxAppRoot(
     val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     val rootPrefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var savedAccounts by remember { mutableStateOf<List<SavedAccountEntry>>(emptyList()) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+    var isAddingExtraAccount by remember { mutableStateOf(false) }
     var pendingRecoverySession by remember { mutableStateOf<SupabaseSession?>(null) }
     var pendingFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var pendingRootOnboardingSession by remember { mutableStateOf<SupabaseSession?>(null) }
     var isSavingFaceVerification by remember { mutableStateOf(false) }
     var externalAuthNotice by remember { mutableStateOf<String?>(null) }
     var verificationTick by remember { mutableIntStateOf(0) }
+
+    fun openAccountSwitcher() {
+        showAccountSwitcher = true
+        scope.launch {
+            val currentList = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+            savedAccounts = currentList
+            if (currentList.isNotEmpty()) {
+                val rtService = SupabaseRealtimeService(context.applicationContext)
+                val unreadMap = withContext(Dispatchers.IO) {
+                    buildMap {
+                        currentList.forEach { entry ->
+                            val cnt = runCatching {
+                                rtService.fetchUnreadMessageCountWithToken(
+                                    userId = entry.session.userId,
+                                    accessToken = entry.session.accessToken
+                                )
+                            }.getOrDefault(entry.unreadCount)
+                            put(entry.session.userId, cnt)
+                        }
+                    }
+                }
+                runCatching { supabaseSessionStore.updateUnreadCounts(unreadMap) }
+                savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(currentList)
+            }
+        }
+    }
+
+    suspend fun finalizeSignedInRootSession(session: SupabaseSession, requireOnboardingCheck: Boolean) {
+        val authService = SupabaseAuthService()
+        val onboarding = if (requireOnboardingCheck) {
+            runCatching { authService.fetchProfileOnboardingStatus(session) }.getOrNull()
+        } else null
+        if (onboarding?.needsUsernameSetup == true) {
+            pendingRootOnboardingSession = session.copy(
+                fullName = session.fullName.ifBlank { onboarding.existingDisplayName },
+                avatarUrl = session.avatarUrl.ifBlank { onboarding.existingPhotoUrl },
+                hasExplicitUsername = false
+            )
+            isAddingExtraAccount = false
+            return
+        }
+        val finalized = if (onboarding != null) {
+            session.copy(
+                fullName = session.fullName.ifBlank { onboarding.existingDisplayName },
+                username = onboarding.existingUsername.ifBlank { session.username },
+                avatarUrl = session.avatarUrl.ifBlank { onboarding.existingPhotoUrl },
+                hasExplicitUsername = true
+            )
+        } else {
+            session
+        }
+        supabaseSession = finalized
+        isAddingExtraAccount = false
+        verificationTick++
+        runCatching { supabaseSessionStore.saveSession(finalized) }
+        runCatching { authService.syncUserProfileToSupabase(finalized) }
+        savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(savedAccounts)
+    }
 
     // Intercept Supabase deep link callbacks (`xflox://auth-callback#...` and `com.arshfaris.xflox://login-callback#...`)
     LaunchedEffect(pendingNotificationIntent) {
@@ -395,7 +472,7 @@ fun XfloxAppRoot(
         }
     }
 
-    // Listen to global Supabase auth state events (especially PASSWORD_RECOVERY even when signed in)
+    // Listen to global Supabase auth state events (especially PASSWORD_RECOVERY & OAuth deep links)
     val rootAuthEvent by SupabaseAuthService.authStateEvents.collectAsStateWithLifecycle()
     LaunchedEffect(rootAuthEvent) {
         when (val event = rootAuthEvent) {
@@ -404,26 +481,21 @@ fun XfloxAppRoot(
                 SupabaseAuthService.consumeAuthStateEvent()
             }
             is SupabaseAuthStateEvent.EmailVerified -> {
-                supabaseSession = event.session
-                verificationTick++
-                runCatching { supabaseSessionStore.saveSession(event.session) }
-                runCatching { SupabaseAuthService().syncUserProfileToSupabase(event.session) }
+                finalizeSignedInRootSession(event.session, requireOnboardingCheck = true)
                 SupabaseAuthService.consumeAuthStateEvent()
             }
             is SupabaseAuthStateEvent.SignedIn -> {
-                supabaseSession = event.session
-                verificationTick++
-                runCatching { supabaseSessionStore.saveSession(event.session) }
-                runCatching { SupabaseAuthService().syncUserProfileToSupabase(event.session) }
+                finalizeSignedInRootSession(event.session, requireOnboardingCheck = true)
                 SupabaseAuthService.consumeAuthStateEvent()
             }
             else -> Unit
         }
     }
 
-    // Restore persisted encrypted Supabase session on cold start, refresh if near expiry, and enforce Admin ban lockout
+    // Restore persisted encrypted Supabase session & saved accounts on cold start, refresh if near expiry, and enforce ban lockout
     LaunchedEffect(Unit) {
         try {
+            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
             val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
             val authService = SupabaseAuthService()
             val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
@@ -441,8 +513,9 @@ fun XfloxAppRoot(
                 email = resolved.email
             )
             if (banned) {
-                runCatching { supabaseSessionStore.clearSession() }
+                runCatching { supabaseSessionStore.removeSavedAccount(resolved.userId) }
                 runCatching { authService.signOut(resolved.accessToken) }
+                savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
                 supabaseSession = null
                 externalAuthNotice = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
                 return@LaunchedEffect
@@ -450,7 +523,12 @@ fun XfloxAppRoot(
             if (resolved != restored) {
                 runCatching { supabaseSessionStore.saveSession(resolved) }
             }
-            supabaseSession = resolved
+            if (!resolved.hasExplicitUsername) {
+                finalizeSignedInRootSession(resolved, requireOnboardingCheck = true)
+            } else {
+                supabaseSession = resolved
+            }
+            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
         } catch (_: Throwable) {
         }
     }
@@ -529,33 +607,90 @@ fun XfloxAppRoot(
                     pendingFaceVerifySession = null
                 }
             )
-        } else if (sbSession == null || pendingRecoverySession != null) {
-            AuthScreen(
-                onGoogleAuthSuccess = {
-                    externalAuthNotice = null
-                    verificationTick++
-                },
-                onSupabaseAuthSuccess = { session ->
-                    externalAuthNotice = null
-                    supabaseSession = session
-                    pendingRecoverySession = null
-                    verificationTick++
+        } else if (pendingRootOnboardingSession != null) {
+            val onboardingSession = pendingRootOnboardingSession!!
+            CompleteProfileOnboardingDialog(
+                session = onboardingSession,
+                onCompleted = { updatedSession ->
                     scope.launch {
-                        runCatching { supabaseSessionStore.saveSession(session) }
+                        runCatching { supabaseSessionStore.saveSession(updatedSession) }
+                        runCatching { SupabaseAuthService().syncUserProfileToSupabase(updatedSession) }
+                        savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(savedAccounts)
+                        pendingRootOnboardingSession = null
+                        isAddingExtraAccount = false
+                        supabaseSession = updatedSession
+                        verificationTick++
                     }
                 },
-                onRequireFaceVerification = { verifiedOtpSession ->
-                    externalAuthNotice = null
-                    pendingRecoverySession = null
-                    pendingFaceVerifySession = verifiedOtpSession
-                },
-                externalRecoverySession = pendingRecoverySession,
-                onRecoveryCompleted = {
-                    pendingRecoverySession = null
-                },
-                externalErrorMessage = externalAuthNotice,
-                onConsumeExternalError = { externalAuthNotice = null }
+                onCancel = {
+                    pendingRootOnboardingSession = null
+                }
             )
+        } else if (sbSession == null || isAddingExtraAccount || pendingRecoverySession != null) {
+            BackHandler(enabled = isAddingExtraAccount && sbSession != null) {
+                isAddingExtraAccount = false
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                AuthScreen(
+                    onGoogleAuthSuccess = {
+                        externalAuthNotice = null
+                        isAddingExtraAccount = false
+                        verificationTick++
+                    },
+                    onSupabaseAuthSuccess = { session ->
+                        externalAuthNotice = null
+                        pendingRecoverySession = null
+                        isAddingExtraAccount = false
+                        scope.launch {
+                            finalizeSignedInRootSession(session, requireOnboardingCheck = !session.hasExplicitUsername)
+                        }
+                    },
+                    onRequireFaceVerification = { verifiedOtpSession ->
+                        externalAuthNotice = null
+                        pendingRecoverySession = null
+                        isAddingExtraAccount = false
+                        pendingFaceVerifySession = verifiedOtpSession
+                    },
+                    externalRecoverySession = pendingRecoverySession,
+                    onRecoveryCompleted = {
+                        pendingRecoverySession = null
+                    },
+                    externalErrorMessage = externalAuthNotice,
+                    onConsumeExternalError = { externalAuthNotice = null }
+                )
+                if (isAddingExtraAccount && sbSession != null) {
+                    Surface(
+                        onClick = { isAddingExtraAccount = false },
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xD90A1020),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(14.dp)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to active account",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Back to Account",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             // Strict 3-service architecture:
             // - Supabase Auth owns user identity & sessionId (never overridden by Firebase UID).
@@ -577,25 +712,58 @@ fun XfloxAppRoot(
                     initialEmail = initialEmail,
                     initialUpdateConfig = resolvedUpdateConfig,
                     onSignOut = {
-                        val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
-                        supabaseSession = null
-                        AuthHelper.signOut(
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            context = context,
-                            supabaseAccessToken = tokenToRevoke
-                        )
+                        val currentSess = supabaseSession
+                        val tokenToRevoke = currentSess?.accessToken.orEmpty()
+                        val uidToRemove = currentSess?.userId.orEmpty()
+                        scope.launch {
+                            if (uidToRemove.isNotBlank()) {
+                                runCatching { supabaseSessionStore.removeSavedAccount(uidToRemove) }
+                            }
+                            val remaining = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+                            savedAccounts = remaining
+                            if (remaining.isNotEmpty()) {
+                                val nextSession = remaining.first().session
+                                runCatching { supabaseSessionStore.saveSession(nextSession) }
+                                runCatching { SupabaseAuthService().signOut(tokenToRevoke) }
+                                supabaseSession = nextSession
+                            } else {
+                                supabaseSession = null
+                                AuthHelper.signOut(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    context = context,
+                                    supabaseAccessToken = tokenToRevoke
+                                )
+                            }
+                        }
                     },
                     onForceBannedLogout = { suspendedMsg ->
-                        val tokenToRevoke = supabaseSession?.accessToken.orEmpty()
+                        val currentSess = supabaseSession
+                        val tokenToRevoke = currentSess?.accessToken.orEmpty()
+                        val uidToRemove = currentSess?.userId.orEmpty()
                         externalAuthNotice = suspendedMsg
                         supabaseSession = null
-                        AuthHelper.signOut(
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            context = context,
-                            supabaseAccessToken = tokenToRevoke
-                        )
+                        scope.launch {
+                            if (uidToRemove.isNotBlank()) {
+                                runCatching { supabaseSessionStore.removeSavedAccount(uidToRemove) }
+                            }
+                            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+                            AuthHelper.signOut(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                context = context,
+                                supabaseAccessToken = tokenToRevoke
+                            )
+                        }
+                    },
+                    onOpenAccountSwitcher = { openAccountSwitcher() },
+                    onProfileMetadataSynced = { uid, displayName, handle, photoUrl ->
+                        scope.launch {
+                            runCatching {
+                                supabaseSessionStore.updateAccountMetadata(uid, displayName, handle, photoUrl)
+                            }
+                            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(savedAccounts)
+                        }
                     },
                     pendingNotificationIntent = pendingNotificationIntent,
                     onConsumeNotificationIntent = onConsumeNotificationIntent,
@@ -603,6 +771,59 @@ fun XfloxAppRoot(
                     onReelsPipEligibilityChanged = onReelsPipEligibilityChanged
                 )
             }
+        }
+
+        if (showAccountSwitcher && sbSession != null) {
+            AccountSwitcherBottomSheet(
+                accounts = savedAccounts,
+                activeUserId = sbSession.userId,
+                onSwitchAccount = { entry ->
+                    if (entry.session.userId == sbSession.userId) {
+                        showAccountSwitcher = false
+                        return@AccountSwitcherBottomSheet
+                    }
+                    scope.launch {
+                        val authService = SupabaseAuthService()
+                        val resolved = if (entry.session.isExpiredOrNearExpiry() && entry.session.refreshToken.isNotBlank()) {
+                            runCatching { authService.refreshSession(entry.session.refreshToken).getOrElse { entry.session } }
+                                .getOrElse { entry.session }
+                        } else {
+                            entry.session
+                        }
+                        val banned = runCatching {
+                            authService.isUserBanned(
+                                userId = resolved.userId,
+                                accessToken = resolved.accessToken,
+                                email = resolved.email
+                            )
+                        }.getOrDefault(false)
+                        if (banned) {
+                            runCatching { supabaseSessionStore.removeSavedAccount(resolved.userId) }
+                            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+                            showAccountSwitcher = false
+                            externalAuthNotice = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
+                            return@launch
+                        }
+                        runCatching { supabaseSessionStore.saveSession(resolved) }
+                        savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(savedAccounts)
+                        showAccountSwitcher = false
+                        isAddingExtraAccount = false
+                        supabaseSession = resolved
+                        verificationTick++
+                    }
+                },
+                onAddAccount = {
+                    showAccountSwitcher = false
+                    isAddingExtraAccount = true
+                },
+                onRemoveAccount = { removeUid ->
+                    scope.launch {
+                        runCatching { supabaseSessionStore.removeSavedAccount(removeUid) }
+                        savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+                    }
+                },
+                onDismiss = { showAccountSwitcher = false }
+            )
         }
 
         AnimatedVisibility(
@@ -628,6 +849,8 @@ private fun AuthenticatedXfloxShell(
     initialUpdateConfig: AppUpdateConfig? = null,
     onSignOut: () -> Unit,
     onForceBannedLogout: (String) -> Unit,
+    onOpenAccountSwitcher: () -> Unit = {},
+    onProfileMetadataSynced: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     pendingNotificationIntent: Intent? = null,
     onConsumeNotificationIntent: () -> Unit = {},
     isInPipMode: Boolean = false,
@@ -664,8 +887,31 @@ private fun AuthenticatedXfloxShell(
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val appUpdateConfig by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
     val bannedForceLogoutMessage by viewModel.bannedForceLogoutMessage.collectAsStateWithLifecycle()
+    val currentDeviceRevoked by viewModel.currentDeviceRevoked.collectAsStateWithLifecycle()
     val shellLifecycleOwner = LocalLifecycleOwner.current
     val shellUpdateScope = rememberCoroutineScope()
+
+    LaunchedEffect(currentDeviceRevoked) {
+        if (currentDeviceRevoked) {
+            onForceBannedLogout("This device was remotely logged out from Active Devices.")
+        }
+    }
+
+    LaunchedEffect(
+        currentUserProfile.uid,
+        currentUserProfile.displayName,
+        currentUserProfile.handle,
+        currentUserProfile.photoUrl
+    ) {
+        if (currentUserProfile.uid == sessionUserId && currentUserProfile.handle.isNotBlank()) {
+            onProfileMetadataSynced(
+                currentUserProfile.uid,
+                currentUserProfile.displayName,
+                currentUserProfile.handle,
+                currentUserProfile.photoUrl
+            )
+        }
+    }
 
     LaunchedEffect(bannedForceLogoutMessage, currentUserProfile.isSuspended, isAdminUser) {
         if (!isAdminUser && (bannedForceLogoutMessage != null || currentUserProfile.isSuspended)) {
@@ -1068,7 +1314,8 @@ private fun AuthenticatedXfloxShell(
                                 ProfileSettingsScreen(
                                     viewModel = viewModel,
                                     onSignOut = onSignOut,
-                                    onOpenChat = { peerUid -> openChatRoute(peerUid) }
+                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                    onOpenAccountSwitcher = onOpenAccountSwitcher
                                 )
                             }
                         }
@@ -1131,6 +1378,7 @@ private fun AuthenticatedXfloxShell(
                 visible = showCurvedDock,
                 selectedTab = selectedTab,
                 onSelectTab = { tab -> navigateToDockTab(tab) },
+                onLongPressProfileTab = onOpenAccountSwitcher,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 

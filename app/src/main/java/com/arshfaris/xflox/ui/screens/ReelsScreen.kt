@@ -146,9 +146,13 @@ import com.arshfaris.xflox.ui.components.EmojiRainBurst
 import com.arshfaris.xflox.ui.components.EmojiRainOverlay
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.FollowActionButton
+import com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing
+import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.LikedByFounderPill
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.MxGestureHudPill
+import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
 import com.arshfaris.xflox.ui.components.PocketBlackoutOverlay
 import com.arshfaris.xflox.ui.components.ReactionPickerStrip
 import com.arshfaris.xflox.ui.components.ReelsHandsFreeController
@@ -158,6 +162,7 @@ import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.WhatsAppExportProgressPill
 import com.arshfaris.xflox.ui.components.ZenModeExitPill
 import com.arshfaris.xflox.ui.components.applyWindowBrightness
+import com.arshfaris.xflox.ui.components.isFounderAdminProfile
 import com.arshfaris.xflox.ui.components.resetWindowBrightness
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -186,6 +191,7 @@ fun ReelsScreen(
 ) {
     val allReels by viewModel.reels.collectAsStateWithLifecycle()
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
+    val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
     val followers by viewModel.followers.collectAsStateWithLifecycle()
     val following by viewModel.following.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -505,8 +511,14 @@ fun ReelsScreen(
                 val reelComments by remember(reel.id) {
                     viewModel.observeReelComments(reel.id)
                 }.collectAsStateWithLifecycle(initialValue = emptyList())
-                val isAuthorVip = remember(allUsers, reel.authorUid) {
-                    allUsers.firstOrNull { it.uid == reel.authorUid }?.isVipActive == true
+                val authorUser = remember(allUsers, reel.authorUid) {
+                    allUsers.firstOrNull { it.uid == reel.authorUid }
+                }
+                val isAuthorFounder = isFounderAdminProfile(authorUser)
+                val isAuthorVip = authorUser?.isVipActive == true
+                val isLikedByFounder = remember(founderProfile?.uid, reel.likes) {
+                    val fUid = founderProfile?.uid.orEmpty()
+                    fUid.isNotBlank() && fUid in reel.likes
                 }
                 ReelVideoPage(
                     reel = reel,
@@ -518,7 +530,9 @@ fun ReelsScreen(
                     zenModeEnabled = zenModeEnabled,
                     pocketModeEnabled = pocketModeEnabled,
                     isOwnReel = reel.authorUid == viewModel.currentUserId,
+                    isAuthorFounder = isAuthorFounder,
                     isAuthorVip = isAuthorVip,
+                    isLikedByFounder = isLikedByFounder,
                     isLiked = viewModel.currentUserId in reel.likes,
                     isSaved = isSaved,
                     commentCount = reelComments.size,
@@ -1232,7 +1246,9 @@ private fun ReelVideoPage(
     zenModeEnabled: Boolean,
     pocketModeEnabled: Boolean,
     isOwnReel: Boolean,
+    isAuthorFounder: Boolean = false,
     isAuthorVip: Boolean = false,
+    isLikedByFounder: Boolean = false,
     isLiked: Boolean,
     isSaved: Boolean,
     commentCount: Int,
@@ -1481,32 +1497,44 @@ private fun ReelVideoPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .border(
-                                                width = 1.8.dp,
-                                                brush = Brush.sweepGradient(listOf(NeonCyan, NeonViolet, NeonMagenta, NeonCyan)),
-                                                shape = CircleShape
+                                    if (isAuthorFounder) {
+                                        FounderAnimatedGoldAvatarRing(avatarSize = 38.dp) {
+                                            UserAvatar(
+                                                photoUrl = reel.authorPhotoUrl,
+                                                displayName = reel.authorName,
+                                                size = 38.dp
                                             )
-                                            .padding(2.5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        UserAvatar(
-                                            photoUrl = reel.authorPhotoUrl,
-                                            displayName = reel.authorName,
-                                            size = 38.dp
-                                        )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = 1.8.dp,
+                                                    brush = Brush.sweepGradient(listOf(NeonCyan, NeonViolet, NeonMagenta, NeonCyan)),
+                                                    shape = CircleShape
+                                                )
+                                                .padding(2.5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = reel.authorPhotoUrl,
+                                                displayName = reel.authorName,
+                                                size = 38.dp
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = reel.authorName,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
+                                        color = if (isAuthorFounder) ObsidianGoldPalette.GoldBright else Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (isAuthorVip) {
+                                    if (isAuthorFounder) {
+                                        FounderCrownVerifiedBadge(size = 16.dp)
+                                    } else if (isAuthorVip) {
                                         com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
                                     }
                                 }
@@ -1534,6 +1562,10 @@ private fun ReelVideoPage(
                                         color = if (reelFilter != CameraFilterPreset.ORIGINAL) reelFilter.glowAccent else NeonCyan
                                     )
                                 }
+                            }
+
+                            if (isLikedByFounder) {
+                                LikedByFounderPill()
                             }
 
                             if (reel.caption.isNotBlank()) {
@@ -1566,28 +1598,43 @@ private fun ReelVideoPage(
                         Box(
                             modifier = Modifier
                                 .padding(bottom = 6.dp)
-                                .size(52.dp),
+                                .size(54.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = 1.8.dp,
-                                        brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonCyan)),
-                                        shape = CircleShape
+                            if (isAuthorFounder) {
+                                FounderAnimatedGoldAvatarRing(
+                                    avatarSize = 40.dp,
+                                    modifier = Modifier
+                                        .clickable(onClick = onOpenAuthorProfile)
+                                        .testTag("reel_rail_avatar_${reel.authorUid}")
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = reel.authorPhotoUrl,
+                                        displayName = reel.authorName,
+                                        size = 40.dp
                                     )
-                                    .clickable(onClick = onOpenAuthorProfile)
-                                    .padding(2.dp)
-                                    .testTag("reel_rail_avatar_${reel.authorUid}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                UserAvatar(
-                                    photoUrl = reel.authorPhotoUrl,
-                                    displayName = reel.authorName,
-                                    size = 40.dp
-                                )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = 1.8.dp,
+                                            brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonCyan)),
+                                            shape = CircleShape
+                                        )
+                                        .clickable(onClick = onOpenAuthorProfile)
+                                        .padding(2.dp)
+                                        .testTag("reel_rail_avatar_${reel.authorUid}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = reel.authorPhotoUrl,
+                                        displayName = reel.authorName,
+                                        size = 40.dp
+                                    )
+                                }
                             }
                             if (!isOwnReel) {
                                 val isFollowingAuthor = followStatus == FollowStatus.FOLLOWING ||
@@ -1807,6 +1854,7 @@ private fun ReelCommentsBottomSheet(
     val comments by remember(reel.id) {
         viewModel.observeReelComments(reel.id)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allUsers by viewModel.users.collectAsStateWithLifecycle()
     var commentDraft by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1862,8 +1910,12 @@ private fun ReelCommentsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(comments, key = { it.id }) { comment ->
+                        val commentAuthor = remember(allUsers, comment.authorUid) {
+                            allUsers.firstOrNull { it.uid == comment.authorUid }
+                        }
                         ReelCommentRow(
                             comment = comment,
+                            isFounderAuthor = isFounderAdminProfile(commentAuthor),
                             onClickAuthor = { onOpenAuthorProfile(comment.authorUid) }
                         )
                     }
@@ -1919,31 +1971,58 @@ private fun ReelCommentsBottomSheet(
 @Composable
 private fun ReelCommentRow(
     comment: ReelComment,
+    isFounderAuthor: Boolean = false,
     onClickAuthor: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(GlassSurface.copy(alpha = 0.72f))
+            .background(
+                if (isFounderAuthor) ObsidianGoldPalette.ObsidianCard.copy(alpha = 0.88f)
+                else GlassSurface.copy(alpha = 0.72f)
+            )
+            .let { mod ->
+                if (isFounderAuthor) {
+                    mod.border(0.9.dp, ObsidianGoldPalette.GoldLinearBrush, RoundedCornerShape(12.dp))
+                } else mod
+            }
             .clickable(onClick = onClickAuthor)
             .padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
-        UserAvatar(
-            photoUrl = comment.authorPhotoUrl,
-            displayName = comment.authorName,
-            size = 34.dp
-        )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = comment.authorName.ifBlank { "X Flox Creator" },
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = NeonCyan,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (isFounderAuthor) {
+            FounderAnimatedGoldAvatarRing(avatarSize = 34.dp) {
+                UserAvatar(
+                    photoUrl = comment.authorPhotoUrl,
+                    displayName = comment.authorName,
+                    size = 34.dp
+                )
+            }
+        } else {
+            UserAvatar(
+                photoUrl = comment.authorPhotoUrl,
+                displayName = comment.authorName,
+                size = 34.dp
             )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = comment.authorName.ifBlank { "X Flox Creator" },
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (isFounderAuthor) ObsidianGoldPalette.GoldBright else NeonCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isFounderAuthor) {
+                    FounderCrownVerifiedBadge(size = 14.dp)
+                }
+            }
             Text(
                 text = comment.text,
                 style = MaterialTheme.typography.bodyMedium,

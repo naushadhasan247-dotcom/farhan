@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -140,13 +143,20 @@ import com.arshfaris.xflox.ads.AdManager
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
+import com.arshfaris.xflox.ui.components.FollowedByFounderBadge
+import com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing
+import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
+import com.arshfaris.xflox.ui.components.FounderTitlePill
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GlowingVipTickBadge
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
+import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
 import com.arshfaris.xflox.ui.components.UserAvatar
+import com.arshfaris.xflox.ui.components.isFounderAdminEmail
+import com.arshfaris.xflox.ui.components.isFounderAdminProfile
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -166,7 +176,8 @@ import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
 fun ProfileSettingsScreen(
     viewModel: XfloxViewModel,
     onSignOut: () -> Unit,
-    onOpenChat: (String) -> Unit = {}
+    onOpenChat: (String) -> Unit = {},
+    onOpenAccountSwitcher: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -184,6 +195,7 @@ fun ProfileSettingsScreen(
     val secretMediaVaultState by viewModel.secretMediaVaultState.collectAsStateWithLifecycle()
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val myApps by viewModel.myApps.collectAsStateWithLifecycle()
+    val founderFollowingUids by viewModel.founderFollowingUids.collectAsStateWithLifecycle()
 
     val myPosts = remember(feedPosts, profile.uid) {
         feedPosts.filter { it.authorUid == profile.uid }
@@ -205,6 +217,7 @@ fun ProfileSettingsScreen(
     var vipPickerTarget by remember { mutableStateOf<com.arshfaris.xflox.model.UserProfile?>(null) }
     var showVaultSettings by remember { mutableStateOf(false) }
     var showSecurityShield by remember { mutableStateOf(false) }
+    var showActiveDevicesDialog by remember { mutableStateOf(false) }
     var showSecretMediaVault by remember { mutableStateOf(false) }
     val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context) }
     val securitySessionStore = remember(context) { com.arshfaris.xflox.data.SupabaseSessionStore(context) }
@@ -317,10 +330,24 @@ fun ProfileSettingsScreen(
         context.startActivity(Intent.createChooser(sendIntent, "Share X Flox Profile"))
     }
 
+    val isOwnerProfile = isFounderAdminProfile(profile) || isAdminUser
+    val isFollowedByFounder = !isOwnerProfile && profile.uid in founderFollowingUids
+    val animatedObsidianBg by animateColorAsState(
+        targetValue = if (isOwnerProfile && !showAllSettings) ObsidianGoldPalette.ObsidianBg.copy(alpha = 0.72f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 420),
+        label = "ownProfileObsidianBg"
+    )
+    val animatedHeaderAccent by animateColorAsState(
+        targetValue = if (isOwnerProfile && !showAllSettings) ObsidianGoldPalette.GoldLight else TextPrimary,
+        animationSpec = tween(durationMillis = 420),
+        label = "ownProfileGoldHeader"
+    )
+
     CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(animatedObsidianBg)
                 .statusBarsPadding()
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter
@@ -364,23 +391,30 @@ fun ProfileSettingsScreen(
 
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { showEditDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .clickable { onOpenAccountSwitcher() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("profile_username_switcher_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        val rawHandle = profile.handle.trim().removePrefix("@")
+                            .ifBlank { profile.displayName.ifBlank { profile.shortCode } }
                         Text(
-                            text = profile.handle.trim().removePrefix("@").ifBlank { profile.displayName.ifBlank { profile.shortCode } },
+                            text = "@$rawHandle",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = TextPrimary,
+                            color = animatedHeaderAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isOwnerProfile) {
+                            FounderCrownVerifiedBadge(size = 18.dp)
+                        }
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Edit profile",
-                            tint = TextSecondary,
+                            contentDescription = "Switch account",
+                            tint = if (isOwnerProfile) ObsidianGoldPalette.GoldPrimary else TextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -431,39 +465,56 @@ fun ProfileSettingsScreen(
                     Box(
                         modifier = Modifier
                             .size(92.dp)
-                            .clickable { showStoryCreator = true }
+                            .clickable { showStoryCreator = true },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = 2.5.dp,
-                                    brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
-                                    shape = CircleShape
+                        if (isOwnerProfile) {
+                            FounderAnimatedGoldAvatarRing(avatarSize = 78.dp) {
+                                UserAvatar(
+                                    photoUrl = profile.photoUrl,
+                                    displayName = profile.displayName,
+                                    size = 78.dp
                                 )
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            UserAvatar(
-                                photoUrl = profile.photoUrl,
-                                displayName = profile.displayName,
-                                size = 78.dp
-                            )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 2.5.dp,
+                                        brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
+                                        shape = CircleShape
+                                    )
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                UserAvatar(
+                                    photoUrl = profile.photoUrl,
+                                    displayName = profile.displayName,
+                                    size = 78.dp
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(NeonCyan, NeonMagenta)))
+                                .background(
+                                    if (isOwnerProfile) {
+                                        ObsidianGoldPalette.GoldLinearBrush
+                                    } else {
+                                        Brush.linearGradient(listOf(NeonCyan, NeonMagenta))
+                                    }
+                                )
                                 .border(2.dp, CosmicBgTop, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "Add story",
-                                tint = Color.White,
+                                tint = if (isOwnerProfile) Color(0xFF1A1204) else Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -471,23 +522,30 @@ fun ProfileSettingsScreen(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = profile.displayName.ifBlank { "X Flox User" },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary,
+                                color = if (isOwnerProfile) ObsidianGoldPalette.GoldLight else TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (profile.isVipActive) {
+                            if (isOwnerProfile) {
+                                FounderCrownVerifiedBadge(size = 18.dp)
+                            } else if (profile.isVipActive) {
                                 GlowingVipTickBadge(size = 18.dp)
                             }
+                        }
+                        if (isOwnerProfile) {
+                            FounderTitlePill()
+                        } else if (isFollowedByFounder) {
+                            FollowedByFounderBadge()
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1129,6 +1187,14 @@ fun ProfileSettingsScreen(
             }
 
             // PRIVACY & SECURITY -> OWNER-ONLY ANTI-PEEPING SHIELD + CHAT LOCK & VAULT SECURITY + SECRET MEDIA VAULT
+            val showActiveDevicesRow = matchesQuery(
+                "Active Devices",
+                "logged in phones devices active now remote logout session"
+            )
+            val showGhostModeRow = isOwnerProfile && matchesQuery(
+                "Ghost / Stealth Mode",
+                "owner founder stealth hide online status seen receipts"
+            )
             val showOwnerShieldRow = matchesQuery(
                 "Owner-Only Anti-Peeping Shield",
                 "Owner privacy hide chat peek camera face register flash darkness triple tap screenshot"
@@ -1149,7 +1215,7 @@ fun ProfileSettingsScreen(
                 "App Icon & Name Disguise",
                 "calculator system notes hide app icon launcher alias stealth disguise"
             )
-            if (showOwnerShieldRow || showChatVaultRow || showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow) {
+            if (showActiveDevicesRow || showGhostModeRow || showOwnerShieldRow || showChatVaultRow || showSecretMediaRow || showShakeToHideRow || showAppDisguiseRow) {
                 SettingsSectionCard(title = "PRIVACY & SECURITY", accent = NeonCyan) {
                     SettingsActionRow(
                         icon = Icons.Rounded.Security,
@@ -1175,6 +1241,29 @@ fun ProfileSettingsScreen(
                         onClick = { showSecurityShield = true }
                     )
                     SettingsRowDivider()
+                    if (showActiveDevicesRow) {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Devices,
+                            title = "Active Devices",
+                            subtitle = "View logged-in phones & log out remotely",
+                            accent = NeonMint,
+                            testTag = "settings_active_devices",
+                            onClick = { showActiveDevicesDialog = true }
+                        )
+                        SettingsRowDivider()
+                    }
+                    if (showGhostModeRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.VisibilityOff,
+                            title = "Ghost / Stealth Mode",
+                            subtitle = "Browse profiles & chats without showing Online or Seen",
+                            checked = prefs.ownerGhostModeEnabled,
+                            accent = if (prefs.ownerGhostModeEnabled) ObsidianGoldPalette.GoldPrimary else TextSecondary,
+                            testTag = "settings_owner_ghost_mode",
+                            onCheckedChange = { viewModel.setOwnerGhostModeEnabled(it) }
+                        )
+                        SettingsRowDivider()
+                    }
                     if (showOwnerShieldRow) {
                         val activeGuards = buildList {
                             add("Face Match")
@@ -1976,10 +2065,10 @@ fun ProfileSettingsScreen(
                         SettingsActionRow(
                             icon = Icons.Rounded.PersonAdd,
                             title = "Add Account",
-                            subtitle = "Switch account",
+                            subtitle = "Switch or add up to 5 accounts",
                             accent = NeonCyan,
                             testTag = "settings_add_account",
-                            onClick = onSignOut
+                            onClick = onOpenAccountSwitcher
                         )
                     }
                 }
@@ -2013,6 +2102,12 @@ fun ProfileSettingsScreen(
     }
     if (showStoryCreator) {
         StoryCreatorDialog(viewModel = viewModel, onDismiss = { showStoryCreator = false })
+    }
+    if (showActiveDevicesDialog) {
+        ActiveDevicesDialog(
+            viewModel = viewModel,
+            onDismiss = { showActiveDevicesDialog = false }
+        )
     }
     if (showSecurityShield) {
         SecurityShieldDashboardDialog(

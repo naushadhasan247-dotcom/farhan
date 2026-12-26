@@ -411,11 +411,25 @@ fun FollowersFollowingSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    UserAvatar(
-                                        photoUrl = user.photoUrl,
-                                        displayName = user.displayName,
-                                        size = 46.dp
-                                    )
+                                    val isConnFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(user)
+                                    if (isConnFounder) {
+                                        com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                            avatarSize = 46.dp,
+                                            ringWidth = 2.dp
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = user.photoUrl,
+                                                displayName = user.displayName,
+                                                size = 46.dp
+                                            )
+                                        }
+                                    } else {
+                                        UserAvatar(
+                                            photoUrl = user.photoUrl,
+                                            displayName = user.displayName,
+                                            size = 46.dp
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -424,11 +438,14 @@ fun FollowersFollowingSheet(
                                             Text(
                                                 text = user.displayName.ifBlank { "Xflox User" },
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = TextPrimary,
+                                                color = if (isConnFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (user.isVipActive) {
+                                            if (isConnFounder) {
+                                                com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 15.dp)
+                                            } else if (user.isVipActive) {
                                                 com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 15.dp)
                                             } else if (user.faceVerified) {
                                                 Icon(
@@ -526,6 +543,7 @@ fun OtherUserProfileDialog(
     val myUid = viewModel.currentUserId
     val myFollowers by viewModel.followers.collectAsStateWithLifecycle()
     val myFollowing by viewModel.following.collectAsStateWithLifecycle()
+    val founderFollowingUids by viewModel.founderFollowingUids.collectAsStateWithLifecycle()
 
     val targetFollowers by remember(targetUid) {
         viewModel.observeFollowersForUser(targetUid)
@@ -542,6 +560,27 @@ fun OtherUserProfileDialog(
             handle = ""
         )
     }
+
+    val isTargetFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(user)
+    val isFollowedByFounder = !isTargetFounder && (targetUid in founderFollowingUids)
+    val animatedBg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isTargetFounder) {
+            com.arshfaris.xflox.ui.components.ObsidianGoldPalette.ObsidianBg
+        } else {
+            CosmicBgTop.copy(alpha = 0.96f)
+        },
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 480),
+        label = "profile_bg_theme"
+    )
+    val animatedAccent by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isTargetFounder) {
+            com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldPrimary
+        } else {
+            NeonCyan
+        },
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 480),
+        label = "profile_accent_theme"
+    )
 
     val userPosts = remember(feedPosts, targetUid) { feedPosts.filter { it.authorUid == targetUid } }
     val userReels = remember(reels, targetUid) { reels.filter { it.authorUid == targetUid } }
@@ -569,7 +608,7 @@ fun OtherUserProfileDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CosmicBgTop.copy(alpha = 0.96f))
+                .background(animatedBg)
                 .safeDrawingPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -592,7 +631,7 @@ fun OtherUserProfileDialog(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(GlassSurface.copy(alpha = 0.85f))
-                            .border(1.dp, GlassBorderLight, CircleShape)
+                            .border(1.dp, animatedAccent.copy(alpha = 0.65f), CircleShape)
                             .testTag("other_profile_back_button")
                     ) {
                         Icon(
@@ -609,11 +648,14 @@ fun OtherUserProfileDialog(
                         Text(
                             text = user.handle.trim().removePrefix("@").ifBlank { user.displayName.ifBlank { user.shortCode } },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = TextPrimary,
+                            color = if (isTargetFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (user.isVipActive) {
+                        if (isTargetFounder) {
+                            com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 20.dp)
+                        } else if (user.isVipActive) {
                             com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 20.dp)
                         } else {
                             Icon(
@@ -632,34 +674,61 @@ fun OtherUserProfileDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(88.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = 2.5.dp,
-                                brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
-                                shape = CircleShape
+                    if (isTargetFounder) {
+                        Box(contentAlignment = Alignment.Center) {
+                            com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                avatarSize = 78.dp,
+                                ringWidth = 3.dp
+                            ) {
+                                UserAvatar(
+                                    photoUrl = user.photoUrl,
+                                    displayName = user.displayName,
+                                    size = 78.dp
+                                )
+                            }
+                            if (user.isOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(animatedBg)
+                                        .padding(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 2.5.dp,
+                                    brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
+                                    shape = CircleShape
+                                )
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            UserAvatar(
+                                photoUrl = user.photoUrl,
+                                displayName = user.displayName,
+                                size = 78.dp
                             )
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        UserAvatar(
-                            photoUrl = user.photoUrl,
-                            displayName = user.displayName,
-                            size = 78.dp
-                        )
-                        if (user.isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(CosmicBgTop)
-                                    .padding(3.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF22C55E))
-                            )
+                            if (user.isOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(CosmicBgTop)
+                                        .padding(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                            }
                         }
                     }
 
@@ -684,10 +753,15 @@ fun OtherUserProfileDialog(
                         Text(
                             text = user.displayName.ifBlank { "Xflox Creator" },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary,
+                            color = if (isTargetFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isTargetFounder) {
+                            com.arshfaris.xflox.ui.components.FounderTitlePill()
+                        } else if (isFollowedByFounder) {
+                            com.arshfaris.xflox.ui.components.FollowedByFounderBadge()
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)

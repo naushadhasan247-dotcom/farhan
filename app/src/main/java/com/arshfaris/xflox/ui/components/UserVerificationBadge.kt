@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.isVipActive
 
 // Exclusive Multi-Color Premium Founder/Admin palette: Red, Blue, Green, White, Black
 private val FounderRed = Color(0xFFEF4444)
@@ -197,8 +198,8 @@ fun YellowVerifiedTickBadge(
 
 /**
  * Renders the appropriate verification badge for any user:
- * - Exclusive Multi-Color Premium Founder/Admin Badge ONLY for arshfaris23@gmail.com
- * - Yellow Tick ONLY if explicitly unlocked/granted (yellowTickVerified == true)
+ * - Exclusive Golden Crown + VIP Verified Check ONLY for arshfaris23@gmail.com
+ * - Yellow Tick for active VIP verified users
  * - Nothing by default for normal unverified users.
  */
 @Composable
@@ -210,13 +211,26 @@ fun UserVerificationBadge(
 ) {
     when {
         isFounderAdminProfile(user) -> {
-            FounderAdminMultiColorBadge(
-                modifier = modifier,
-                size = if (showFounderLabel) size else size + 2.dp,
-                showLabel = showFounderLabel
-            )
+            if (showFounderLabel) {
+                Row(
+                    modifier = modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    FounderCrownVerifiedBadge(size = size)
+                    FounderAdminMultiColorBadge(
+                        size = size,
+                        showLabel = true
+                    )
+                }
+            } else {
+                FounderCrownVerifiedBadge(
+                    modifier = modifier,
+                    size = size
+                )
+            }
         }
-        user?.yellowTickVerified == true -> {
+        user?.isVipActive == true -> {
             YellowVerifiedTickBadge(
                 modifier = modifier,
                 size = size

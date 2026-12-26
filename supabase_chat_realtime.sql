@@ -589,4 +589,122 @@ create policy "messages_admin_delete_all"
   to authenticated
   using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'arshfaris23@gmail.com');
 
+-- ============================================================================
+-- FOUNDER STEALTH MODE, READ RECEIPTS, ACTIVE DEVICES & USERNAME LOGIN RPC
+-- ============================================================================
+
+-- 1) Founder-only Ghost / Stealth Mode + message read receipts for unread switcher badges
+alter table public.profiles
+  add column if not exists ghost_mode boolean not null default false;
+
+alter table public.messages
+  add column if not exists is_read boolean not null default false;
+
+create index if not exists idx_messages_receiver_unread
+  on public.messages (receiver_id, is_read)
+  where is_read = false;
+
+-- 2) Active Devices & Remote Logout (All Users)
+create table if not exists public.user_devices (
+  id text primary key,
+  user_id text not null,
+  device_id text not null,
+  model_name text not null default 'Android Device',
+  manufacturer text not null default '',
+  last_login_at bigint not null default (floor(extract(epoch from now()) * 1000))::bigint,
+  is_active boolean not null default true,
+  updated_at bigint not null default (floor(extract(epoch from now()) * 1000))::bigint,
+  unique (user_id, device_id)
+);
+
+create index if not exists idx_user_devices_user_active
+  on public.user_devices (user_id, is_active, last_login_at desc);
+
+alter table public.user_devices enable row level security;
+
+drop policy if exists "user_devices_select_own" on public.user_devices;
+create policy "user_devices_select_own"
+  on public.user_devices for select
+  to authenticated
+  using (auth.uid()::text = user_id);
+
+drop policy if exists "user_devices_insert_own" on public.user_devices;
+create policy "user_devices_insert_own"
+  on public.user_devices for insert
+  to authenticated
+  with check (auth.uid()::text = user_id);
+
+drop policy if exists "user_devices_update_own" on public.user_devices;
+create policy "user_devices_update_own"
+  on public.user_devices for update
+  to authenticated
+  using (auth.uid()::text = user_id)
+  with check (auth.uid()::text = user_id);
+
+drop policy if exists "user_devices_delete_own" on public.user_devices;
+create policy "user_devices_delete_own"
+  on public.user_devices for delete
+  to authenticated
+  using (auth.uid()::text = user_id);
+
+alter table public.user_devices replica identity full;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'user_devices'
+  ) then
+    alter publication supabase_realtime add table public.user_devices;
+  end if;
+end $$;
+
+-- 3) Resolve @username -> email for Email-or-Username Password Sign-In
+create or replace function public.lookup_email_by_username(p_username text)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select lower(trim(email))
+  from public.profiles
+  where lower(trim(leading '@' from username)) = lower(trim(leading '@' from coalesce(p_username, '')))
+    and email like '%@%'
+  limit 1;
+$$;
+
+grant execute on function public.lookup_email_by_username(text) to anon, authenticated;
+
+-- 4) Anti-Impersonation Guard (block non-owner accounts from reserved Founder/Owner/Admin/Xflox names)
+create or replace function public.prevent_reserved_impersonation_names()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text := lower(coalesce(nullif(new.email, ''), auth.jwt() ->> 'email', ''));
+  v_user_compact text := regexp_replace(lower(coalesce(new.username, '')), '[^a-z0-9]', '', 'g');
+  v_name_compact text := regexp_replace(lower(coalesce(new.display_name, '')), '[^a-z0-9]', '', 'g');
+begin
+  if v_email = 'arshfaris23@gmail.com' then
+    return new;
+  end if;
+
+  if v_user_compact ~ '(xflox|admin|owner|founder)' then
+    raise exception 'Reserved username containing Xflox, Admin, Owner, or Founder is restricted to the official creator.';
+  end if;
+
+  if v_name_compact ~ '(xflox|admin|owner|founder)' then
+    raise exception 'Reserved display name containing Xflox, Admin, Owner, or Founder is restricted to the official creator.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_anti_impersonation on public.profiles;
+create trigger trg_profiles_anti_impersonation
+  before insert or update of username, display_name on public.profiles
+  for each row execute function public.prevent_reserved_impersonation_names();
 

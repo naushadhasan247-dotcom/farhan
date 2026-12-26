@@ -99,6 +99,7 @@ import com.arshfaris.xflox.data.OnlineMusicService
 import com.arshfaris.xflox.data.findActivity
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.StoryItem
+import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.bakeColorFilterToJpeg
@@ -270,10 +271,18 @@ fun EditProfileDialog(
     val newHandleClean = username.trim().removePrefix("@").lowercase()
     val isUsernameChanged = oldHandleClean.isNotBlank() && newHandleClean != oldHandleClean
     val quotaBlocked = isUsernameChanged && !quota.canChangeUsername
+    val impersonationError = remember(displayName, username, profile.email) {
+        UserIdentityPolicy.validatePublicNameOrUsername(
+            displayName = displayName,
+            rawUsername = username,
+            email = profile.email
+        )
+    }
 
     val canSave = !isSaving &&
         !isBusy &&
         !quotaBlocked &&
+        impersonationError == null &&
         displayName.isNotBlank() &&
         newHandleClean.length >= 3 &&
         usernameStatus !is UsernameCheckStatus.Taken &&
@@ -480,6 +489,15 @@ fun EditProfileDialog(
                         )
                     }
                     UsernameCheckStatus.Idle -> Unit
+                }
+
+                if (!impersonationError.isNullOrBlank()) {
+                    Text(
+                        text = impersonationError,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = NeonDanger,
+                        modifier = Modifier.testTag("edit_profile_reserved_name_error")
+                    )
                 }
 
                 // Monthly Username Change Quota (3 free / month + Rewarded Ad unlock)

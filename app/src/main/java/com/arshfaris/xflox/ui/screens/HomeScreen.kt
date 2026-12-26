@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -172,6 +173,7 @@ fun HomeScreen(
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -185,20 +187,27 @@ fun HomeScreen(
     var showLiveRoomsSheet by remember { mutableStateOf(false) }
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
 
+    LaunchedEffect(searchQuery) {
+        viewModel.refreshUserSearch(searchQuery)
+    }
+
     val otherUsers = remember(allUsers, currentUser.uid, searchQuery, prefs.mutedUids, prefs.hiddenWords) {
         allUsers
             .filter { it.uid != currentUser.uid && it.uid !in prefs.mutedUids && !it.isSuspended }
             .filter { user ->
-                prefs.hiddenWords.none { w ->
-                    user.bio.contains(w, ignoreCase = true) || user.displayName.contains(w, ignoreCase = true)
-                }
+                com.arshfaris.xflox.ui.components.isFounderAdminProfile(user) ||
+                    prefs.hiddenWords.none { w ->
+                        user.bio.contains(w, ignoreCase = true) || user.displayName.contains(w, ignoreCase = true)
+                    }
             }
             .filter {
-                searchQuery.isBlank() ||
+                com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) ||
+                    searchQuery.isBlank() ||
                     it.displayName.contains(searchQuery, ignoreCase = true) ||
                     it.handle.contains(searchQuery, ignoreCase = true) ||
                     it.shortCode.contains(searchQuery, ignoreCase = true)
             }
+            .sortedByDescending { com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) }
     }
 
     val visibleStories = remember(stories, prefs.mutedUids) {
@@ -422,25 +431,39 @@ fun HomeScreen(
                                 .testTag("top_profile_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(modifier = Modifier.size(38.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .shadow(10.dp, CircleShape, ambientColor = CyberCyan, spotColor = CyberMagenta)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = 1.8.dp,
-                                            brush = Brush.linearGradient(listOf(CyberCyan, CyberViolet, CyberMagenta)),
-                                            shape = CircleShape
+                            val isSelfFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(currentUser)
+                            Box(modifier = Modifier.size(if (isSelfFounder) 44.dp else 38.dp), contentAlignment = Alignment.Center) {
+                                if (isSelfFounder) {
+                                    com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                        avatarSize = 32.dp,
+                                        ringWidth = 2.dp
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = currentUser.photoUrl,
+                                            displayName = currentUser.displayName.ifBlank { "X" },
+                                            size = 32.dp
                                         )
-                                        .padding(2.5.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    UserAvatar(
-                                        photoUrl = currentUser.photoUrl,
-                                        displayName = currentUser.displayName.ifBlank { "X" },
-                                        size = 32.dp
-                                    )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .shadow(10.dp, CircleShape, ambientColor = CyberCyan, spotColor = CyberMagenta)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = 1.8.dp,
+                                                brush = Brush.linearGradient(listOf(CyberCyan, CyberViolet, CyberMagenta)),
+                                                shape = CircleShape
+                                            )
+                                            .padding(2.5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = currentUser.photoUrl,
+                                            displayName = currentUser.displayName.ifBlank { "X" },
+                                            size = 32.dp
+                                        )
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier
@@ -452,6 +475,23 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Subtle Founder Online Pulse Pill
+            val activeFounder = founderProfile
+            if (activeFounder != null && activeFounder.isOnline && activeFounder.uid != currentUser.uid) {
+                item(key = "home_founder_online_pill") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        com.arshfaris.xflox.ui.components.FounderOnlinePulsePill(
+                            onClick = { inspectedUserUid = activeFounder.uid }
+                        )
                     }
                 }
             }
@@ -571,33 +611,66 @@ fun HomeScreen(
                             }
                         }
 
-                        // Live matching users (usernames / XF-IDs)
-                        if (searchQuery.isNotBlank() && otherUsers.isNotEmpty()) {
+                        // Live matching users (Founder pinned at top + usernames / XF-IDs)
+                        if ((searchQuery.isNotBlank() || showSearchBar) && otherUsers.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                otherUsers.take(6).forEach { match ->
+                                val displayedMatches = if (searchQuery.isBlank()) {
+                                    otherUsers.filter { com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) }.take(1)
+                                } else {
+                                    otherUsers.take(8)
+                                }
+                                displayedMatches.forEach { match ->
+                                    val isMatchFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(match)
                                     Surface(
                                         onClick = {
                                             val token = match.handle.trim().removePrefix("@").ifBlank { match.shortCode }
-                                            viewModel.saveRecentSearch(token.ifBlank { searchQuery })
+                                            if (searchQuery.isNotBlank()) {
+                                                viewModel.saveRecentSearch(token.ifBlank { searchQuery })
+                                            }
                                             inspectedUserUid = match.uid
                                         },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = Color(0xD4101627),
-                                        border = BorderStroke(1.dp, GlassBorderLight.copy(alpha = 0.5f)),
+                                        color = if (isMatchFounder) {
+                                            com.arshfaris.xflox.ui.components.ObsidianGoldPalette.ObsidianCard
+                                        } else {
+                                            Color(0xD4101627)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isMatchFounder) {
+                                                com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldPrimary.copy(alpha = 0.78f)
+                                            } else {
+                                                GlassBorderLight.copy(alpha = 0.5f)
+                                            }
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 52.dp)
+                                            .testTag(if (isMatchFounder) "pinned_founder_search_row" else "search_user_${match.uid}")
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            UserAvatar(
-                                                photoUrl = match.photoUrl,
-                                                displayName = match.displayName,
-                                                size = 38.dp
-                                            )
+                                            if (isMatchFounder) {
+                                                com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                                    avatarSize = 38.dp,
+                                                    ringWidth = 2.dp
+                                                ) {
+                                                    UserAvatar(
+                                                        photoUrl = match.photoUrl,
+                                                        displayName = match.displayName,
+                                                        size = 38.dp
+                                                    )
+                                                }
+                                            } else {
+                                                UserAvatar(
+                                                    photoUrl = match.photoUrl,
+                                                    displayName = match.displayName,
+                                                    size = 38.dp
+                                                )
+                                            }
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -606,19 +679,30 @@ fun HomeScreen(
                                                     Text(
                                                         text = match.displayName.ifBlank { "X Flox User" },
                                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = TextPrimary,
+                                                        color = if (isMatchFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
                                                         maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
                                                     )
-                                                    if (match.isVipActive) {
+                                                    if (isMatchFounder) {
+                                                        com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 15.dp)
+                                                    } else if (match.isVipActive) {
                                                         com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 15.dp)
                                                     }
                                                 }
-                                                Text(
-                                                    text = "${match.handle.trim().removePrefix("@")} • ${match.shortCode}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = CyberCyan
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "@${match.handle.trim().removePrefix("@")} • ${match.shortCode}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isMatchFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldPrimary else CyberCyan
+                                                    )
+                                                    if (isMatchFounder) {
+                                                        com.arshfaris.xflox.ui.components.OfficialCreatorChip()
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -659,15 +743,20 @@ fun HomeScreen(
                             val likerProfiles = remember(post.likes, allUsers) {
                                 allUsers.filter { it.uid in post.likes }.take(3)
                             }
-                            val isSaved = post.id in savedItems
-                            val isAuthorVip = remember(allUsers, post.authorUid) {
-                                allUsers.firstOrNull { it.uid == post.authorUid }?.isVipActive == true
+                            val authorProfile = remember(allUsers, post.authorUid) {
+                                allUsers.firstOrNull { it.uid == post.authorUid }
                             }
+                            val isAuthorVip = authorProfile?.isVipActive == true
+                            val isAuthorFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(authorProfile)
+                            val likedByFounder = founderProfile?.uid?.let { it in post.likes } == true
+                            val isSaved = post.id in savedItems
                             HyperImmersiveWavePostCard(
                                 post = post,
                                 isLiked = currentUser.uid in post.likes,
                                 isSaved = isSaved,
                                 isAuthorVip = isAuthorVip,
+                                isAuthorFounder = isAuthorFounder,
+                                likedByFounder = likedByFounder,
                                 showLikeCount = prefs.showLikeShareCounts,
                                 likerProfiles = likerProfiles,
                                 wavePhase = wavePhase,
@@ -1691,6 +1780,8 @@ private fun HyperImmersiveWavePostCard(
     isLiked: Boolean,
     isSaved: Boolean,
     isAuthorVip: Boolean = false,
+    isAuthorFounder: Boolean = false,
+    likedByFounder: Boolean = false,
     showLikeCount: Boolean,
     likerProfiles: List<UserProfile>,
     wavePhase: Float,
@@ -1738,14 +1829,18 @@ private fun HyperImmersiveWavePostCard(
                 )
                 .border(
                     width = 1.2.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            CyberCyan.copy(alpha = 0.65f),
-                            Color.White.copy(alpha = 0.28f),
-                            CyberViolet.copy(alpha = 0.52f),
-                            CyberMagenta.copy(alpha = 0.65f)
+                    brush = if (isAuthorFounder) {
+                        com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldLinearBrush
+                    } else {
+                        Brush.linearGradient(
+                            listOf(
+                                CyberCyan.copy(alpha = 0.65f),
+                                Color.White.copy(alpha = 0.28f),
+                                CyberViolet.copy(alpha = 0.52f),
+                                CyberMagenta.copy(alpha = 0.65f)
+                            )
                         )
-                    ),
+                    },
                     shape = RoundedCornerShape(26.dp)
                 )
         ) {
@@ -1758,15 +1853,24 @@ private fun HyperImmersiveWavePostCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .border(1.6.dp, Brush.linearGradient(listOf(CyberCyan, CyberMagenta)), CircleShape)
-                        .padding(2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    UserAvatar(photoUrl = post.authorPhotoUrl, displayName = post.authorName.ifBlank { handleText }, size = 34.dp)
+                if (isAuthorFounder) {
+                    com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                        avatarSize = 34.dp,
+                        ringWidth = 2.dp
+                    ) {
+                        UserAvatar(photoUrl = post.authorPhotoUrl, displayName = post.authorName.ifBlank { handleText }, size = 34.dp)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .border(1.6.dp, Brush.linearGradient(listOf(CyberCyan, CyberMagenta)), CircleShape)
+                            .padding(2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        UserAvatar(photoUrl = post.authorPhotoUrl, displayName = post.authorName.ifBlank { handleText }, size = 34.dp)
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -1774,11 +1878,14 @@ private fun HyperImmersiveWavePostCard(
                         Text(
                             text = handleText,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
+                            color = if (isAuthorFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else Color.White,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (isAuthorVip) {
+                        if (isAuthorFounder) {
+                            com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 16.dp)
+                        } else if (isAuthorVip) {
                             com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
                         } else {
                             Icon(
@@ -1990,6 +2097,10 @@ private fun HyperImmersiveWavePostCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+
+                if (likedByFounder) {
+                    com.arshfaris.xflox.ui.components.LikedByFounderPill()
                 }
 
                 if (post.likes.isNotEmpty() && showLikeCount) {

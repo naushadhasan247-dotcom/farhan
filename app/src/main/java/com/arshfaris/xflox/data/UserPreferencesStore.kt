@@ -69,6 +69,7 @@ class UserPreferencesStore(private val context: Context) {
         val STEALTH_PRIVATE_CHATS_ENABLED = booleanPreferencesKey("stealth_private_chats_enabled")
         val FLAT_TABLE_AUTO_HIDE_ENABLED = booleanPreferencesKey("flat_table_auto_hide_enabled")
         val WRIST_FLICK_PRIVATE_REVEAL_ENABLED = booleanPreferencesKey("wrist_flick_private_reveal_enabled")
+        val OWNER_GHOST_MODE_ENABLED = booleanPreferencesKey("owner_ghost_mode_enabled")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
     }
 
@@ -121,7 +122,8 @@ class UserPreferencesStore(private val context: Context) {
                 faceSnapshotPath = prefs[Keys.FACE_SNAPSHOT_PATH].orEmpty(),
                 stealthPrivateChatsEnabled = prefs[Keys.STEALTH_PRIVATE_CHATS_ENABLED] ?: true,
                 flatTableAutoHideEnabled = prefs[Keys.FLAT_TABLE_AUTO_HIDE_ENABLED] ?: true,
-                wristFlickPrivateRevealEnabled = prefs[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] ?: true
+                wristFlickPrivateRevealEnabled = prefs[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] ?: true,
+                ownerGhostModeEnabled = prefs[Keys.OWNER_GHOST_MODE_ENABLED] ?: false
             )
         }
 
@@ -472,6 +474,10 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setWristFlickPrivateRevealEnabled(enabled: Boolean) {
         context.xfloxDataStore.edit { it[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] = enabled }
+    }
+
+    suspend fun setOwnerGhostModeEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.OWNER_GHOST_MODE_ENABLED] = enabled }
     }
 
     fun observeXaiQuota(uid: String): Flow<com.arshfaris.xflox.model.XaiUsageQuota> {

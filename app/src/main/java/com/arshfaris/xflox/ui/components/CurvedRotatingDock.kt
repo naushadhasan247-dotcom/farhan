@@ -15,9 +15,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -93,6 +97,7 @@ fun CurvedRotatingDock(
     visible: Boolean,
     selectedTab: DockTab,
     onSelectTab: (DockTab) -> Unit,
+    onLongPressProfileTab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tabs = DockTab.entries
@@ -457,7 +462,8 @@ fun CurvedRotatingDock(
                     selected = selectedTab == DockTab.PROFILE,
                     inactiveColor = inactiveSlate,
                     pulse = orbPulse,
-                    onClick = { triggerTabSelect(DockTab.PROFILE) }
+                    onClick = { triggerTabSelect(DockTab.PROFILE) },
+                    onLongClick = onLongPressProfileTab
                 )
             }
 
@@ -691,14 +697,17 @@ fun CurvedRotatingDock(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MinimalDockNavItem(
     tab: DockTab,
     selected: Boolean,
     inactiveColor: Color,
     pulse: Float,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
     val iconScale by animateFloatAsState(
         targetValue = if (selected) 1.08f else 1.0f,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
@@ -716,7 +725,16 @@ private fun MinimalDockNavItem(
             .minimumInteractiveComponentSize()
             .size(width = 56.dp, height = 48.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let { longAction ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longAction()
+                    }
+                },
+                onLongClickLabel = if (onLongClick != null) "Switch account" else null
+            )
             .semantics {
                 role = Role.Tab
                 contentDescription = localizedLabel

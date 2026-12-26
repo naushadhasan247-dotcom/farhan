@@ -28,9 +28,7 @@ object AppConfig {
         get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY)
 
     val GEMINI_API_KEY_2: String
-        get() = sanitizeGeminiKey(
-            BuildConfig.GEMINI_API_KEY2.ifBlank { BuildConfig.GEMINI_API_KEY_2 }
-        )
+        get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY_2)
 
     val GEMINI_API_KEYS: List<String>
         get() = resolveGeminiApiKeys()

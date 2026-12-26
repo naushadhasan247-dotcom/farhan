@@ -130,15 +130,16 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun xaiQuotaEnforcesTenFreePhotosAndAdGatedVideos() {
+    fun xaiQuotaEnforcesFreePhotosAndVideosWithAdCredits() {
         val fresh = XaiUsageQuota()
-        assertEquals(10, fresh.freePhotosRemaining)
-        assertEquals(0, fresh.freeVideosRemaining)
+        assertEquals(5, fresh.freePhotosRemaining)
+        assertEquals(2, fresh.freeVideosRemaining)
         assertTrue(fresh.canGeneratePhoto)
-        assertFalse(fresh.canGenerateVideo)
+        assertTrue(fresh.canGenerateVideo)
 
-        val exhausted = XaiUsageQuota(freePhotosUsed = 10, freeVideosUsed = 0)
+        val exhausted = XaiUsageQuota(freePhotosUsed = 5, freeVideosUsed = 2)
         assertEquals(0, exhausted.freePhotosRemaining)
+        assertEquals(0, exhausted.freeVideosRemaining)
         assertFalse(exhausted.canGeneratePhoto)
         assertFalse(exhausted.canGenerateVideo)
 
@@ -176,10 +177,11 @@ class ExampleUnitTest {
     fun geminiModelFallbackChainFollowsExactPriorityOrder() {
         assertEquals(
             listOf(
+                "gemini-2.5-pro",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
                 "gemini-helium",
-                "gemini-hydrogen",
-                "gemini-3.8-flash",
-                "gemini-3.5-flash-lite"
+                "gemini-hydrogen"
             ),
             XaiSupportService.GEMINI_CHAT_MODEL_CHAIN
         )

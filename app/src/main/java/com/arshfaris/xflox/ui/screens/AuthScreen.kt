@@ -76,6 +76,7 @@ import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.UserPreferencesStore
+import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.suggestUsernameVariants
 import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -149,6 +150,11 @@ fun AuthScreen(
             usernameSuggestions = suggestUsernameVariants(cleaned)
             return@LaunchedEffect
         }
+        if (UserIdentityPolicy.isReservedImpersonationName(cleaned, signUpEmailInput)) {
+            usernameCheckState = "invalid"
+            usernameSuggestions = emptyList()
+            return@LaunchedEffect
+        }
         usernameCheckState = "checking"
         delay(350L)
         val res = supabaseRealtime.checkUsernameAvailable(cleaned, "")
@@ -172,12 +178,22 @@ fun AuthScreen(
 
     // 6-Digit Email OTP Verification dialog state
     var pendingVerifyEmail by remember { mutableStateOf<String?>(null) }
+    var otpVerificationType by remember { mutableStateOf("signup") } // "signup" or "email"
     var otpCodeInput by remember { mutableStateOf("") }
     var verifyOtpMessage by remember { mutableStateOf<String?>(null) }
     var verifyOtpError by remember { mutableStateOf<String?>(null) }
     var isVerifyingOtp by remember { mutableStateOf(false) }
     var isResendingOtp by remember { mutableStateOf(false) }
     var resendCooldownSec by remember { mutableIntStateOf(0) }
+
+    // Passwordless Email Code Dialog ("Continue with Email Code (No Password)")
+    var showPasswordlessEmailDialog by remember { mutableStateOf(false) }
+    var passwordlessEmailInput by remember { mutableStateOf("") }
+    var passwordlessEmailError by remember { mutableStateOf<String?>(null) }
+    var isSendingPasswordlessCode by remember { mutableStateOf(false) }
+
+    // Smart Profile Setup onboarding dialog (when Google / Email OTP user has no username yet)
+    var pendingOnboardingSession by remember { mutableStateOf<SupabaseSession?>(null) }
 
     // Inline Face Verification fallback (when host does not pass onRequireFaceVerification)
     var inlineFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
@@ -265,9 +281,23 @@ fun AuthScreen(
                             errorMessage = check.message
                         }
                         else -> {
-                            runCatching { sessionStore.saveSession(event.session) }
-                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
-                            onSupabaseAuthSuccess(event.session)
+                            val onboarding = supabaseAuth.fetchProfileOnboardingStatus(event.session)
+                            if (onboarding.needsUsernameSetup) {
+                                pendingOnboardingSession = event.session.copy(
+                                    fullName = onboarding.existingDisplayName.ifBlank { event.session.fullName },
+                                    avatarUrl = onboarding.existingPhotoUrl.ifBlank { event.session.avatarUrl }
+                                )
+                            } else {
+                                val resolved = event.session.copy(
+                                    fullName = onboarding.existingDisplayName.ifBlank { event.session.fullName },
+                                    username = onboarding.existingUsername.ifBlank { event.session.username },
+                                    avatarUrl = onboarding.existingPhotoUrl.ifBlank { event.session.avatarUrl },
+                                    hasExplicitUsername = true
+                                )
+                                runCatching { sessionStore.saveSession(resolved) }
+                                runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
+                                onSupabaseAuthSuccess(resolved)
+                            }
                         }
                     }
                 }
@@ -347,6 +377,7 @@ fun AuthScreen(
                     onFailure = { err ->
                         isLoading = false
                         if (err is EmailVerificationPendingException) {
+                            otpVerificationType = "signup"
                             pendingVerifyEmail = err.email
                             otpCodeInput = ""
                             verifyOtpMessage = err.message
@@ -390,6 +421,12 @@ fun AuthScreen(
             resetStatus = null
             resetError = null
             showForgotDialog = true
+        },
+        onPasswordlessOtpClick = {
+            errorMessage = null
+            infoMessage = null
+            passwordlessEmailError = null
+            showPasswordlessEmailDialog = true
         },
         onBiometricClick = {
             val activity = context as? FragmentActivity
@@ -504,7 +541,11 @@ fun AuthScreen(
                                     style = MaterialTheme.typography.labelSmall
                                 )
                                 "invalid" -> Text(
-                                    text = "Use 3–24 letters, numbers, or underscores only.",
+                                    text = if (UserIdentityPolicy.isReservedImpersonationName(usernameInput, signUpEmailInput)) {
+                                        UserIdentityPolicy.reservedNameErrorMessage()
+                                    } else {
+                                        "Use 3–24 letters, numbers, or underscores only."
+                                    },
                                     color = Color(0xFFFFB74D),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -665,6 +706,7 @@ fun AuthScreen(
                                     showCreateAccountDialog = false
                                     when (challenge) {
                                         is SignUpChallenge.SupabaseOtp -> {
+                                            otpVerificationType = "signup"
                                             pendingVerifyEmail = challenge.email
                                             otpCodeInput = ""
                                             verifyOtpMessage = challenge.message
@@ -673,6 +715,7 @@ fun AuthScreen(
                                         }
                                         is SignUpChallenge.EmailVerificationLinkSent,
                                         is SignUpChallenge.FirebaseEmailLink -> {
+                                            otpVerificationType = "signup"
                                             pendingVerifyEmail = challenge.email
                                             otpCodeInput = ""
                                             verifyOtpMessage = SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE
@@ -746,13 +789,43 @@ fun AuthScreen(
                     verifyOtpError = "Too many failed OTP attempts. Locked for $rem."
                     return@launch
                 }
-                supabaseAuth.verifyEmailOtp(email = verifyEmailTarget, token = clean).fold(
+                supabaseAuth.verifyEmailOtp(
+                    email = verifyEmailTarget,
+                    token = clean,
+                    type = otpVerificationType
+                ).fold(
                     onSuccess = { verifiedSession ->
                         isVerifyingOtp = false
                         pendingVerifyEmail = null
                         otpCodeInput = ""
                         runCatching { securityManager.clearFailedAttempts(otpLockKey) }
-                        if (onRequireFaceVerification != null) {
+                        if (otpVerificationType == "email") {
+                            when (val check = securityManager.evaluateDeviceLogin(verifiedSession)) {
+                                is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
+                                    runCatching { supabaseAuth.signOut(verifiedSession.accessToken) }
+                                    errorMessage = check.message
+                                }
+                                else -> {
+                                    val onboarding = supabaseAuth.fetchProfileOnboardingStatus(verifiedSession)
+                                    if (onboarding.needsUsernameSetup) {
+                                        pendingOnboardingSession = verifiedSession.copy(
+                                            fullName = onboarding.existingDisplayName.ifBlank { verifiedSession.fullName },
+                                            avatarUrl = onboarding.existingPhotoUrl.ifBlank { verifiedSession.avatarUrl }
+                                        )
+                                    } else {
+                                        val resolved = verifiedSession.copy(
+                                            fullName = onboarding.existingDisplayName.ifBlank { verifiedSession.fullName },
+                                            username = onboarding.existingUsername.ifBlank { verifiedSession.username },
+                                            avatarUrl = onboarding.existingPhotoUrl.ifBlank { verifiedSession.avatarUrl },
+                                            hasExplicitUsername = true
+                                        )
+                                        runCatching { sessionStore.saveSession(resolved) }
+                                        runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
+                                        onSupabaseAuthSuccess(resolved)
+                                    }
+                                }
+                            }
+                        } else if (onRequireFaceVerification != null) {
                             onRequireFaceVerification(verifiedSession)
                         } else {
                             inlineFaceVerifySession = verifiedSession
@@ -901,7 +974,12 @@ fun AuthScreen(
                                 isResendingOtp = true
                                 verifyOtpError = null
                                 scope.launch {
-                                    supabaseAuth.resendEmailOtp(verifyEmailTarget).fold(
+                                    val resendResult = if (otpVerificationType == "email") {
+                                        supabaseAuth.sendPasswordlessOtp(verifyEmailTarget)
+                                    } else {
+                                        supabaseAuth.resendEmailOtp(verifyEmailTarget)
+                                    }
+                                    resendResult.fold(
                                         onSuccess = { msg ->
                                             isResendingOtp = false
                                             verifyOtpMessage = msg
@@ -1257,6 +1335,127 @@ fun AuthScreen(
             }
         )
     }
+
+    // Passwordless Email OTP Input Dialog ("Continue with Email Code (No Password)")
+    if (showPasswordlessEmailDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSendingPasswordlessCode) showPasswordlessEmailDialog = false
+            },
+            containerColor = GlassSurfaceElevated,
+            title = {
+                Text("Continue with Email Code", color = TextPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your email to receive a 6-digit login code. No password needed — new users are automatically created.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = passwordlessEmailInput,
+                        onValueChange = {
+                            passwordlessEmailInput = it
+                            passwordlessEmailError = null
+                        },
+                        label = { Text("Email Address") },
+                        placeholder = {
+                            Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
+                        },
+                        singleLine = true,
+                        enabled = !isSendingPasswordlessCode,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("passwordless_email_input")
+                    )
+                    if (!passwordlessEmailError.isNullOrBlank()) {
+                        Text(
+                            text = passwordlessEmailError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFF6B8A)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSendingPasswordlessCode,
+                    modifier = Modifier.testTag("send_passwordless_code_button"),
+                    onClick = {
+                        isSendingPasswordlessCode = true
+                        passwordlessEmailError = null
+                        scope.launch {
+                            supabaseAuth.sendPasswordlessOtp(passwordlessEmailInput).fold(
+                                onSuccess = { msg ->
+                                    isSendingPasswordlessCode = false
+                                    val clean = passwordlessEmailInput.trim().lowercase()
+                                    showPasswordlessEmailDialog = false
+                                    otpVerificationType = "email"
+                                    pendingVerifyEmail = clean
+                                    otpCodeInput = ""
+                                    verifyOtpMessage = msg
+                                    verifyOtpError = null
+                                    resendCooldownSec = 60
+                                },
+                                onFailure = { err ->
+                                    isSendingPasswordlessCode = false
+                                    passwordlessEmailError = err.localizedMessage ?: "Enter a valid email address."
+                                }
+                            )
+                        }
+                    }
+                ) {
+                    if (isSendingPasswordlessCode) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonCyan
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sending...", color = NeonCyan)
+                        }
+                    } else {
+                        Text("Send 6-Digit Code", color = NeonMint, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSendingPasswordlessCode,
+                    onClick = { showPasswordlessEmailDialog = false }
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Smart Profile Setup onboarding dialog for passwordless Email OTP / Google users without username
+    val onboardingTarget = pendingOnboardingSession
+    if (onboardingTarget != null) {
+        CompleteProfileOnboardingDialog(
+            session = onboardingTarget,
+            onCompleted = { updatedSession ->
+                pendingOnboardingSession = null
+                scope.launch {
+                    runCatching { sessionStore.saveSession(updatedSession) }
+                    onSupabaseAuthSuccess(updatedSession)
+                }
+            },
+            onCancel = {
+                pendingOnboardingSession = null
+                scope.launch {
+                    runCatching { supabaseAuth.signOut(onboardingTarget.accessToken) }
+                    runCatching { sessionStore.clearSession() }
+                }
+            }
+        )
+    }
 }
 
 @Suppress("UNUSED_PARAMETER")
@@ -1268,6 +1467,7 @@ fun XfloxAuthScreen(
     onLoginClick: (email: String, password: String) -> Unit,
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
+    onPasswordlessOtpClick: () -> Unit = {},
     onBiometricClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
@@ -1281,6 +1481,7 @@ fun XfloxAuthScreen(
         onBiometricClick = onBiometricClick,
         onCreateAccountClick = onCreateAccountClick,
         onForgotPasswordClick = onForgotPasswordClick,
+        onPasswordlessOtpClick = onPasswordlessOtpClick,
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
         errorMessage = errorMessage,

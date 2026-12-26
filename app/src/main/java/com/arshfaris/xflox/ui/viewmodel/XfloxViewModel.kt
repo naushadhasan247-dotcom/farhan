@@ -43,6 +43,7 @@ import com.arshfaris.xflox.model.SupportChatMessage
 import com.arshfaris.xflox.model.SupportThreadSummary
 import com.arshfaris.xflox.model.SupportTicket
 import com.arshfaris.xflox.model.UserAppPreferences
+import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.VaultRecoveryPayload
 import com.arshfaris.xflox.model.XaiChatMessage
@@ -187,6 +188,21 @@ class XfloxViewModel(
 
     val userFollowerCounts: StateFlow<Map<String, Int>> =
         supabaseRealtime?.followerCountsMapFlow ?: MutableStateFlow(emptyMap<String, Int>()).asStateFlow()
+
+    val typingPeers: StateFlow<Map<String, Long>> =
+        supabaseRealtime?.typingPeersFlow ?: MutableStateFlow<Map<String, Long>>(emptyMap()).asStateFlow()
+
+    val activeDevices: StateFlow<List<com.arshfaris.xflox.data.ActiveDeviceSession>> =
+        supabaseRealtime?.activeDevicesFlow ?: MutableStateFlow<List<com.arshfaris.xflox.data.ActiveDeviceSession>>(emptyList()).asStateFlow()
+
+    val currentDeviceRevoked: StateFlow<Boolean> =
+        supabaseRealtime?.currentDeviceRevokedFlow ?: MutableStateFlow(false).asStateFlow()
+
+    val currentDeviceInfo: com.arshfaris.xflox.security.DeviceFingerprintInfo? =
+        appContext?.let { com.arshfaris.xflox.security.DeviceFingerprintGenerator.currentDeviceInfo(it) }
+
+    val currentDeviceId: String
+        get() = currentDeviceInfo?.deviceId.orEmpty()
 
     private val _followerCountUpdatingUids = MutableStateFlow<Set<String>>(emptySet())
     val followerCountUpdatingUids: StateFlow<Set<String>> = _followerCountUpdatingUids.asStateFlow()
@@ -527,6 +543,23 @@ class XfloxViewModel(
                 AppConfig.isStrictStoreAdmin(sessionEmail)
             )
 
+    val founderProfile: StateFlow<UserProfile?> =
+        users
+            .map { list ->
+                list.firstOrNull { AppConfig.isFounderAdminEmail(it.email) }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val founderFollowingUids: StateFlow<Set<String>> =
+        founderProfile
+            .map { it?.uid.orEmpty() }
+            .distinctUntilChanged()
+            .flatMapLatest { founderUid ->
+                if (founderUid.isBlank()) flowOf(emptySet())
+                else observeFollowingForUser(founderUid).catch { emit(emptySet()) }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     val supportTickets: StateFlow<List<SupportTicket>> =
         repository.observeUserSupportTickets(currentUserId).catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -655,9 +688,32 @@ class XfloxViewModel(
             photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
         )
         supabaseRealtime?.let { sb ->
+            val dev = currentDeviceInfo
+            val initialGhost = AppConfig.isFounderAdminEmail(sessionEmail) && preferences.value.ownerGhostModeEnabled
+            com.arshfaris.xflox.data.AppPresenceTracker.setGhostMode(initialGhost)
             com.arshfaris.xflox.data.AppPresenceTracker.bind(currentUserId) { uid, online ->
                 sb.updatePresence(uid, online)
             }
+            if (dev != null) {
+                viewModelScope.launch {
+                    delay(450L)
+                    sb.registerCurrentDevice(
+                        userId = currentUserId,
+                        deviceId = dev.deviceId,
+                        modelName = dev.deviceName,
+                        manufacturer = android.os.Build.MANUFACTURER.orEmpty()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            preferences
+                .map { it.ownerGhostModeEnabled }
+                .distinctUntilChanged()
+                .collect { ghost ->
+                    val effective = ghost && AppConfig.isFounderAdminEmail(sessionEmail)
+                    com.arshfaris.xflox.data.AppPresenceTracker.setGhostMode(effective)
+                }
         }
         viewModelScope.launch {
             if (firebaseUser != null) {
@@ -1096,6 +1152,12 @@ class XfloxViewModel(
             _usernameCheckStatus.value = UsernameCheckStatus.Invalid("Min 3 characters (letters, numbers, . or _)")
             return
         }
+        if (UserIdentityPolicy.isReservedImpersonationName(normalized, sessionEmail)) {
+            _usernameCheckStatus.value = UsernameCheckStatus.Invalid(
+                "Reserved usernames containing Xflox, Admin, Owner, or Founder cannot be claimed."
+            )
+            return
+        }
         if (normalized == currentNormalized) {
             _usernameCheckStatus.value = UsernameCheckStatus.Available
             return
@@ -1147,6 +1209,12 @@ class XfloxViewModel(
             val msg = "Username must be at least 3 characters"
             _statusMessage.value = msg
             onError(msg)
+            onFinally()
+            return
+        }
+        UserIdentityPolicy.validatePublicNameOrUsername(displayName, normalized, sessionEmail)?.let { err ->
+            _statusMessage.value = err
+            onError(err)
             onFinally()
             return
         }
@@ -1870,6 +1938,64 @@ class XfloxViewModel(
     fun setWristFlickPrivateRevealEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesStore.setWristFlickPrivateRevealEnabled(enabled)
+        }
+    }
+
+    fun setOwnerGhostModeEnabled(enabled: Boolean) {
+        if (!AppConfig.isFounderAdminEmail(sessionEmail)) return
+        viewModelScope.launch {
+            preferencesStore.setOwnerGhostModeEnabled(enabled)
+            com.arshfaris.xflox.data.AppPresenceTracker.setGhostMode(enabled)
+            _statusMessage.value = if (enabled) {
+                "Ghost / Stealth Mode enabled — Online & Seen receipts hidden"
+            } else {
+                "Ghost / Stealth Mode disabled — Live presence active"
+            }
+        }
+    }
+
+    fun sendTypingIndicator(peerUid: String, isTyping: Boolean) {
+        if (peerUid.isBlank() || peerUid == currentUserId) return
+        if (AppConfig.isFounderAdminEmail(sessionEmail) && preferences.value.ownerGhostModeEnabled) return
+        supabaseRealtime?.sendTypingBroadcast(peerUid, isTyping)
+    }
+
+    fun markChatReadIfAllowed(peerUid: String) {
+        if (peerUid.isBlank() || peerUid == currentUserId) return
+        if (AppConfig.isFounderAdminEmail(sessionEmail) && preferences.value.ownerGhostModeEnabled) {
+            return
+        }
+        val chatId = computeChatId(currentUserId, peerUid)
+        viewModelScope.launch {
+            supabaseRealtime?.markChatMessagesRead(
+                chatId = chatId,
+                readerUid = currentUserId,
+                senderUid = peerUid
+            )
+        }
+    }
+
+    fun refreshActiveDevices() {
+        viewModelScope.launch {
+            supabaseRealtime?.fetchActiveDevices(currentUserId)
+        }
+    }
+
+    fun logoutRemoteDevice(deviceId: String) {
+        viewModelScope.launch {
+            supabaseRealtime?.logoutDevice(currentUserId, deviceId)
+                ?.onSuccess { _statusMessage.value = "Device logged out remotely" }
+                ?.onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to log out device" }
+        }
+    }
+
+    fun logoutAllOtherDevices() {
+        val devId = currentDeviceId
+        if (devId.isBlank()) return
+        viewModelScope.launch {
+            supabaseRealtime?.logoutAllOtherDevices(currentUserId, devId)
+                ?.onSuccess { _statusMessage.value = "Logged out from all other devices" }
+                ?.onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to log out other devices" }
         }
     }
 

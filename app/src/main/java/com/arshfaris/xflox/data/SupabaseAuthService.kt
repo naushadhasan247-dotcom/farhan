@@ -31,11 +31,19 @@ data class SupabaseSession(
     val emailConfirmed: Boolean = true,
     val expiresAtEpochSec: Long = 0L,
     val provider: String = "email",
-    val faceVerified: Boolean = false
+    val faceVerified: Boolean = false,
+    val hasExplicitUsername: Boolean = true
 ) {
     fun isExpiredOrNearExpiry(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Boolean =
         expiresAtEpochSec > 0L && nowEpochSec >= (expiresAtEpochSec - 90L)
 }
+
+data class ProfileOnboardingStatus(
+    val needsUsernameSetup: Boolean,
+    val existingDisplayName: String = "",
+    val existingUsername: String = "",
+    val existingPhotoUrl: String = ""
+)
 
 /**
  * Mirrors Supabase JS `onAuthStateChange` events for Android deep links and session updates.
@@ -427,7 +435,11 @@ class SupabaseAuthService {
                 val fullName = meta?.optString("full_name")?.takeIf { it.isNotBlank() }
                     ?: meta?.optString("name")?.takeIf { it.isNotBlank() }
                     ?: email.substringBefore("@")
-                val username = meta?.optString("username")?.takeIf { it.isNotBlank() }
+                val explicitUsername = meta?.optString("username")
+                    ?.takeUnless { it.equals("null", ignoreCase = true) }
+                    ?.let { sanitizeUsername(it) }
+                    ?.takeIf { it.isNotBlank() }
+                val username = explicitUsername
                     ?: fullName.lowercase().replace(Regex("[^a-z0-9]"), "").take(14)
                         .ifBlank { email.substringBefore("@") }
                 val avatarUrl = meta?.optString("avatar_url")?.takeIf { it.isNotBlank() }
@@ -448,7 +460,8 @@ class SupabaseAuthService {
                         emailConfirmed = confirmedAt.isNotBlank() || provider == "google",
                         expiresAtEpochSec = expiresAtEpochSec,
                         provider = provider,
-                        faceVerified = faceVerified
+                        faceVerified = faceVerified,
+                        hasExplicitUsername = explicitUsername != null
                     )
                 )
             }
@@ -477,6 +490,14 @@ class SupabaseAuthService {
             require(cleanName.isNotBlank()) { "Please enter your full name." }
             require(cleanUsername.length >= 3) { "Username must be at least 3 characters." }
             require(password.length >= 6) { "Password must be at least 6 characters." }
+            val reservedErr = com.arshfaris.xflox.model.UserIdentityPolicy.validatePublicNameOrUsername(
+                displayName = cleanName,
+                rawUsername = cleanUsername,
+                email = cleanEmail
+            )
+            if (reservedErr != null) {
+                return@withContext Result.failure(IllegalArgumentException(reservedErr))
+            }
 
             if (!AppConfig.isSupabaseConfigured()) {
                 return@withContext Result.failure(
@@ -524,16 +545,81 @@ class SupabaseAuthService {
         }
     }
 
+    suspend fun lookupEmailByUsername(username: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val cleanUsername = sanitizeUsername(username)
+            require(cleanUsername.length >= 3) { "Please enter a valid username or email address." }
+            if (!AppConfig.isSupabaseConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase Auth is not configured yet.")
+                )
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+
+            // 1. Primary secure RPC lookup (works even under strict RLS when unauthenticated)
+            val rpcBody = JSONObject().apply {
+                put("p_username", cleanUsername)
+            }
+            val rpcRequest = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/lookup_email_by_username")
+                .post(rpcBody.toString().toRequestBody(jsonMediaType))
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "application/json")
+                .build()
+            client.newCall(rpcRequest).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string().orEmpty().trim()
+                        .removeSurrounding("\"")
+                        .trim()
+                    if (raw.contains("@") && !raw.equals("null", ignoreCase = true)) {
+                        return@withContext Result.success(raw.lowercase())
+                    }
+                }
+            }
+
+            // 2. Fallback REST query against profiles table
+            val encodedHandle = URLEncoder.encode(cleanUsername, "UTF-8")
+            val restRequest = Request.Builder()
+                .url("$baseUrl/rest/v1/profiles?username=eq.$encodedHandle&select=email&limit=1")
+                .get()
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Accept", "application/json")
+                .build()
+            client.newCall(restRequest).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+                    if (arr.length() > 0) {
+                        val found = arr.getJSONObject(0).optString("email").trim().lowercase()
+                        if (found.contains("@")) {
+                            return@withContext Result.success(found)
+                        }
+                    }
+                }
+            }
+
+            Result.failure(
+                IllegalStateException("No account found for @$cleanUsername. Try signing in with your email address.")
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
     /**
      * Equivalent to `supabase.auth.signInWithPassword({ email, password })`.
+     * Accepts either a registered Email OR `@username` (resolved to email via Supabase).
      * Rejects unverified accounts with [EmailVerificationPendingException].
      */
     suspend fun signInWithPassword(
-        email: String,
+        emailOrUsername: String,
         password: String
     ): Result<AuthLoginOutcome> = withContext(Dispatchers.IO) {
         try {
-            val cleanEmail = validateRealEmail(email)
+            val trimmed = emailOrUsername.trim()
+            require(trimmed.isNotBlank()) { "Please enter your email or username." }
             require(password.isNotBlank()) { "Please enter your password." }
 
             if (!AppConfig.isSupabaseConfigured()) {
@@ -542,6 +628,15 @@ class SupabaseAuthService {
                         "Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets."
                     )
                 )
+            }
+
+            val looksLikeEmail = trimmed.contains("@") && trimmed.substringAfter("@").contains(".")
+            val cleanEmail = if (looksLikeEmail) {
+                validateRealEmail(trimmed)
+            } else {
+                lookupEmailByUsername(trimmed).getOrElse { err ->
+                    return@withContext Result.failure(err)
+                }
             }
 
             val bodyJson = JSONObject().apply {
@@ -800,6 +895,47 @@ class SupabaseAuthService {
     }
 
     /**
+     * Passwordless Email OTP (`Continue with Email Code (No Password)`):
+     * sends a 6-digit code and automatically creates the user if they don't exist yet.
+     */
+    suspend fun sendPasswordlessOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!AppConfig.isSupabaseConfigured()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Supabase Auth is not configured yet.")
+                )
+            }
+            val cleanEmail = validateRealEmail(email)
+            val bodyJson = JSONObject().apply {
+                put("email", cleanEmail)
+                put("create_user", true)
+            }
+            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+            val request = Request.Builder()
+                .url("$baseUrl/auth/v1/otp")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val msg = humanizeAuthError(
+                        parseSupabaseError(raw, "Could not send login code (${response.code})")
+                    )
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                Result.success("A 6-digit login code has been sent to $cleanEmail. Enter it below to continue.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
+    /**
      * Resends the signup 6-digit OTP code via `/auth/v1/resend` and falls back to `/auth/v1/otp`
      * if the resend endpoint rejects the request (e.g. account already confirmed).
      */
@@ -1034,6 +1170,147 @@ class SupabaseAuthService {
         }.getOrDefault(false)
     }
 
+    suspend fun fetchProfileOnboardingStatus(session: SupabaseSession): ProfileOnboardingStatus =
+        withContext(Dispatchers.IO) {
+            if (!AppConfig.isSupabaseConfigured() || session.accessToken.isBlank() || session.userId.isBlank()) {
+                return@withContext ProfileOnboardingStatus(
+                    needsUsernameSetup = false,
+                    existingDisplayName = session.fullName,
+                    existingUsername = session.username,
+                    existingPhotoUrl = session.avatarUrl
+                )
+            }
+            return@withContext runCatching {
+                val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+                val encodedUid = URLEncoder.encode(session.userId.trim(), "UTF-8")
+                val request = Request.Builder()
+                    .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid&select=id,username,display_name,photo_url&limit=1")
+                    .get()
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Accept", "application/json")
+                    .build()
+                client.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@use ProfileOnboardingStatus(
+                            needsUsernameSetup = false,
+                            existingDisplayName = session.fullName,
+                            existingUsername = session.username,
+                            existingPhotoUrl = session.avatarUrl
+                        )
+                    }
+                    val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+                    if (arr.length() == 0) {
+                        return@use ProfileOnboardingStatus(
+                            needsUsernameSetup = !session.hasExplicitUsername,
+                            existingDisplayName = session.fullName,
+                            existingUsername = "",
+                            existingPhotoUrl = session.avatarUrl
+                        )
+                    }
+                    val row = arr.getJSONObject(0)
+                    val rowUsername = row.optString("username").takeUnless { it.equals("null", true) }.orEmpty().trim()
+                    val rowDisplayName = row.optString("display_name").takeUnless { it.equals("null", true) }.orEmpty().trim()
+                    val rowPhotoUrl = row.optString("photo_url").takeUnless { it.equals("null", true) }.orEmpty().trim()
+                    ProfileOnboardingStatus(
+                        needsUsernameSetup = rowUsername.isBlank() && !session.hasExplicitUsername,
+                        existingDisplayName = rowDisplayName.ifBlank { session.fullName },
+                        existingUsername = rowUsername,
+                        existingPhotoUrl = rowPhotoUrl.ifBlank { session.avatarUrl }
+                    )
+                }
+            }.getOrElse {
+                ProfileOnboardingStatus(
+                    needsUsernameSetup = false,
+                    existingDisplayName = session.fullName,
+                    existingUsername = session.username,
+                    existingPhotoUrl = session.avatarUrl
+                )
+            }
+        }
+
+    suspend fun completeProfileOnboarding(
+        session: SupabaseSession,
+        displayName: String,
+        rawUsername: String,
+        photoUrl: String = session.avatarUrl
+    ): Result<SupabaseSession> = withContext(Dispatchers.IO) {
+        try {
+            val cleanName = displayName.trim().ifBlank { session.fullName.ifBlank { session.email.substringBefore("@") } }
+            val cleanUsername = sanitizeUsername(rawUsername)
+            require(cleanUsername.length >= 3) { "Username must be at least 3 characters." }
+            val reservedErr = com.arshfaris.xflox.model.UserIdentityPolicy.validatePublicNameOrUsername(
+                displayName = cleanName,
+                rawUsername = cleanUsername,
+                email = session.email
+            )
+            if (reservedErr != null) {
+                return@withContext Result.failure(IllegalArgumentException(reservedErr))
+            }
+
+            if (AppConfig.isSupabaseConfigured() && session.accessToken.isNotBlank()) {
+                val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
+                val metaBody = JSONObject().apply {
+                    put("data", JSONObject().apply {
+                        put("full_name", cleanName)
+                        put("username", cleanUsername)
+                        if (photoUrl.isNotBlank()) put("avatar_url", photoUrl)
+                    })
+                }
+                val metaReq = Request.Builder()
+                    .url("$baseUrl/auth/v1/user")
+                    .put(metaBody.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+                runCatching { client.newCall(metaReq).execute().close() }
+
+                val encodedUid = URLEncoder.encode(session.userId.trim(), "UTF-8")
+                val xfId = "XF-${kotlin.math.abs(session.userId.hashCode()) % 9000 + 1000}"
+                val upsertBody = JSONObject().apply {
+                    put("id", session.userId)
+                    put("email", session.email)
+                    put("display_name", cleanName)
+                    put("username", cleanUsername)
+                    put("xf_id", xfId)
+                    put("short_code", xfId)
+                    put("photo_url", photoUrl)
+                    put("face_verified", session.faceVerified)
+                    put("updated_at", System.currentTimeMillis())
+                }
+                val upsertReq = Request.Builder()
+                    .url("$baseUrl/rest/v1/profiles?on_conflict=id")
+                    .post(upsertBody.toString().toRequestBody(jsonMediaType))
+                    .addHeader("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Authorization", "Bearer ${session.accessToken}")
+                    .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+                    .addHeader("Content-Type", "application/json")
+                    .build()
+                client.newCall(upsertReq).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        val msg = humanizeAuthError(parseSupabaseError(raw, "Could not save profile (${resp.code})"))
+                        return@withContext Result.failure(IllegalStateException(msg))
+                    }
+                }
+            }
+
+            Result.success(
+                session.copy(
+                    fullName = cleanName,
+                    username = cleanUsername,
+                    avatarUrl = photoUrl,
+                    hasExplicitUsername = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(humanizeAuthError(e.localizedMessage.orEmpty())))
+        }
+    }
+
     suspend fun syncUserProfileToSupabase(
         session: SupabaseSession,
         bio: String = "",
@@ -1196,7 +1473,8 @@ class SupabaseAuthService {
             emailConfirmed = emailConfirmed,
             expiresAtEpochSec = expiresAt,
             provider = provider,
-            faceVerified = faceVerified
+            faceVerified = faceVerified,
+            hasExplicitUsername = explicitUsername != null
         )
     }
 

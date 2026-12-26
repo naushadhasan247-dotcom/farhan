@@ -64,6 +64,11 @@ val UserProfile.isVipActive: Boolean
 
 fun String.cleanDisplayUsername(): String = trim().removePrefix("@")
 
+fun String.formatAtUsername(): String {
+    val clean = cleanDisplayUsername()
+    return if (clean.isBlank()) "" else "@$clean"
+}
+
 val UserProfile.cleanHandle: String
     get() = handle.cleanDisplayUsername()
 
@@ -178,6 +183,52 @@ object UserIdentityPolicy {
             else -> 6
         }
     }
+
+    val RESERVED_NAME_KEYWORDS = listOf("xflox", "admin", "owner", "founder")
+
+    fun isReservedImpersonationName(rawName: String, userEmail: String = ""): Boolean {
+        if (com.arshfaris.xflox.config.AppConfig.isFounderAdminEmail(userEmail)) return false
+        val normalized = rawName.trim().removePrefix("@").lowercase()
+        if (normalized.isBlank()) return false
+        val compact = normalized.replace(Regex("[^a-z0-9]"), "")
+        return RESERVED_NAME_KEYWORDS.any { keyword ->
+            normalized == keyword || compact.contains(keyword)
+        }
+    }
+
+    fun reservedNameErrorMessage(): String =
+        "Reserved names containing Xflox, Admin, Owner, or Founder are restricted to the official creator."
+
+    fun validatePublicNameOrUsername(
+        displayName: String,
+        rawUsername: String,
+        email: String = ""
+    ): String? {
+        if (isReservedImpersonationName(rawUsername, email)) {
+            return "Reserved usernames containing Xflox, Admin, Owner, or Founder are restricted to the official creator."
+        }
+        if (isReservedImpersonationName(displayName, email)) {
+            return "Reserved display names containing Xflox, Admin, Owner, or Founder are restricted to the official creator."
+        }
+        return null
+    }
+}
+
+fun suggestUsernameVariants(rawUsername: String): List<String> {
+    val sanitized = UserIdentityPolicy.sanitizeUsername(rawUsername)
+        .replace(".", "_")
+        .ifBlank { "member" }
+    val safeBase = if (UserIdentityPolicy.isReservedImpersonationName(sanitized)) {
+        "member"
+    } else {
+        sanitized.take(16)
+    }.ifBlank { "member" }
+    return listOf(
+        "@${safeBase}_01",
+        "@${safeBase}_24",
+        "@${safeBase}_x",
+        "@hey_$safeBase"
+    ).distinct()
 }
 
 data class UsernameQuotaStatus(
@@ -500,7 +551,8 @@ data class UserAppPreferences(
     val faceSnapshotPath: String = "",
     val stealthPrivateChatsEnabled: Boolean = true,
     val flatTableAutoHideEnabled: Boolean = true,
-    val wristFlickPrivateRevealEnabled: Boolean = true
+    val wristFlickPrivateRevealEnabled: Boolean = true,
+    val ownerGhostModeEnabled: Boolean = false
 )
 
 enum class FollowStatus {

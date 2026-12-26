@@ -142,7 +142,19 @@ class SupabaseRealtimeService(private val context: Context) {
     private val _myAppsFlow = MutableStateFlow<List<MyAppListing>>(emptyList())
     val myAppsFlow: StateFlow<List<MyAppListing>> = _myAppsFlow.asStateFlow()
 
+    private val _typingPeersFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val typingPeersFlow: StateFlow<Map<String, Long>> = _typingPeersFlow.asStateFlow()
+
+    private val _activeDevicesFlow = MutableStateFlow<List<ActiveDeviceSession>>(emptyList())
+    val activeDevicesFlow: StateFlow<List<ActiveDeviceSession>> = _activeDevicesFlow.asStateFlow()
+
+    private val _currentDeviceRevokedFlow = MutableStateFlow(false)
+    val currentDeviceRevokedFlow: StateFlow<Boolean> = _currentDeviceRevokedFlow.asStateFlow()
+
     private val _chatMessageUpdates = MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    @Volatile
+    private var currentDeviceId: String = ""
 
     private var heartbeatJob: kotlinx.coroutines.Job? = null
     private var reconnectJob: kotlinx.coroutines.Job? = null
@@ -374,7 +386,7 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun sendPhoenixJoin(ws: WebSocket) {
         val token = currentAccessToken.ifBlank { AppConfig.SUPABASE_ANON_KEY }
         val changes = JSONArray().apply {
-            listOf("profiles", "follows", "blocks", "messages", "notifications", "posts", "reels", "stories", "my_apps").forEach { table ->
+            listOf("profiles", "follows", "blocks", "messages", "notifications", "posts", "reels", "stories", "my_apps", "user_devices").forEach { table ->
                 put(
                     JSONObject().apply {
                         put("event", "*")
@@ -391,7 +403,18 @@ class SupabaseRealtimeService(private val context: Context) {
             put(
                 "payload",
                 JSONObject().apply {
-                    put("config", JSONObject().apply { put("postgres_changes", changes) })
+                    put(
+                        "config",
+                        JSONObject().apply {
+                            put("postgres_changes", changes)
+                            put(
+                                "broadcast",
+                                JSONObject().apply {
+                                    put("self", false)
+                                }
+                            )
+                        }
+                    )
                     put("access_token", token)
                 }
             )
@@ -427,7 +450,28 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun handleRealtimeMessage(raw: String) {
         runCatching {
             val root = JSONObject(raw)
-            if (root.optString("event") != "postgres_changes") return
+            val topEvent = root.optString("event")
+            if (topEvent == "broadcast") {
+                val outerPayload = root.optJSONObject("payload") ?: return
+                if (outerPayload.optString("event") == "typing") {
+                    val inner = outerPayload.optJSONObject("payload") ?: return
+                    val senderId = inner.optString("sender_id")
+                    val targetId = inner.optString("target_id")
+                    val isTyping = inner.optBoolean("is_typing", false)
+                    val myUid = currentUserId
+                    if (myUid.isNotBlank() && targetId == myUid && senderId.isNotBlank()) {
+                        val updated = _typingPeersFlow.value.toMutableMap()
+                        if (isTyping) {
+                            updated[senderId] = System.currentTimeMillis() + 5_000L
+                        } else {
+                            updated.remove(senderId)
+                        }
+                        _typingPeersFlow.value = updated
+                    }
+                }
+                return
+            }
+            if (topEvent != "postgres_changes") return
             val data = root.optJSONObject("payload")?.optJSONObject("data") ?: return
             val table = data.optString("table")
             val eventType = data.optString("type").uppercase()
@@ -532,6 +576,19 @@ class SupabaseRealtimeService(private val context: Context) {
                 "reels" -> scope.launch { fetchReels() }
                 "stories" -> scope.launch { fetchStories() }
                 "my_apps" -> scope.launch { fetchMyApps() }
+                "user_devices" -> {
+                    val userId = record?.optString("user_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("user_id").orEmpty() }
+                    val devId = record?.optString("device_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("device_id").orEmpty() }
+                    if (userId == myUid && myUid.isNotBlank()) {
+                        val isActiveNow = record?.optBoolean("is_active", true) ?: false
+                        if (devId.isNotBlank() && devId == currentDeviceId && (!isActiveNow || eventType == "DELETE")) {
+                            _currentDeviceRevokedFlow.value = true
+                        }
+                        scope.launch { fetchActiveDevices(myUid) }
+                    }
+                }
             }
         }
     }
@@ -1928,4 +1985,196 @@ class SupabaseRealtimeService(private val context: Context) {
         createdAt = obj.optLong("created_at", 0L),
         expiresAt = obj.optLong("expires_at", 0L)
     )
+
+    // =========================================================================
+    // TYPING INDICATOR, READ RECEIPTS & ACTIVE DEVICES REMOTE LOGOUT
+    // =========================================================================
+
+    fun sendTypingBroadcast(targetUid: String, isTyping: Boolean) {
+        val myUid = currentUserId.trim()
+        val ws = webSocket ?: return
+        if (myUid.isBlank() || targetUid.isBlank()) return
+        val msg = JSONObject().apply {
+            put("topic", "realtime:xflox_public")
+            put("event", "broadcast")
+            put("ref", refCounter.getAndIncrement().toString())
+            put(
+                "payload",
+                JSONObject().apply {
+                    put("type", "broadcast")
+                    put("event", "typing")
+                    put(
+                        "payload",
+                        JSONObject().apply {
+                            put("sender_id", myUid)
+                            put("target_id", targetUid.trim())
+                            put("is_typing", isTyping)
+                            put("sent_at", System.currentTimeMillis())
+                        }
+                    )
+                }
+            )
+        }
+        runCatching { ws.send(msg.toString()) }
+    }
+
+    suspend fun markChatMessagesRead(chatId: String, readerUid: String, senderUid: String): Result<Unit> {
+        if (chatId.isBlank() || readerUid.isBlank() || senderUid.isBlank()) return Result.success(Unit)
+        return executeRest(
+            pathAndQuery = "messages?chat_id=eq.${enc(chatId)}&sender_id=eq.${enc(senderUid)}&receiver_id=eq.${enc(readerUid)}&is_read=eq.false",
+            method = "PATCH",
+            bodyJson = JSONObject().put("is_read", true).toString(),
+            prefer = "return=minimal"
+        ).map { }
+    }
+
+    suspend fun fetchUnreadMessageCountWithToken(userId: String, accessToken: String): Int =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured() || userId.isBlank() || accessToken.isBlank()) return@withContext 0
+            try {
+                val req = Request.Builder()
+                    .url("${baseRestUrl()}/messages?select=id&receiver_id=eq.${enc(userId)}&is_read=eq.false&limit=100")
+                    .header("apikey", AppConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext 0
+                    val raw = resp.body?.string().orEmpty()
+                    val arr = JSONArray(raw.trim().ifBlank { "[]" })
+                    arr.length()
+                }
+            } catch (_: Exception) {
+                0
+            }
+        }
+
+    suspend fun registerCurrentDevice(
+        userId: String,
+        deviceId: String,
+        modelName: String,
+        manufacturer: String
+    ): Result<Unit> {
+        val cleanUid = userId.trim()
+        val cleanDev = deviceId.trim()
+        if (cleanUid.isBlank() || cleanDev.isBlank()) return Result.success(Unit)
+        currentDeviceId = cleanDev
+        _currentDeviceRevokedFlow.value = false
+        val nowMs = System.currentTimeMillis()
+        val body = JSONObject().apply {
+            put("id", "${cleanUid}_$cleanDev")
+            put("user_id", cleanUid)
+            put("device_id", cleanDev)
+            put("model_name", modelName.trim().ifBlank { "Android Device" })
+            put("manufacturer", manufacturer.trim())
+            put("last_login_at", nowMs)
+            put("is_active", true)
+            put("updated_at", nowMs)
+        }
+        return executeRest(
+            pathAndQuery = "user_devices",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchActiveDevices(cleanUid)
+        }
+    }
+
+    suspend fun fetchActiveDevices(userId: String): Result<List<ActiveDeviceSession>> {
+        val cleanUid = userId.trim().ifBlank { currentUserId }
+        if (cleanUid.isBlank()) return Result.success(emptyList())
+        return executeRest(
+            "user_devices?user_id=eq.${enc(cleanUid)}&is_active=eq.true&order=last_login_at.desc&limit=30"
+        ).mapCatching { raw ->
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val devId = obj.text("device_id")
+                    if (devId.isBlank()) continue
+                    add(
+                        ActiveDeviceSession(
+                            deviceId = devId,
+                            modelName = obj.text("model_name").ifBlank { "Android Phone" },
+                            manufacturer = obj.text("manufacturer"),
+                            lastLoginAt = parseTimestampMillis(obj.opt("last_login_at")),
+                            isActive = obj.optBoolean("is_active", true)
+                        )
+                    )
+                }
+            }
+            if (cleanUid == currentUserId) {
+                _activeDevicesFlow.value = list
+                if (currentDeviceId.isNotBlank() && list.isNotEmpty() && list.none { it.deviceId == currentDeviceId }) {
+                    // Check explicitly whether current device was marked inactive
+                    checkCurrentDeviceRevoked(cleanUid, currentDeviceId)
+                }
+            }
+            list
+        }
+    }
+
+    suspend fun checkCurrentDeviceRevoked(userId: String, deviceId: String): Boolean {
+        val cleanUid = userId.trim().ifBlank { currentUserId }
+        val cleanDev = deviceId.trim().ifBlank { currentDeviceId }
+        if (cleanUid.isBlank() || cleanDev.isBlank()) return false
+        val raw = executeRest(
+            "user_devices?user_id=eq.${enc(cleanUid)}&device_id=eq.${enc(cleanDev)}&select=is_active&limit=1"
+        ).getOrNull() ?: return false
+        return runCatching {
+            val arr = JSONArray(raw.trim().ifBlank { "[]" })
+            if (arr.length() > 0 && !arr.getJSONObject(0).optBoolean("is_active", true)) {
+                _currentDeviceRevokedFlow.value = true
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    suspend fun logoutDevice(userId: String, deviceId: String): Result<Unit> {
+        val cleanUid = userId.trim().ifBlank { currentUserId }
+        val cleanDev = deviceId.trim()
+        if (cleanUid.isBlank() || cleanDev.isBlank()) return Result.success(Unit)
+        val body = JSONObject().apply {
+            put("is_active", false)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "user_devices?user_id=eq.${enc(cleanUid)}&device_id=eq.${enc(cleanDev)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            _activeDevicesFlow.value = _activeDevicesFlow.value.filterNot { it.deviceId == cleanDev }
+        }
+    }
+
+    suspend fun logoutAllOtherDevices(userId: String, currentDevId: String): Result<Unit> {
+        val cleanUid = userId.trim().ifBlank { currentUserId }
+        val cleanDev = currentDevId.trim().ifBlank { currentDeviceId }
+        if (cleanUid.isBlank() || cleanDev.isBlank()) return Result.success(Unit)
+        val body = JSONObject().apply {
+            put("is_active", false)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return executeRest(
+            pathAndQuery = "user_devices?user_id=eq.${enc(cleanUid)}&device_id=neq.${enc(cleanDev)}",
+            method = "PATCH",
+            bodyJson = body.toString(),
+            prefer = "return=minimal"
+        ).map {
+            _activeDevicesFlow.value = _activeDevicesFlow.value.filter { it.deviceId == cleanDev }
+        }
+    }
 }
+
+data class ActiveDeviceSession(
+    val deviceId: String = "",
+    val modelName: String = "",
+    val manufacturer: String = "",
+    val lastLoginAt: Long = 0L,
+    val isActive: Boolean = true
+)

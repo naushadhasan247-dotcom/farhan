@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.arshfaris.vvziwp"
+    applicationId = "com.arshfaris.xflox"
     minSdk = 24
     targetSdk = 36
     versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 1
