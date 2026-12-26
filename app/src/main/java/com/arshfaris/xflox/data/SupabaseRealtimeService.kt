@@ -626,7 +626,7 @@ class SupabaseRealtimeService(private val context: Context) {
         val pattern = "*${cleaned.replace("*", "").replace("%", "")}*"
         val safeEnc = enc(pattern)
         val res = executeRest(
-            "profiles?select=*&or=(username.ilike.$safeEnc,display_name.ilike.$safeEnc)&order=updated_at.desc&limit=$limit"
+            "profiles?select=*&or=(username.ilike.$safeEnc,display_name.ilike.$safeEnc,xf_id.ilike.$safeEnc,short_code.ilike.$safeEnc)&order=updated_at.desc&limit=$limit"
         )
         return res.mapCatching { raw ->
             val arr = JSONArray(raw)
@@ -1268,7 +1268,7 @@ class SupabaseRealtimeService(private val context: Context) {
             email = obj.text("email"),
             photoUrl = resolvedPhoto,
             bio = obj.text("bio"),
-            shortCode = obj.text("short_code").ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
+            shortCode = obj.text("xf_id").ifBlank { obj.text("short_code") }.ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
             accountType = obj.text("account_type").ifBlank { "Personal" },
             isSuspended = isBanned,
             followersCount = obj.optLong("followers_count", 0L).coerceAtLeast(0L),

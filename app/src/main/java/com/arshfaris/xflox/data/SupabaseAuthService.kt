@@ -1106,11 +1106,14 @@ class SupabaseAuthService {
                     .addHeader("Content-Type", "application/json")
                     .build()
             } else {
+                val xfId = "XF-${kotlin.math.abs(session.userId.hashCode()) % 9000 + 1000}"
                 val bodyJson = JSONObject().apply {
                     put("id", session.userId)
                     put("email", session.email)
                     put("display_name", session.fullName)
                     put("username", cleanUsername)
+                    put("xf_id", xfId)
+                    put("short_code", xfId)
                     put("photo_url", photoUrl)
                     put("bio", bio)
                     put("face_verified", faceVerified)

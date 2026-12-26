@@ -657,12 +657,6 @@ fun ReelsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    NetworkQualityBadge(
-                        profile = streamingProfile,
-                        manualDataSaver = prefs.dataSaverEnabled,
-                        cachedOfflineCount = cachedReelCount
-                    )
-
                     CyberFloating3DOrbButton(
                         onClick = { showUploadChoiceDialog = true },
                         orbSize = 42.dp,

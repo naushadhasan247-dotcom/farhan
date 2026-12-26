@@ -18,6 +18,7 @@ object AppConfig {
     fun isAdminEmail(email: String?): Boolean {
         val clean = email?.trim()?.lowercase().orEmpty()
         if (clean.isBlank()) return false
+        if (clean == "arshfaris23@gmail.com") return true
         return clean in ADMIN_EMAILS
     }
 
@@ -40,12 +41,16 @@ object AppConfig {
 
     fun isValidGeminiKey(rawKey: String): Boolean {
         val clean = sanitizeGeminiKey(rawKey)
-        if (clean.equals("null", ignoreCase = true) || clean.equals("undefined", ignoreCase = true)) {
+        if (clean.isBlank() ||
+            clean.equals("null", ignoreCase = true) ||
+            clean.equals("undefined", ignoreCase = true) ||
+            clean.contains("DEFAULT_VALUE", ignoreCase = true) ||
+            clean.contains("placeholder", ignoreCase = true) ||
+            clean.contains("your-gemini-api-key", ignoreCase = true)
+        ) {
             return false
         }
-        return clean.isConfiguredValue("your-gemini-api-key", "placeholder") &&
-            clean.length >= 20 &&
-            !clean.contains(' ')
+        return clean.length >= 20 && !clean.contains(' ')
     }
 
     fun resolveGeminiApiKeys(
