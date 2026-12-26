@@ -1,0 +1,24 @@
+name: Sync From Temp Repo
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout farhan repo
+        uses: actions/checkout@v4
+
+      - name: Pull latest code from xflox-temp
+        run: |
+          git remote add temp https://x-access-token:${{ secrets.GITHUB_TOKEN }}@https://github.com
+          git fetch temp
+          git checkout temp/main -- .
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git commit -m "Sync latest Xflox update" || exit 0
+          git push
+          
