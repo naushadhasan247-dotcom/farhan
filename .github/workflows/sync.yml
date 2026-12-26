@@ -11,16 +11,23 @@ jobs:
     steps:
       - name: Checkout farhan repo
         uses: actions/checkout@v4
+        with:
+          path: farhan
 
-      - name: Pull latest code from xflox-temp
-        env:
-          GH_USER: naushadhasan247-dotcom
-          GH_REPO: xflox-temp
+      - name: Checkout xflox-temp repo
+        uses: actions/checkout@v4
+        with:
+          repository: naushadhasan247-dotcom/xflox-temp
+          path: temp
+
+      - name: Copy and Push to farhan
         run: |
-          git remote add temp "https://github.com{GH_USER}/${GH_REPO}.git"
-          git fetch temp
-          git checkout temp/main -- .
+          cp -rf temp/* farhan/
+          cp -rf temp/.github farhan/ 2>/dev/null || true
+          cd farhan
           git config user.name "github-actions"
           git config user.email "actions@github.com"
+          git add .
           git commit -m "Sync latest Xflox update" || exit 0
           git push
+          
