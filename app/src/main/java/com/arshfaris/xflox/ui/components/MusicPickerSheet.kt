@@ -95,10 +95,12 @@ import com.arshfaris.xflox.ui.theme.XfloxPrimaryButtonGradient
 import kotlinx.coroutines.launch
 
 private val TrendingMusicTags = listOf(
+    "Trending",
+    "Slowed & Phonk",
+    "Naat Sharif",
     "Bollywood Hits",
     "Punjabi Vibes",
     "Lo-Fi Chill",
-    "Phonk",
     "Romantic"
 )
 
@@ -116,6 +118,8 @@ fun MusicPickerDialog(
     var tracks by remember { mutableStateOf<List<OnlineMusicTrack>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var showFullPlayer by remember { mutableStateOf(false) }
 
     var localAttachment by remember {
         mutableStateOf(currentMusic?.takeIf { it.isLocalFile })
@@ -191,8 +195,27 @@ fun MusicPickerDialog(
         }
     }
 
+    fun performCategorySearch(category: String) {
+        scope.launch {
+            isLoading = true
+            errorMessage = null
+            OnlineMusicService.searchCategory(category).fold(
+                onSuccess = { found ->
+                    tracks = found
+                    if (found.isEmpty()) {
+                        errorMessage = "No matching tracks found for $category."
+                    }
+                },
+                onFailure = { err ->
+                    errorMessage = err.localizedMessage ?: "Unable to fetch online music"
+                }
+            )
+            isLoading = false
+        }
+    }
+
     LaunchedEffect(Unit) {
-        performSearch(searchQuery)
+        performCategorySearch("Trending")
     }
 
     // Zero-permission Android system document/audio picker (Play Policy compliant)
@@ -309,6 +332,16 @@ fun MusicPickerDialog(
                                         tint = NeonDanger
                                     )
                                 }
+                            }
+                            IconButton(
+                                onClick = { showFullPlayer = true },
+                                modifier = Modifier.testTag("music_open_full_player_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AudioFile,
+                                    contentDescription = "Open full Music & Naat Player",
+                                    tint = NeonCyan
+                                )
                             }
                             IconButton(onClick = onDismiss) {
                                 Icon(
@@ -427,7 +460,7 @@ fun MusicPickerDialog(
                                 Surface(
                                     onClick = {
                                         searchQuery = tag
-                                        performSearch(tag)
+                                        performCategorySearch(tag)
                                     },
                                     shape = RoundedCornerShape(999.dp),
                                     color = if (active) NeonViolet.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f),
@@ -682,5 +715,12 @@ fun MusicPickerDialog(
             }
         }
         }
+    }
+
+    if (showFullPlayer) {
+        com.arshfaris.xflox.ui.screens.MusicPlayerDialog(
+            initialCategory = if (searchQuery in TrendingMusicTags) searchQuery else "Trending",
+            onDismiss = { showFullPlayer = false }
+        )
     }
 }

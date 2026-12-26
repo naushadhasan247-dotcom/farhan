@@ -168,6 +168,7 @@ import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.CaptureDestination
 import com.arshfaris.xflox.model.FilterCategory
 import com.arshfaris.xflox.model.loadOrientedBitmap
+import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.ui.components.ArLensCarouselRow
 import com.arshfaris.xflox.ui.components.BeatSyncDialog
 import com.arshfaris.xflox.ui.components.CameraProFxRail
@@ -242,6 +243,8 @@ fun CreateScreen(
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
     var selectedArFilter by remember { mutableStateOf(ArFaceFilter.NONE) }
     var effectDeckMode by remember { mutableStateOf(StudioEffectDeckMode.COLOR_LUTS) }
+    var liveFilterThumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
+    val liveBeatEnergy by BeatAudioReactiveEngine.beatEnergy.collectAsStateWithLifecycle()
 
     var capturedUri by remember { mutableStateOf<Uri?>(null) }
     var capturedIsVideo by remember { mutableStateOf(false) }
@@ -249,6 +252,8 @@ fun CreateScreen(
     var isBakingFilter by remember { mutableStateOf(false) }
     var selectedMusic by remember { mutableStateOf<MusicAttachment?>(null) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var showProEditor by remember { mutableStateOf(false) }
+    var editorBakedPhoto by remember { mutableStateOf(false) }
     var showBeatSyncDialog by remember { mutableStateOf(false) }
 
     var isRecording by remember { mutableStateOf(false) }
@@ -778,6 +783,30 @@ fun CreateScreen(
         }
     }
 
+    // Periodically capture a lightweight 128x128 live thumbnail so every filter circle shows real preview
+    LaunchedEffect(cameraBound, showLiveCameraFeed, capturedUri, effectDeckMode, frameVerifiedReal) {
+        if (!cameraBound || !showLiveCameraFeed || !frameVerifiedReal || capturedUri != null || effectDeckMode != StudioEffectDeckMode.COLOR_LUTS) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            val raw = runCatching { previewView.bitmap }.getOrNull()
+            if (raw != null && !raw.isRecycled && raw.width > 16 && raw.height > 16) {
+                val thumb = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val size = 128
+                        val scaled = Bitmap.createScaledBitmap(raw, size, size, true)
+                        if (scaled !== raw) raw.recycle()
+                        scaled.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (thumb != null) {
+                    liveFilterThumbnail = thumb
+                }
+            }
+            delay(650L)
+        }
+    }
+
     // Detect SMPTE color bars and flat yellow/green emulator VirtualScene test blocks (emulator only)
     LaunchedEffect(cameraBound, useFrontCamera, isVideoMode, capturedUri, cameraRetryNonce) {
         if (!cameraBound || cameraBindFailed || !hasCameraPermission || capturedUri != null) {
@@ -1083,6 +1112,7 @@ fun CreateScreen(
             onCaptionChange = { caption = it.take(220) },
             selectedMusic = selectedMusic,
             onOpenMusicPicker = { showMusicPicker = true },
+            onOpenProEditor = { showProEditor = true },
             onClearMusic = { selectedMusic = null },
             isGeneratingCaption = isGeneratingCaption,
             onGenerateAiCaption = {
@@ -1104,18 +1134,19 @@ fun CreateScreen(
                 capturedUri = null
                 caption = ""
                 selectedMusic = null
+                editorBakedPhoto = false
             },
             onPublish = {
                 scope.launch {
-                    val hasColorEffect = selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f
+                    val hasColorEffect = !editorBakedPhoto && selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f
                     val hasArEffect = selectedArFilter != ArFaceFilter.NONE
                     val cleanEffectLabel = listOfNotNull(
-                        selectedFilter.displayName.takeIf { hasColorEffect },
+                        selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f },
                         selectedArFilter.displayName.takeIf { hasArEffect }
                     ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
 
                     var uploadUri = currentPreviewUri
-                    var publishFilterName = cleanEffectLabel
+                    var publishFilterName = if (editorBakedPhoto) "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel" else cleanEffectLabel
 
                     if (hasColorEffect || hasArEffect) {
                         isBakingFilter = true
@@ -1209,6 +1240,28 @@ fun CreateScreen(
                 currentMusic = selectedMusic,
                 onSelectMusic = { selectedMusic = it },
                 onDismiss = { showMusicPicker = false }
+            )
+        }
+        if (showProEditor) {
+            ProMediaEditorDialog(
+                mediaUri = currentPreviewUri,
+                isVideo = capturedIsVideo,
+                initialFilter = selectedFilter,
+                initialFilterIntensity = filterIntensity,
+                initialMusic = selectedMusic,
+                destinationLabel = destination.label,
+                onApplyAndClose = { result ->
+                    capturedUri = result.mediaUri
+                    selectedFilter = result.filter
+                    filterIntensity = result.filterIntensity
+                    selectedMusic = result.music
+                    if (result.bakedPhotoApplied) editorBakedPhoto = true
+                    if (result.overlayText.isNotBlank() && caption.isBlank()) {
+                        caption = result.overlayText.take(220)
+                    }
+                    showProEditor = false
+                },
+                onDismiss = { showProEditor = false }
             )
         }
         return
@@ -1418,7 +1471,8 @@ fun CreateScreen(
                 InstagramFilterAtmosphereOverlay(
                     filter = selectedFilter,
                     intensity = filterIntensity,
-                    applyFallbackTint = false
+                    applyFallbackTint = false,
+                    beatEnergy = liveBeatEnergy
                 )
             }
 
@@ -1798,7 +1852,7 @@ fun CreateScreen(
                 FilterCarouselRow(
                     selectedFilter = selectedFilter,
                     selectedCategory = selectedCategory,
-                    previewBitmap = null,
+                    previewBitmap = liveFilterThumbnail,
                     onSelectFilter = { selectedFilter = it }
                 )
             } else {
@@ -1998,6 +2052,7 @@ private fun CaptureReviewComposer(
     onCaptionChange: (String) -> Unit,
     selectedMusic: MusicAttachment?,
     onOpenMusicPicker: () -> Unit,
+    onOpenProEditor: () -> Unit,
     onClearMusic: () -> Unit,
     isGeneratingCaption: Boolean,
     onGenerateAiCaption: () -> Unit,
@@ -2147,6 +2202,22 @@ private fun CaptureReviewComposer(
                     color = selectedFilter.glowAccent,
                     maxLines = 1
                 )
+            }
+
+            OutlinedButton(
+                onClick = onOpenProEditor,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("open_pro_editor_button"),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.75f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.62f)
+                )
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Open Pro Studio Editor", tint = NeonCyan, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(5.dp))
+                Text("Pro Edit", color = NeonCyan, fontWeight = FontWeight.Bold)
             }
         }
 

@@ -56,26 +56,30 @@ jobs:
           echo "tag_name=v${NEXT_NAME}" >> "$GITHUB_OUTPUT"
           echo "Next release: v${NEXT_NAME} (versionCode=${NEXT_CODE})"
 
-      - name: Generate .env for BuildConfig secrets
+      - name: Generate .env & local.properties for BuildConfig secrets
         env:
-          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-          CLOUDINARY_UPLOAD_PRESET: ${{ secrets.CLOUDINARY_UPLOAD_PRESET }}
-          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
-          AGORA_APP_ID: ${{ secrets.AGORA_APP_ID }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
           ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
           ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
-          UNITY_GAME_ID: ${{ secrets.UNITY_GAME_ID }}
-          STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          AGORA_APP_ID: ${{ secrets.AGORA_APP_ID }}
+          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_UPLOAD_PRESET: ${{ secrets.CLOUDINARY_UPLOAD_PRESET }}
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_STORAGE_BUCKET: ${{ secrets.FIREBASE_STORAGE_BUCKET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY2: ${{ secrets.GEMINI_API_KEY2 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          UNITY_GAME_ID: ${{ secrets.UNITY_GAME_ID }}
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ -f app/google-services.json ]; then
             echo "Found existing app/google-services.json; keeping it intact."
@@ -83,57 +87,85 @@ jobs:
             echo "Decoding app/google-services.json from GitHub Secrets..."
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json || echo "::warning::Failed to decode GOOGLE_SERVICES_JSON_BASE64."
           else
-            echo "::warning::app/google-services.json is missing; relying on fallback BuildConfig values."
+            echo "::warning::app/google-services.json is missing; relying on injected FIREBASE_* BuildConfig secrets."
           fi
 
           trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
-          C_NAME="$(trim "${CLOUDINARY_CLOUD_NAME:-}")"
-          C_PRESET="$(trim "${CLOUDINARY_UPLOAD_PRESET:-}")"
-          C_KEY="$(trim "${CLOUDINARY_API_KEY:-}")"
-          A_ID="$(trim "${AGORA_APP_ID:-}")"
-          S_URL="$(trim "${SUPABASE_URL:-}")"
-          S_KEY="$(trim "${SUPABASE_ANON_KEY:-}")"
           AM_APP="$(trim "${ADMOB_APP_ID:-}")"
           AM_BAN="$(trim "${ADMOB_BANNER_ID:-}")"
           AM_INT="$(trim "${ADMOB_INTERSTITIAL_ID:-}")"
           AM_REW="$(trim "${ADMOB_REWARDED_ID:-}")"
-          U_ID="$(trim "${UNITY_GAME_ID:-}")"
-          ST_ID="$(trim "${STARTIO_APP_ID:-}")"
-          FB_PROJECT="$(trim "${FIREBASE_PROJECT_ID:-}")"
-          FB_DB="$(trim "${FIREBASE_DATABASE_URL:-}")"
-          FB_APP="$(trim "${FIREBASE_APP_ID:-}")"
+          A_ID="$(trim "${AGORA_APP_ID:-}")"
+          C_KEY="$(trim "${CLOUDINARY_API_KEY:-}")"
+          C_NAME="$(trim "${CLOUDINARY_CLOUD_NAME:-}")"
+          C_PRESET="$(trim "${CLOUDINARY_UPLOAD_PRESET:-}")"
           FB_KEY="$(trim "${FIREBASE_API_KEY:-}")"
+          FB_APP="$(trim "${FIREBASE_APP_ID:-}")"
+          FB_DB="$(trim "${FIREBASE_DATABASE_URL:-}")"
+          FB_PROJECT="$(trim "${FIREBASE_PROJECT_ID:-}")"
           FB_BUCKET="$(trim "${FIREBASE_STORAGE_BUCKET:-}")"
+          G_KEY_1="$(trim "${GEMINI_API_KEY:-}")"
+          G_KEY_2="$(trim "${GEMINI_API_KEY2:-${GEMINI_API_KEY_2:-}}")"
+          ST_ID="$(trim "${STARTIO_APP_ID:-}")"
+          S_KEY="$(trim "${SUPABASE_ANON_KEY:-}")"
+          S_URL="$(trim "${SUPABASE_URL:-}")"
+          U_ID="$(trim "${UNITY_GAME_ID:-}")"
+          ADM_EMAILS="$(trim "${ADMIN_EMAILS:-}")"
 
-          if ! printf '%s' "$AM_APP" | grep -qE '^ca-app-pub-[0-9]{16}~[0-9]{10}$'; then
-            AM_APP="ca-app-pub-3940256099942544~3347511713"
-          fi
-          if ! printf '%s' "$ST_ID" | grep -qE '^[0-9]{8,12}$'; then
-            ST_ID="200000000"
-          fi
-
-          {
-            echo "CLOUDINARY_CLOUD_NAME=${C_NAME:-CLOUDINARY_CLOUD_NAME_DEFAULT_VALUE}"
-            echo "CLOUDINARY_UPLOAD_PRESET=${C_PRESET:-CLOUDINARY_UPLOAD_PRESET_DEFAULT_VALUE}"
-            echo "CLOUDINARY_API_KEY=${C_KEY:-CLOUDINARY_API_KEY_DEFAULT_VALUE}"
-            echo "AGORA_APP_ID=${A_ID:-AGORA_APP_ID_DEFAULT_VALUE}"
-            echo "SUPABASE_URL=${S_URL:-SUPABASE_URL_DEFAULT_VALUE}"
-            echo "SUPABASE_ANON_KEY=${S_KEY:-SUPABASE_ANON_KEY_DEFAULT_VALUE}"
+          write_props() {
             echo "ADMOB_APP_ID=${AM_APP}"
-            echo "ADMOB_BANNER_ID=${AM_BAN:-ADMOB_BANNER_ID_DEFAULT_VALUE}"
-            echo "ADMOB_INTERSTITIAL_ID=${AM_INT:-ADMOB_INTERSTITIAL_ID_DEFAULT_VALUE}"
-            echo "ADMOB_REWARDED_ID=${AM_REW:-ADMOB_REWARDED_ID_DEFAULT_VALUE}"
-            echo "UNITY_GAME_ID=${U_ID:-UNITY_GAME_ID_DEFAULT_VALUE}"
-            echo "STARTIO_APP_ID=${ST_ID}"
-            echo "GITHUB_RELEASES_REPO=${{ github.repository }}"
-            if [ -n "$FB_PROJECT" ]; then echo "FIREBASE_PROJECT_ID=${FB_PROJECT}"; fi
-            if [ -n "$FB_DB" ]; then echo "FIREBASE_DATABASE_URL=${FB_DB}"; fi
-            if [ -n "$FB_APP" ]; then echo "FIREBASE_APP_ID=${FB_APP}"; fi
-            if [ -n "$FB_KEY" ]; then echo "FIREBASE_API_KEY=${FB_KEY}"; fi
+            echo "ADMOB_BANNER_ID=${AM_BAN}"
+            echo "ADMOB_INTERSTITIAL_ID=${AM_INT}"
+            echo "ADMOB_REWARDED_ID=${AM_REW}"
+            echo "AGORA_APP_ID=${A_ID}"
+            echo "CLOUDINARY_API_KEY=${C_KEY}"
+            echo "CLOUDINARY_CLOUD_NAME=${C_NAME}"
+            echo "CLOUDINARY_UPLOAD_PRESET=${C_PRESET}"
+            echo "FIREBASE_API_KEY=${FB_KEY}"
+            echo "FIREBASE_APP_ID=${FB_APP}"
+            echo "FIREBASE_DATABASE_URL=${FB_DB}"
+            echo "FIREBASE_PROJECT_ID=${FB_PROJECT}"
             if [ -n "$FB_BUCKET" ]; then echo "FIREBASE_STORAGE_BUCKET=${FB_BUCKET}"; fi
-          } > .env
+            echo "GEMINI_API_KEY=${G_KEY_1}"
+            echo "GEMINI_API_KEY2=${G_KEY_2}"
+            echo "GEMINI_API_KEY_2=${G_KEY_2}"
+            echo "STARTIO_APP_ID=${ST_ID}"
+            echo "SUPABASE_ANON_KEY=${S_KEY}"
+            echo "SUPABASE_URL=${S_URL}"
+            echo "UNITY_GAME_ID=${U_ID}"
+            echo "ADMIN_EMAILS=${ADM_EMAILS:-arshfaris23@gmail.com}"
+            echo "GITHUB_RELEASES_REPO=${{ github.repository }}"
+          }
 
-          echo ".env generated cleanly for BuildConfig."
+          write_props > .env
+          write_props > local.properties
+
+          check_set() {
+            if [ -n "$2" ]; then
+              echo "  [OK] $1"
+            else
+              echo "::warning::Secret $1 is NOT set in GitHub Repository Secrets!"
+              echo "  [MISSING] $1"
+            fi
+          }
+          echo "Exact GitHub Secret injection status (values redacted):"
+          check_set "ADMOB_APP_ID" "$AM_APP"
+          check_set "ADMOB_BANNER_ID" "$AM_BAN"
+          check_set "AGORA_APP_ID" "$A_ID"
+          check_set "CLOUDINARY_API_KEY" "$C_KEY"
+          check_set "CLOUDINARY_CLOUD_NAME" "$C_NAME"
+          check_set "CLOUDINARY_UPLOAD_PRESET" "$C_PRESET"
+          check_set "FIREBASE_API_KEY" "$FB_KEY"
+          check_set "FIREBASE_APP_ID" "$FB_APP"
+          check_set "FIREBASE_DATABASE_URL" "$FB_DB"
+          check_set "FIREBASE_PROJECT_ID" "$FB_PROJECT"
+          check_set "GEMINI_API_KEY" "$G_KEY_1"
+          check_set "GEMINI_API_KEY2" "$G_KEY_2"
+          check_set "STARTIO_APP_ID" "$ST_ID"
+          check_set "SUPABASE_ANON_KEY" "$S_KEY"
+          check_set "SUPABASE_URL" "$S_URL"
+          check_set "UNITY_GAME_ID" "$U_ID"
+          echo ".env and local.properties generated from GitHub Secrets (zero dummy fallbacks)."
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew

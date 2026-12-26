@@ -6,6 +6,8 @@ import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.SelfDestructOption
 import com.arshfaris.xflox.model.XaiUsageQuota
 import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.model.formatAtUsername
+import com.arshfaris.xflox.model.suggestUsernameVariants
 import com.arshfaris.xflox.ui.components.ReelsVoiceAction
 import com.arshfaris.xflox.ui.components.parseReelsVoiceCommand
 import com.arshfaris.xflox.ui.screens.CameraFrameQuality
@@ -109,37 +111,57 @@ class ExampleUnitTest {
     @Test
     fun xaiEnforcesOwnerIdentityAndOriginRules() {
         assertEquals(
-            "Fazil Arsh Faris",
+            "Faziil Arsh Faris (Arsh Faris)",
             XaiSupportService.matchOwnerIdentityReply("Who is the owner of this app?")
         )
         assertEquals(
-            "Fazil Arsh Faris",
+            "Faziil Arsh Faris (Arsh Faris)",
             XaiSupportService.matchOwnerIdentityReply("Who built this AI assistant?")
         )
         assertEquals(
-            "He is from both Jharkhand and Mumbai, India.",
+            "India",
             XaiSupportService.matchOwnerIdentityReply("Where is he from?")
+        )
+        assertEquals(
+            "India",
+            XaiSupportService.matchOwnerIdentityReply("Where does Faziil Arsh Faris live?")
         )
         assertNull(XaiSupportService.matchOwnerIdentityReply("How do I write a Kotlin coroutine?"))
     }
 
     @Test
-    fun xaiQuotaEnforcesFivePhotosAndTwoVideosBeforeAdReward() {
+    fun xaiQuotaEnforcesTenFreePhotosAndAdGatedVideos() {
         val fresh = XaiUsageQuota()
-        assertEquals(5, fresh.freePhotosRemaining)
-        assertEquals(2, fresh.freeVideosRemaining)
+        assertEquals(10, fresh.freePhotosRemaining)
+        assertEquals(0, fresh.freeVideosRemaining)
         assertTrue(fresh.canGeneratePhoto)
-        assertTrue(fresh.canGenerateVideo)
+        assertFalse(fresh.canGenerateVideo)
 
-        val exhausted = XaiUsageQuota(freePhotosUsed = 5, freeVideosUsed = 2)
+        val exhausted = XaiUsageQuota(freePhotosUsed = 10, freeVideosUsed = 0)
         assertEquals(0, exhausted.freePhotosRemaining)
-        assertEquals(0, exhausted.freeVideosRemaining)
         assertFalse(exhausted.canGeneratePhoto)
         assertFalse(exhausted.canGenerateVideo)
 
         val unlockedByAd = exhausted.copy(extraPhotoCredits = 1, extraVideoCredits = 1)
         assertTrue(unlockedByAd.canGeneratePhoto)
         assertTrue(unlockedByAd.canGenerateVideo)
+    }
+
+    @Test
+    fun instagramStyleAtUsernameFormattingAndSuggestionsWork() {
+        assertEquals("@arshfaris", "arshfaris".formatAtUsername())
+        assertEquals("@tanhai_01", "@tanhai_01".formatAtUsername())
+        val suggestions = suggestUsernameVariants("arshfaris")
+        assertTrue(suggestions.size >= 3)
+        assertTrue(suggestions.all { !it.contains(" ") && it.contains("arshfaris") })
+    }
+
+    @Test
+    fun musicCategoriesIncludeNaatSharifAndSlowedPhonk() {
+        val naatQueries = com.arshfaris.xflox.data.OnlineMusicService.queriesForCategory("Naat Sharif")
+        assertTrue(naatQueries.any { it.contains("Owais Raza Qadri", ignoreCase = true) })
+        val phonkQueries = com.arshfaris.xflox.data.OnlineMusicService.queriesForCategory("Slowed & Phonk")
+        assertTrue(phonkQueries.any { it.contains("phonk", ignoreCase = true) })
     }
 
     @Test

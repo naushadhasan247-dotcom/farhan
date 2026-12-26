@@ -448,8 +448,35 @@ fun AiVoiceCalculatorDialog(
     var isSolving by remember { mutableStateOf(false) }
     var voiceReplyEnabled by remember { mutableStateOf(true) }
     var isTtsReady by remember { mutableStateOf(false) }
+    var pendingSpeakText by remember { mutableStateOf<String?>(null) }
     var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
     val history = remember { mutableStateListOf<CalcHistoryEntry>() }
+
+    val speakWithTts: (TextToSpeech, String) -> Unit = { tts, rawText ->
+        val clean = rawText.trim()
+        if (clean.isNotBlank()) {
+            runCatching {
+                val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
+                val targetLocale = if (hasDevanagari) Locale.forLanguageTag("hi-IN") else Locale.forLanguageTag("en-IN")
+                val res = tts.setLanguage(targetLocale)
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.US)
+                }
+                tts.setSpeechRate(0.95f)
+                tts.setPitch(1.02f)
+                tts.setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                val params = android.os.Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                }
+                tts.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "xflox_calc_${System.currentTimeMillis()}")
+            }
+        }
+    }
 
     DisposableEffect(context) {
         var localTts: TextToSpeech? = null
@@ -462,8 +489,13 @@ fun AiVoiceCalculatorDialog(
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         tts.setLanguage(Locale.US)
                     }
-                    tts.setSpeechRate(1.02f)
+                    tts.setSpeechRate(0.95f)
                     isTtsReady = true
+                    val queued = pendingSpeakText
+                    if (!queued.isNullOrBlank() && voiceReplyEnabled) {
+                        pendingSpeakText = null
+                        speakWithTts(tts, queued)
+                    }
                 }
             }
         }
@@ -477,9 +509,12 @@ fun AiVoiceCalculatorDialog(
 
     val speakOut: (String) -> Unit = { textToSpeak ->
         val clean = textToSpeak.trim()
-        if (clean.isNotBlank() && voiceReplyEnabled && isTtsReady) {
-            runCatching {
-                ttsInstance?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "xflox_calc_${System.currentTimeMillis()}")
+        if (clean.isNotBlank() && voiceReplyEnabled) {
+            val tts = ttsInstance
+            if (isTtsReady && tts != null) {
+                speakWithTts(tts, clean)
+            } else {
+                pendingSpeakText = clean
             }
         }
     }
@@ -487,7 +522,13 @@ fun AiVoiceCalculatorDialog(
     val recordAndPresentResult: (AiCalculationResult) -> Unit = { res ->
         displayedResult = res.resultText.ifBlank { "0" }
         displayedBreakdown = res.explanation.ifBlank { "${res.expression} = ${res.resultText}" }
-        lastSpokenText = res.spokenSummary.ifBlank { "Total ${res.resultText}" }
+        lastSpokenText = res.spokenSummary.ifBlank {
+            if (res.expression.isNotBlank()) {
+                "${res.expression} equals ${res.resultText}"
+            } else {
+                "The answer is ${res.resultText}"
+            }
+        }
         history.add(
             0,
             CalcHistoryEntry(

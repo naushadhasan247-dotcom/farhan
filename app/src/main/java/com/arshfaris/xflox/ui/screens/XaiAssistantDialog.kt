@@ -204,10 +204,10 @@ fun XaiSupportAssistantDialog(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Photos: ${quota.freePhotosRemaining}/5 free" +
+                                text = "Photos: ${quota.freePhotosRemaining}/10 free" +
                                     (if (quota.extraPhotoCredits > 0) " +${quota.extraPhotoCredits}" else "") +
-                                    "  •  Videos: ${quota.freeVideosRemaining}/2 free" +
-                                    (if (quota.extraVideoCredits > 0) " +${quota.extraVideoCredits}" else ""),
+                                    "  •  Videos: Ad required" +
+                                    (if (quota.extraVideoCredits > 0) " (+${quota.extraVideoCredits} ready)" else ""),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NeonCyan,
                                 maxLines = 1,
@@ -670,7 +670,7 @@ fun XaiSupportAssistantDialog(
             containerColor = CosmicBgTop,
             title = {
                 Text(
-                    text = if (gateForVideo) "Free Video Limit Reached (2/2)" else "Free Photo Limit Reached (5/5)",
+                    text = if (gateForVideo) "Watch Ad to Create AI Video" else "Free Photo Limit Reached (10/10)",
                     color = NeonGold,
                     fontWeight = FontWeight.Bold
                 )
@@ -679,9 +679,9 @@ fun XaiSupportAssistantDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (gateForVideo) {
-                            "You used your 2 free AI video generations/edits. Watch a short AdMob Rewarded Ad to unlock +1 more AI video!"
+                            "Every AI Video and Image-to-Video generation requires watching a short Rewarded Video Ad. Watch once to unlock +1 AI Video right away!"
                         } else {
-                            "You used your 5 free AI photo generations/edits. Watch a short AdMob Rewarded Ad to unlock +1 more AI photo!"
+                            "You used your 10 free AI photo generations/edits. Watch a short Rewarded Video Ad to unlock +1 more AI photo!"
                         },
                         color = TextPrimary
                     )

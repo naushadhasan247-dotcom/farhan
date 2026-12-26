@@ -100,6 +100,9 @@ object ArFaceCanvasRenderer {
                 ArFaceFilter.NEON_CROWN -> ArFaceAccessoriesRenderer.drawNeonCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.PARTY_GLASSES -> ArFaceAccessoriesRenderer.drawPartyGlassesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NEON_MASK -> ArFaceAccessoriesRenderer.drawNeonFaceMaskFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.HEART_EYES -> ArFaceAccessoriesRenderer.drawHeartEyesAndBlushFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.BUNNY_EARS -> ArFaceAccessoriesRenderer.drawBunnyEarsFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.ANGEL_HALO -> ArFaceAccessoriesRenderer.drawAngelHaloFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NONE -> Unit
             }
         }
@@ -169,10 +172,15 @@ object ArFaceCanvasRenderer {
         canvas.drawOval(RectF(-noseW * 0.20f, -noseH * 0.26f, -noseW * 0.02f, -noseH * 0.10f), specularPaint)
         canvas.restore()
 
-        // Cute animated pink puppy tongue
-        val pantFactor = 0.85f + 0.20f * sin(animPhase * 4f * PI.toFloat()) + (face.mouthOpenRatio * 1.1f).coerceIn(0f, 0.45f)
-        val tongueW = span * 0.38f
-        val tongueH = span * 0.46f * pantFactor
+        // Cute animated pink puppy tongue — grows playfully when mouth opens or smiling
+        val mouthTrigger = face.mouthOpenRatio > 0.13f || face.smilingProb > 0.52f
+        val pantFactor = if (mouthTrigger) {
+            1.0f + 0.24f * sin(animPhase * 4f * PI.toFloat()) + (face.mouthOpenRatio * 1.35f).coerceIn(0.1f, 0.65f)
+        } else {
+            0.55f + 0.12f * sin(animPhase * 3f * PI.toFloat())
+        }
+        val tongueW = span * (if (mouthTrigger) 0.40f else 0.30f)
+        val tongueH = span * 0.44f * pantFactor
         canvas.save()
         canvas.translate(mouthBottom.x, mouthBottom.y - span * 0.05f)
         canvas.rotate(face.rollDeg)

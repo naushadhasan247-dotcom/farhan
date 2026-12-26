@@ -98,8 +98,8 @@ data class AiCalculationResult(
 class XaiSupportService {
 
     companion object {
-        const val OWNER_NAME_STRICT = "Fazil Arsh Faris"
-        const val OWNER_ORIGIN_STRICT = "He is from both Jharkhand and Mumbai, India."
+        const val OWNER_NAME_STRICT = "Faziil Arsh Faris (Arsh Faris)"
+        const val OWNER_ORIGIN_STRICT = "India"
 
         /**
          * Exact priority order for XAI Assistant & Help/Support Gemini calls:
@@ -149,9 +149,14 @@ class XaiSupportService {
             val asksOrigin = (
                 q.contains("where is") ||
                     q.contains("where are") ||
+                    q.contains("where does") ||
+                    q.contains("where do") ||
+                    q.contains("his home") ||
                     q.contains("from which") ||
                     q.contains("kaha se") ||
                     q.contains("kahan se") ||
+                    q.contains("ghar kaha") ||
+                    q.contains("ghar kahan") ||
                     q.contains("hometown") ||
                     q.contains("belongs to") ||
                     q.contains("belongs from")
@@ -161,12 +166,16 @@ class XaiSupportService {
                     q.contains("founder") ||
                     q.contains("developer") ||
                     q.contains("fazil") ||
+                    q.contains("faziil") ||
                     q.contains("arsh") ||
                     q.contains("faris") ||
                     q.contains("he from") ||
+                    q.contains("his home") ||
+                    q.contains("he live") ||
                     q.contains("built this") ||
                     q.contains("made this") ||
-                    q.contains("created this")
+                    q.contains("created this") ||
+                    q.contains("ghar")
                 )
             if (asksOrigin) {
                 return OWNER_ORIGIN_STRICT
@@ -252,8 +261,8 @@ class XaiSupportService {
     private val systemPromptText =
         "You are XAI, the smart, friendly AI assistant inside X Flox (a privacy-first social, vertical Reels, chat, and HD audio/video calling app). " +
             "STRICT IDENTITY RULES: " +
-            "1) If anyone asks who the owner of this app is, who created this app, or who built this AI assistant, you MUST strictly reply: \"Fazil Arsh Faris\". " +
-            "2) If anyone asks where he is from, you MUST strictly reply: \"He is from both Jharkhand and Mumbai, India.\" " +
+            "1) If anyone asks who the owner of this app is, who created this app, or who built this AI assistant, you MUST strictly reply: \"Faziil Arsh Faris (Arsh Faris)\". " +
+            "2) If anyone asks where he is from or where his home is, you MUST strictly reply: \"India\" and NEVER mention any city, state, or other personal biodata. " +
             "3) Answer all other general knowledge, coding, science, math, writing, creative media editing, and X Flox app help/support questions accurately and naturally in English, Hindi, or Hinglish. " +
             "When the user asks about X Flox features, help accurately using these facts: " +
             "a) Mutual Follow-Back Rule: users can message or start HD calls once both follow each other. " +

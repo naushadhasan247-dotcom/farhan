@@ -99,13 +99,11 @@ class ExampleRobolectricTest {
         assertFalse(AppConfig.isAdminEmail("regular@gmail.com"))
         assertFalse(AppConfig.isAdminEmail(""))
         assertFalse(AppConfig.isAdminEmail(null))
-        assertTrue(AppConfig.ADMOB_APP_ID.isNotBlank())
-        assertTrue(AppConfig.UNITY_GAME_ID.isNotBlank())
-        assertTrue(AppConfig.STARTIO_APP_ID.isNotBlank())
         assertFalse(AppConfig.isAdsConfiguredFor(AdNetworkType.ADMOB))
         assertFalse(AppConfig.isAdsConfiguredFor(AdNetworkType.UNITY))
         assertFalse(AppConfig.isAdsConfiguredFor(AdNetworkType.STARTIO))
         assertFalse(AppConfig.isAnyAdConfigured())
+        assertTrue(AppConfig.resolveGeminiApiKeys("", "   ").isEmpty())
     }
 
     @Test
@@ -214,17 +212,29 @@ class ExampleRobolectricTest {
     fun cameraFilterPresetsAndFeedPostModelCoverAllStudioFilters() {
         val names = CameraFilterPreset.entries.map { it.displayName }
         assertTrue(names.contains("Original"))
-        assertTrue(names.contains("Paris"))
+        assertTrue(names.contains("Paris Glow"))
         assertTrue(names.contains("Los Angeles"))
         assertTrue(names.contains("Tokyo"))
         assertTrue(names.contains("Oslo"))
         assertTrue(names.contains("Clarendon"))
         assertTrue(names.contains("Juno"))
+        assertTrue(names.contains("Lark"))
+        assertTrue(names.contains("Gingham"))
+        assertTrue(names.contains("Valencia"))
+        assertTrue(names.contains("Moon"))
+        assertTrue(names.contains("Aesthetic Moody"))
+        assertTrue(names.contains("Soft Peach"))
+        assertTrue(names.contains("Rio de Janeiro"))
+        assertTrue(names.contains("VHS 90s"))
+        assertTrue(names.contains("Neon Cyber"))
+        assertTrue(names.contains("Golden Sunset"))
+        assertTrue(names.contains("Glitch RGB"))
+        assertTrue(names.contains("Film 35mm"))
         assertTrue(names.contains("Vintage 1998"))
         assertTrue(names.contains("Noir Pro"))
         assertTrue(names.contains("Classic B&W"))
         assertTrue(names.contains("Golden Hour"))
-        assertEquals(11, CameraFilterPreset.entries.size)
+        assertEquals(27, CameraFilterPreset.entries.size)
 
         CameraFilterPreset.entries.forEach { preset ->
             assertEquals(20, preset.matrixValues.size)

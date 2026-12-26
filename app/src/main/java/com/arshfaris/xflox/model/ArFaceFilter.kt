@@ -142,5 +142,29 @@ enum class ArFaceFilter(
         accentColor = Color(0xFFC084FC),
         badgeTop = Color(0xFFA855F7),
         badgeBottom = Color(0xFF0F172A)
+    ),
+    HEART_EYES(
+        displayName = "Heart Eyes & Blush",
+        shortLabel = "Heart Eyes",
+        description = "Sparkling pulsing hearts synced to eyes with rosy cheek blush",
+        accentColor = Color(0xFFFF3B7F),
+        badgeTop = Color(0xFFFF7597),
+        badgeBottom = Color(0xFF9D174D)
+    ),
+    BUNNY_EARS(
+        displayName = "Bunny Ears & Whiskers",
+        shortLabel = "Bunny",
+        description = "Tall animated bunny ears, cute pink nose & twitching whiskers",
+        accentColor = Color(0xFFF9A8D4),
+        badgeTop = Color(0xFFFDF2F8),
+        badgeBottom = Color(0xFFDB2777)
+    ),
+    ANGEL_HALO(
+        displayName = "Angel Halo & Sparkles",
+        shortLabel = "Angel",
+        description = "Floating golden glowing halo ring with twinkling starlight",
+        accentColor = Color(0xFFFDE047),
+        badgeTop = Color(0xFFFEF9C3),
+        badgeBottom = Color(0xFFCA8A04)
     )
 }

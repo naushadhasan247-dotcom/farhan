@@ -381,14 +381,21 @@ fun EditProfileDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { raw ->
-                        val cleaned = raw.lowercase().replace(" ", "")
+                        val cleaned = raw.lowercase().replace(" ", "").removePrefix("@")
                         username = cleaned
                         viewModel.checkUsernameAvailability(cleaned)
                     },
                     label = { Text("Username") },
+                    prefix = {
+                        Text(
+                            text = "@",
+                            color = NeonCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     supportingText = {
                         Text(
-                            text = "Letters, numbers, underscores (_) and periods (.)",
+                            text = "Example: @arshfaris, @tanhai_01 — letters, numbers, underscores only",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -415,23 +422,54 @@ fun EditProfileDialog(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = NeonMint, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "$username is available",
+                                text = "@$username is available",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonMint
                             )
                         }
                     }
                     UsernameCheckStatus.Taken -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = NeonDanger, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "$username is already taken",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NeonDanger
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = NeonDanger, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "@$username is already taken — try one below:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NeonDanger
+                                )
+                            }
+                            val suggestions = remember(username) {
+                                com.arshfaris.xflox.model.suggestUsernameVariants(username)
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(suggestions) { suggested ->
+                                    Surface(
+                                        onClick = {
+                                            val stripped = suggested.removePrefix("@")
+                                            username = stripped
+                                            viewModel.checkUsernameAvailability(stripped)
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = NeonCyan.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = suggested,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = NeonCyan
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     is UsernameCheckStatus.Invalid -> {

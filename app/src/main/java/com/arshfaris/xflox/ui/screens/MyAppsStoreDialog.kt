@@ -81,6 +81,7 @@ import com.arshfaris.xflox.BuildConfig
 import com.arshfaris.xflox.model.MyAppListing
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
+import com.arshfaris.xflox.ui.components.FounderAdminMultiColorBadge
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -489,12 +490,7 @@ private fun MyAppStoreListingCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Verified creator",
-                            tint = NeonMint,
-                            modifier = Modifier.size(13.dp)
-                        )
+                        FounderAdminMultiColorBadge(size = 15.dp)
                         Text(
                             text = "Fazil Arsh Faris • ${app.category.ifBlank { "App" }}",
                             style = MaterialTheme.typography.labelSmall,

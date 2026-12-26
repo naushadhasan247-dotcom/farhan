@@ -31,14 +31,17 @@ enum class CaptureDestination(val label: String) {
 
 enum class FilterCategory(val label: String) {
     ALL("All"),
+    INSTAGRAM("Instagram"),
+    CINEMATIC_FX("FX & Viral"),
     AESTHETIC("Aesthetic"),
     VIBRANT("Vibrant"),
     CINEMA_RETRO("Cinema & Film")
 }
 
 /**
- * Curated Instagram-style aesthetic color LUT presets with real-time intensity (0%..100%),
- * soft skin-glow bloom, light leaks, film grain, and monochrome contrast curves.
+ * Curated 25+ Instagram-style aesthetic color LUTs & Pro Cinematic/Viral Reels FX presets
+ * with real-time intensity (0%..100%), soft skin-glow bloom, light leaks, film grain,
+ * VHS 90s scanlines/date stamp, anamorphic lens flare, and beat-reactive glitch RGB split.
  */
 enum class CameraFilterPreset(
     val displayName: String,
@@ -54,6 +57,11 @@ enum class CameraFilterPreset(
     val bloomAlpha: Float = 0f,
     val isSoftSkin: Boolean = false,
     val hasFilmGrain: Boolean = false,
+    val hasScanlines: Boolean = false,
+    val hasDateStamp: Boolean = false,
+    val hasChromaticSplit: Boolean = false,
+    val isBeatReactiveGlitch: Boolean = false,
+    val hasAnamorphicFlare: Boolean = false,
     val previewSwatchTop: Color = Color(0xFFFFFFFF),
     val previewSwatchBottom: Color = Color(0xFF0F172A)
 ) {
@@ -73,10 +81,14 @@ enum class CameraFilterPreset(
         previewSwatchBottom = Color(0xFF1E293B)
     ),
 
+    // -------------------------------------------------------------------------
+    // 10 Popular Instagram-Style Filters (Real-Time Color Grading & Beauty)
+    // -------------------------------------------------------------------------
+
     PARIS(
-        displayName = "Paris",
-        category = FilterCategory.AESTHETIC,
-        // Warm pastel cream-rose tones, gentle brightening, silky smooth skin lift
+        displayName = "Paris Glow",
+        category = FilterCategory.INSTAGRAM,
+        // Soft skin retouch + warm pastel rose-cream tone
         matrixValues = floatArrayOf(
             1.14f, 0.06f, 0.03f, 0f, 18f,
             0.03f, 1.11f, 0.04f, 0f, 16f,
@@ -84,20 +96,321 @@ enum class CameraFilterPreset(
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFFFFE4EF),
-        overlayAlpha = 0.09f,
+        overlayAlpha = 0.10f,
         glowAccent = Color(0xFFF9A8D4),
         vignetteAlpha = 0.05f,
         bloomColor = Color(0xFFFFF1F6),
-        bloomAlpha = 0.24f,
+        bloomAlpha = 0.26f,
         isSoftSkin = true,
         previewSwatchTop = Color(0xFFFFF1F6),
         previewSwatchBottom = Color(0xFFF472B6)
     ),
 
+    CLARENDON(
+        displayName = "Clarendon",
+        category = FilterCategory.INSTAGRAM,
+        // Vibrant contrast + crisp cool highlights
+        matrixValues = floatArrayOf(
+            1.24f, -0.08f, -0.04f, 0f, -6f,
+            -0.06f, 1.26f, -0.02f, 0f, -2f,
+            -0.04f, 0.04f, 1.36f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF38BDF8),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFF38BDF8),
+        vignetteAlpha = 0.14f,
+        previewSwatchTop = Color(0xFF67E8F9),
+        previewSwatchBottom = Color(0xFF1D4ED8)
+    ),
+
+    JUNO(
+        displayName = "Juno",
+        category = FilterCategory.INSTAGRAM,
+        // Warm vibrant colors + punchy reds & yellows
+        matrixValues = floatArrayOf(
+            1.30f, 0.04f, -0.08f, 0f, -4f,
+            0.02f, 1.20f, -0.06f, 0f, -4f,
+            -0.08f, -0.02f, 1.18f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFB7185),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFFF5E7E),
+        vignetteAlpha = 0.15f,
+        leakColor = Color(0xFFF59E0B),
+        leakAlpha = 0.10f,
+        previewSwatchTop = Color(0xFFFF8A65),
+        previewSwatchBottom = Color(0xFFBE185D)
+    ),
+
+    LARK(
+        displayName = "Lark",
+        category = FilterCategory.INSTAGRAM,
+        // Bright, airy, desaturated reds + fresh blues & greens
+        matrixValues = floatArrayOf(
+            0.96f, 0.08f, 0.06f, 0f, 16f,
+            0.02f, 1.14f, 0.08f, 0f, 18f,
+            0.04f, 0.12f, 1.22f, 0f, 20f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFE0F2FE),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFF38BDF8),
+        vignetteAlpha = 0.04f,
+        bloomColor = Color(0xFFF0F9FF),
+        bloomAlpha = 0.18f,
+        previewSwatchTop = Color(0xFFE0F2FE),
+        previewSwatchBottom = Color(0xFF0EA5E9)
+    ),
+
+    GINGHAM(
+        displayName = "Gingham",
+        category = FilterCategory.INSTAGRAM,
+        // Vintage haze + soft warm creamy highlights
+        matrixValues = floatArrayOf(
+            0.98f, 0.10f, 0.06f, 0f, 22f,
+            0.06f, 0.96f, 0.08f, 0f, 20f,
+            0.04f, 0.08f, 0.90f, 0f, 22f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFDE68A),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFFFCD34D),
+        vignetteAlpha = 0.12f,
+        bloomColor = Color(0xFFFFFBEB),
+        bloomAlpha = 0.22f,
+        previewSwatchTop = Color(0xFFFEF3C7),
+        previewSwatchBottom = Color(0xFF92400E)
+    ),
+
+    VALENCIA(
+        displayName = "Valencia",
+        category = FilterCategory.INSTAGRAM,
+        // Warm antique exposure + golden tint
+        matrixValues = floatArrayOf(
+            1.18f, 0.08f, 0.02f, 0f, 18f,
+            0.04f, 1.08f, 0.04f, 0f, 12f,
+            -0.02f, 0.04f, 0.88f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF59E0B),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFFBBF24),
+        vignetteAlpha = 0.14f,
+        leakColor = Color(0xFFFDE047),
+        leakAlpha = 0.12f,
+        previewSwatchTop = Color(0xFFFDE68A),
+        previewSwatchBottom = Color(0xFFB45309)
+    ),
+
+    MOON(
+        displayName = "Moon",
+        category = FilterCategory.INSTAGRAM,
+        // High-contrast artistic monochrome with lifted midtones
+        matrixValues = floatArrayOf(
+            0.34f, 0.62f, 0.14f, 0f, 4f,
+            0.34f, 0.62f, 0.14f, 0f, 4f,
+            0.34f, 0.62f, 0.14f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFCBD5E1),
+        overlayAlpha = 0.04f,
+        glowAccent = Color(0xFFE2E8F0),
+        vignetteAlpha = 0.24f,
+        bloomColor = Color(0xFFF8FAFC),
+        bloomAlpha = 0.12f,
+        previewSwatchTop = Color(0xFFE2E8F0),
+        previewSwatchBottom = Color(0xFF0F172A)
+    ),
+
+    AESTHETIC_MOODY(
+        displayName = "Aesthetic Moody",
+        category = FilterCategory.INSTAGRAM,
+        // Dark teal shadows & warm flattering skin tones for Reels
+        matrixValues = floatArrayOf(
+            1.14f, -0.02f, -0.06f, 0f, -6f,
+            -0.02f, 1.06f, 0.08f, 0f, -4f,
+            -0.04f, 0.10f, 1.18f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF0F766E),
+        overlayAlpha = 0.10f,
+        glowAccent = Color(0xFF2DD4BF),
+        vignetteAlpha = 0.28f,
+        leakColor = Color(0xFFEA580C),
+        leakAlpha = 0.10f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFF2DD4BF),
+        previewSwatchBottom = Color(0xFF134E4A)
+    ),
+
+    SOFT_PEACH(
+        displayName = "Soft Peach",
+        category = FilterCategory.INSTAGRAM,
+        // Dreamy pink/peach beauty glow with smooth skin softening
+        matrixValues = floatArrayOf(
+            1.18f, 0.08f, 0.02f, 0f, 18f,
+            0.04f, 1.04f, 0.04f, 0f, 12f,
+            0.02f, 0.04f, 1.02f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFDA4AF),
+        overlayAlpha = 0.12f,
+        glowAccent = Color(0xFFFB7185),
+        vignetteAlpha = 0.06f,
+        bloomColor = Color(0xFFFFE4E6),
+        bloomAlpha = 0.26f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFFECDD3),
+        previewSwatchBottom = Color(0xFFFB7185)
+    ),
+
+    RIO_DE_JANEIRO(
+        displayName = "Rio de Janeiro",
+        category = FilterCategory.INSTAGRAM,
+        // Tropical saturation + sunny radiant glow
+        matrixValues = floatArrayOf(
+            1.28f, 0.04f, -0.04f, 0f, 10f,
+            0.04f, 1.24f, -0.02f, 0f, 8f,
+            -0.06f, 0.04f, 1.18f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFBBF24),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFF34D399),
+        vignetteAlpha = 0.08f,
+        leakColor = Color(0xFF10B981),
+        leakAlpha = 0.14f,
+        bloomColor = Color(0xFFFEF08A),
+        bloomAlpha = 0.16f,
+        previewSwatchTop = Color(0xFFFDE047),
+        previewSwatchBottom = Color(0xFF059669)
+    ),
+
+    // -------------------------------------------------------------------------
+    // 5 Pro Cinematic & Viral Reels Filters (Special Effects)
+    // -------------------------------------------------------------------------
+
+    VHS_90S_CAMCORDER(
+        displayName = "VHS 90s",
+        category = FilterCategory.CINEMATIC_FX,
+        // Retro camcorder color bleed, lifted shadows, scanlines, date stamp & chromatic split
+        matrixValues = floatArrayOf(
+            1.10f, 0.10f, 0.04f, 0f, 16f,
+            0.04f, 1.00f, 0.08f, 0f, 14f,
+            0.04f, 0.08f, 0.88f, 0f, 18f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF59E0B),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFACC15),
+        vignetteAlpha = 0.28f,
+        leakColor = Color(0xFFEF4444),
+        leakAlpha = 0.14f,
+        hasFilmGrain = true,
+        hasScanlines = true,
+        hasDateStamp = true,
+        hasChromaticSplit = true,
+        previewSwatchTop = Color(0xFFFDE047),
+        previewSwatchBottom = Color(0xFF7F1D1D)
+    ),
+
+    NEON_CYBERPUNK_NIGHT(
+        displayName = "Neon Cyber",
+        category = FilterCategory.CINEMATIC_FX,
+        // Deep purple / electric cyan neon night look for viral Reels
+        matrixValues = floatArrayOf(
+            1.12f, -0.08f, 0.28f, 0f, -6f,
+            -0.06f, 1.04f, 0.24f, 0f, -2f,
+            0.22f, 0.16f, 1.44f, 0f, 22f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFA855F7),
+        overlayAlpha = 0.10f,
+        glowAccent = Color(0xFF00F5FF),
+        vignetteAlpha = 0.26f,
+        leakColor = Color(0xFFEC4899),
+        leakAlpha = 0.22f,
+        bloomColor = Color(0xFF22D3EE),
+        bloomAlpha = 0.16f,
+        hasScanlines = true,
+        previewSwatchTop = Color(0xFF00F5FF),
+        previewSwatchBottom = Color(0xFF6B21A8)
+    ),
+
+    GOLDEN_SUNSET_CINEMATIC(
+        displayName = "Golden Sunset",
+        category = FilterCategory.CINEMATIC_FX,
+        // Anamorphic warm flare + rich cinema shadows
+        matrixValues = floatArrayOf(
+            1.30f, 0.14f, -0.02f, 0f, 12f,
+            0.06f, 1.08f, -0.02f, 0f, 4f,
+            -0.04f, 0.02f, 0.72f, 0f, -12f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFEA580C),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFFF59E0B),
+        vignetteAlpha = 0.24f,
+        leakColor = Color(0xFFFBBF24),
+        leakAlpha = 0.24f,
+        bloomColor = Color(0xFFFED7AA),
+        bloomAlpha = 0.20f,
+        hasAnamorphicFlare = true,
+        previewSwatchTop = Color(0xFFFEF08A),
+        previewSwatchBottom = Color(0xFF9A3412)
+    ),
+
+    GLITCH_RGB_SPLIT(
+        displayName = "Glitch RGB",
+        category = FilterCategory.CINEMATIC_FX,
+        // Rhythmic beat-reactive digital glitch & RGB chromatic split
+        matrixValues = floatArrayOf(
+            1.22f, -0.06f, 0.08f, 0f, 0f,
+            -0.04f, 1.12f, 0.06f, 0f, -2f,
+            0.08f, -0.02f, 1.28f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF00F5FF),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFFF007F),
+        vignetteAlpha = 0.20f,
+        hasScanlines = true,
+        hasChromaticSplit = true,
+        isBeatReactiveGlitch = true,
+        previewSwatchTop = Color(0xFF00F5FF),
+        previewSwatchBottom = Color(0xFFFF007F)
+    ),
+
+    FILM_GRAIN_35MM(
+        displayName = "Film 35mm",
+        category = FilterCategory.CINEMATIC_FX,
+        // Authentic Kodak 35mm motion picture grade with organic grain & soft vignette
+        matrixValues = floatArrayOf(
+            1.14f, 0.06f, -0.02f, 0f, 8f,
+            0.02f, 1.08f, 0.02f, 0f, 6f,
+            -0.02f, 0.06f, 0.94f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFD97706),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFDE68A),
+        vignetteAlpha = 0.30f,
+        leakColor = Color(0xFFB45309),
+        leakAlpha = 0.14f,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFFDE68A),
+        previewSwatchBottom = Color(0xFF292524)
+    ),
+
+    // -------------------------------------------------------------------------
+    // Additional Aesthetic, Vibrant & Cinema Studio Presets (Total: 27 / 26 LUTs)
+    // -------------------------------------------------------------------------
+
     LOS_ANGELES(
         displayName = "Los Angeles",
         category = FilterCategory.AESTHETIC,
-        // Golden hour rich sunlight, vibrant oranges, soft lifted contrast
         matrixValues = floatArrayOf(
             1.22f, 0.10f, 0.00f, 0f, 16f,
             0.05f, 1.10f, 0.02f, 0f, 10f,
@@ -119,7 +432,6 @@ enum class CameraFilterPreset(
     TOKYO(
         displayName = "Tokyo",
         category = FilterCategory.CINEMA_RETRO,
-        // Moody cyberpunk: deep midnight blues, neon pink/cyan highlights, cinematic contrast
         matrixValues = floatArrayOf(
             1.08f, -0.06f, 0.18f, 0f, -8f,
             -0.04f, 1.06f, 0.18f, 0f, 2f,
@@ -139,7 +451,6 @@ enum class CameraFilterPreset(
     OSLO(
         displayName = "Oslo",
         category = FilterCategory.AESTHETIC,
-        // Clean minimal: crisp bright whites, subtly desaturated greens, airy Nordic light
         matrixValues = floatArrayOf(
             1.14f, 0.06f, 0.03f, 0f, 16f,
             0.05f, 1.02f, 0.08f, 0f, 16f,
@@ -156,48 +467,9 @@ enum class CameraFilterPreset(
         previewSwatchBottom = Color(0xFF38BDF8)
     ),
 
-    CLARENDON(
-        displayName = "Clarendon",
-        category = FilterCategory.VIBRANT,
-        // High-contrast punchy cool cyan highlights & crisp vibrant depth
-        matrixValues = floatArrayOf(
-            1.24f, -0.08f, -0.04f, 0f, -6f,
-            -0.06f, 1.26f, -0.02f, 0f, -2f,
-            -0.04f, 0.04f, 1.36f, 0f, 6f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFF38BDF8),
-        overlayAlpha = 0.05f,
-        glowAccent = Color(0xFF38BDF8),
-        vignetteAlpha = 0.14f,
-        previewSwatchTop = Color(0xFF67E8F9),
-        previewSwatchBottom = Color(0xFF1D4ED8)
-    ),
-
-    JUNO(
-        displayName = "Juno",
-        category = FilterCategory.VIBRANT,
-        // Warm vibrant reds & yellows + deep punchy shadows for standout travel/portrait pops
-        matrixValues = floatArrayOf(
-            1.30f, 0.04f, -0.08f, 0f, -4f,
-            0.02f, 1.20f, -0.06f, 0f, -4f,
-            -0.08f, -0.02f, 1.18f, 0f, -6f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFFFB7185),
-        overlayAlpha = 0.05f,
-        glowAccent = Color(0xFFFF5E7E),
-        vignetteAlpha = 0.15f,
-        leakColor = Color(0xFFF59E0B),
-        leakAlpha = 0.10f,
-        previewSwatchTop = Color(0xFFFF8A65),
-        previewSwatchBottom = Color(0xFFBE185D)
-    ),
-
     VINTAGE_1998(
         displayName = "Vintage 1998",
         category = FilterCategory.CINEMA_RETRO,
-        // Retro VHS: warm creamy highlights, lifted faded shadows, organic film grain & light leaks
         matrixValues = floatArrayOf(
             1.04f, 0.10f, 0.04f, 0f, 20f,
             0.05f, 0.98f, 0.06f, 0f, 16f,
@@ -218,7 +490,6 @@ enum class CameraFilterPreset(
     NOIR_PRO(
         displayName = "Noir Pro",
         category = FilterCategory.CINEMA_RETRO,
-        // High-contrast dramatic monochrome black & white
         matrixValues = floatArrayOf(
             0.38f, 0.70f, 0.18f, 0f, -18f,
             0.38f, 0.70f, 0.18f, 0f, -18f,
@@ -236,7 +507,6 @@ enum class CameraFilterPreset(
     CLASSIC_BW(
         displayName = "Classic B&W",
         category = FilterCategory.CINEMA_RETRO,
-        // Timeless silver-gelatin monochrome with rich midtones and subtle film grain
         matrixValues = floatArrayOf(
             0.33f, 0.59f, 0.11f, 0f, -4f,
             0.33f, 0.59f, 0.11f, 0f, -4f,
@@ -255,7 +525,6 @@ enum class CameraFilterPreset(
     GOLDEN_HOUR(
         displayName = "Golden Hour",
         category = FilterCategory.AESTHETIC,
-        // Warm amber sunset radiance with glowing skin lift and honey highlights
         matrixValues = floatArrayOf(
             1.26f, 0.12f, 0.02f, 0f, 20f,
             0.06f, 1.12f, 0.02f, 0f, 12f,
@@ -273,6 +542,78 @@ enum class CameraFilterPreset(
         isSoftSkin = true,
         previewSwatchTop = Color(0xFFFEF08A),
         previewSwatchBottom = Color(0xFFD97706)
+    ),
+
+    SOLAR_POP(
+        displayName = "Solar Pop",
+        category = FilterCategory.VIBRANT,
+        matrixValues = floatArrayOf(
+            1.32f, 0.06f, -0.06f, 0f, 6f,
+            0.04f, 1.18f, -0.04f, 0f, 4f,
+            -0.08f, -0.02f, 1.08f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFB923C),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFF97316),
+        vignetteAlpha = 0.08f,
+        previewSwatchTop = Color(0xFFFDBA74),
+        previewSwatchBottom = Color(0xFFEA580C)
+    ),
+
+    EMERALD_FRESH(
+        displayName = "Emerald",
+        category = FilterCategory.VIBRANT,
+        matrixValues = floatArrayOf(
+            0.96f, 0.02f, -0.04f, 0f, 2f,
+            0.04f, 1.24f, 0.04f, 0f, 6f,
+            -0.02f, 0.08f, 1.18f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF10B981),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFF34D399),
+        vignetteAlpha = 0.10f,
+        previewSwatchTop = Color(0xFF6EE7B7),
+        previewSwatchBottom = Color(0xFF047857)
+    ),
+
+    DREAM_PASTEL(
+        displayName = "Dream Pastel",
+        category = FilterCategory.AESTHETIC,
+        matrixValues = floatArrayOf(
+            1.08f, 0.08f, 0.08f, 0f, 20f,
+            0.06f, 1.06f, 0.10f, 0f, 20f,
+            0.08f, 0.08f, 1.18f, 0f, 24f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFE9D5FF),
+        overlayAlpha = 0.11f,
+        glowAccent = Color(0xFFC084FC),
+        vignetteAlpha = 0.04f,
+        bloomColor = Color(0xFFFAF5FF),
+        bloomAlpha = 0.22f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFF5D0FE),
+        previewSwatchBottom = Color(0xFF9333EA)
+    ),
+
+    WARM_AMBER(
+        displayName = "Warm Amber",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            1.20f, 0.10f, 0.00f, 0f, 12f,
+            0.06f, 1.04f, 0.00f, 0f, 6f,
+            -0.02f, 0.02f, 0.78f, 0f, -8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFD97706),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFF59E0B),
+        vignetteAlpha = 0.22f,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFFCD34D),
+        previewSwatchBottom = Color(0xFF78350F)
     );
 
     fun scaledMatrixValues(intensity: Float = 1f): FloatArray {
@@ -324,6 +665,12 @@ enum class CameraFilterPreset(
             if (clean.isEmpty() || clean.startsWith(BAKED_PREFIX, ignoreCase = true)) {
                 return ORIGINAL
             }
+            if (clean.equals("Paris", ignoreCase = true)) return PARIS
+            if (clean.equals("VHS 90s Camcorder", ignoreCase = true)) return VHS_90S_CAMCORDER
+            if (clean.equals("Neon Cyberpunk Night", ignoreCase = true)) return NEON_CYBERPUNK_NIGHT
+            if (clean.equals("Golden Sunset Cinematic", ignoreCase = true)) return GOLDEN_SUNSET_CINEMATIC
+            if (clean.equals("Glitch & RGB Split", ignoreCase = true)) return GLITCH_RGB_SPLIT
+            if (clean.equals("Film Grain 35mm", ignoreCase = true)) return FILM_GRAIN_35MM
             return entries.firstOrNull {
                 it.displayName.equals(clean, ignoreCase = true) || it.name.equals(clean, ignoreCase = true)
             } ?: ORIGINAL
@@ -341,8 +688,9 @@ enum class CameraFilterPreset(
 }
 
 /**
- * Draws atmospheric filter finishes (tint, Paris/Glam soft bloom, Golden Hour / Tokyo / VHS light leak,
- * vignette, and organic 1998 VHS film grain) onto any [Canvas] for photo/video baking.
+ * Draws atmospheric filter finishes (tint, soft bloom, light leaks, anamorphic flare,
+ * VHS 90s scanlines + date stamp, RGB split chromatic bars, organic 35mm film grain, and vignette)
+ * onto any [Canvas] for photo/video baking.
  */
 fun drawFilterAtmosphereOnCanvas(
     canvas: Canvas,
@@ -424,11 +772,82 @@ fun drawFilterAtmosphereOnCanvas(
         canvas.drawRect(0f, 0f, wf, hf, leakPaint)
     }
 
+    // Anamorphic warm horizontal sunset lens flare
+    if (preset.hasAnamorphicFlare) {
+        val flareY = hf * 0.34f
+        val flareH = maxOf(28f, hf * 0.08f)
+        val flareAlpha = (115 * alphaScale).toInt().coerceIn(0, 150)
+        val flarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, flareY, wf, flareY,
+                intArrayOf(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.argb((flareAlpha * 0.65f).toInt(), 251, 146, 60),
+                    android.graphics.Color.argb(flareAlpha, 254, 240, 138),
+                    android.graphics.Color.argb((flareAlpha * 0.65f).toInt(), 251, 146, 60),
+                    android.graphics.Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, flareY - flareH * 0.5f, wf, flareY + flareH * 0.5f, flarePaint)
+        val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb((130 * alphaScale).toInt(), 255, 251, 235)
+            strokeWidth = maxOf(2f, hf * 0.004f)
+        }
+        canvas.drawLine(wf * 0.08f, flareY, wf * 0.92f, flareY, streakPaint)
+    }
+
+    // Subtle chromatic RGB edge split / glitch bars
+    if (preset.hasChromaticSplit) {
+        val rng = Random(seed + 77)
+        val stripW = (wf * 0.035f * alphaScale).coerceAtLeast(4f)
+        val edgeAlpha = (62 * alphaScale).toInt().coerceIn(10, 96)
+        canvas.drawRect(0f, 0f, stripW, hf, Paint().apply {
+            color = android.graphics.Color.argb(edgeAlpha, 255, 0, 95)
+        })
+        canvas.drawRect(wf - stripW, 0f, wf, hf, Paint().apply {
+            color = android.graphics.Color.argb(edgeAlpha, 0, 245, 255)
+        })
+        if (preset.isBeatReactiveGlitch) {
+            val barCount = 4
+            for (b in 0 until barCount) {
+                val by = rng.nextFloat() * hf
+                val bh = (hf * (0.012f + rng.nextFloat() * 0.025f))
+                val isCyan = b % 2 == 0
+                val barPaint = Paint().apply {
+                    color = if (isCyan) {
+                        android.graphics.Color.argb((74 * alphaScale).toInt(), 0, 245, 255)
+                    } else {
+                        android.graphics.Color.argb((74 * alphaScale).toInt(), 255, 0, 127)
+                    }
+                }
+                canvas.drawRect(0f, by, wf, (by + bh).coerceAtMost(hf), barPaint)
+            }
+        }
+    }
+
+    // CRT / VHS retro horizontal scanlines
+    if (preset.hasScanlines) {
+        val step = maxOf(4f, hf / 150f)
+        val lineAlpha = (30 * alphaScale).toInt().coerceIn(6, 48)
+        val scanPaint = Paint().apply {
+            color = android.graphics.Color.argb(lineAlpha, 0, 0, 0)
+            strokeWidth = maxOf(1f, step * 0.30f)
+        }
+        var y = 0f
+        while (y < hf) {
+            canvas.drawLine(0f, y, wf, y, scanPaint)
+            y += step
+        }
+    }
+
     if (preset.hasFilmGrain) {
         val rng = Random(seed)
-        val speckCount = ((width * height) / 480).coerceIn(220, 2800)
-        val speckPaint = Paint().apply { strokeWidth = maxOf(1f, minOf(wf, hf) / 480f) }
-        val maxAlpha = (36 * alphaScale).toInt().coerceIn(6, 48)
+        val speckCount = ((width * height) / 460).coerceIn(240, 3000)
+        val speckPaint = Paint().apply { strokeWidth = maxOf(1f, minOf(wf, hf) / 460f) }
+        val maxAlpha = (40 * alphaScale).toInt().coerceIn(8, 52)
         for (i in 0 until speckCount) {
             val gx = rng.nextFloat() * wf
             val gy = rng.nextFloat() * hf
@@ -441,6 +860,21 @@ fun drawFilterAtmosphereOnCanvas(
             }
             canvas.drawPoint(gx, gy, speckPaint)
         }
+    }
+
+    // Retro VHS 90s Camcorder date stamp & PLAY indicator
+    if (preset.hasDateStamp) {
+        val textSizePx = maxOf(18f, minOf(wf, hf) * 0.036f)
+        val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb((225 * alphaScale).toInt(), 255, 243, 196)
+            textSize = textSizePx
+            typeface = android.graphics.Typeface.MONOSPACE
+            setShadowLayer(4f, 1.5f, 1.5f, android.graphics.Color.BLACK)
+        }
+        canvas.drawText("PLAY ▸", wf * 0.06f, hf * 0.12f, stampPaint)
+        val dateText = "98.07.14"
+        val tw = stampPaint.measureText(dateText)
+        canvas.drawText(dateText, wf - tw - wf * 0.06f, hf * 0.89f, stampPaint)
     }
 
     if (preset.vignetteAlpha > 0f) {

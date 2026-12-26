@@ -105,7 +105,7 @@ class XfloxFeatureUpgradesTest {
 
     @Test
     fun cameraFilterCatalogHasInstagramPresetsAndArFaceLenses() {
-        assertEquals(11, CameraFilterPreset.entries.size)
+        assertEquals(27, CameraFilterPreset.entries.size)
         val names = CameraFilterPreset.entries.map { it.displayName }
         assertEquals(names.size, names.distinct().size)
 
@@ -118,9 +118,16 @@ class XfloxFeatureUpgradesTest {
         assertEquals(CameraFilterPreset.TOKYO, tokyo)
         assertNotNull(tokyo.toComposeColorFilter(1f))
         assertTrue(tokyo.toComposeColorFilter(0f) == null)
+        assertEquals(CameraFilterPreset.PARIS, CameraFilterPreset.fromName("Paris"))
+        assertEquals(CameraFilterPreset.VHS_90S_CAMCORDER, CameraFilterPreset.fromName("VHS 90s Camcorder"))
+        assertEquals(CameraFilterPreset.GLITCH_RGB_SPLIT, CameraFilterPreset.fromName("Glitch & RGB Split"))
+        assertTrue(CameraFilterPreset.VHS_90S_CAMCORDER.hasScanlines)
+        assertTrue(CameraFilterPreset.VHS_90S_CAMCORDER.hasDateStamp)
+        assertTrue(CameraFilterPreset.GOLDEN_SUNSET_CINEMATIC.hasAnamorphicFlare)
+        assertTrue(CameraFilterPreset.GLITCH_RGB_SPLIT.isBeatReactiveGlitch)
 
         val arEntries = com.arshfaris.xflox.model.ArFaceFilter.entries
-        assertEquals(16, arEntries.size)
+        assertEquals(19, arEntries.size)
         val arNames = arEntries.map { it.displayName }
         assertEquals(arNames.size, arNames.distinct().size)
         val arShortLabels = arEntries.map { it.shortLabel }
@@ -132,5 +139,8 @@ class XfloxFeatureUpgradesTest {
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.DEVIL_HORNS))
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.FLOWER_CROWN))
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.THUG_LIFE_SHADES))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.HEART_EYES))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.BUNNY_EARS))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.ANGEL_HALO))
     }
 }

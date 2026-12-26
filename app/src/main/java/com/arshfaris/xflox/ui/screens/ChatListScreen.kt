@@ -123,6 +123,7 @@ import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.UserAvatar
+import com.arshfaris.xflox.ui.components.UserVerificationBadge
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
@@ -436,7 +437,7 @@ fun ChatListScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = currentUser.handle.trim().removePrefix("@").ifBlank { "Messages" },
+                            text = currentUser.handle.trim().removePrefix("@").let { if (it.isNotBlank()) "@$it" else "Messages" },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = TextPrimary,
                             maxLines = 1,
@@ -919,13 +920,20 @@ fun ChatListScreen(
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = peer.displayName,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            text = peer.displayName,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        UserVerificationBadge(user = peer, size = 15.dp)
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -941,9 +949,9 @@ fun ChatListScreen(
                                                 isBlocked -> "Blocked"
                                                 prefs.ownerChatShieldEnabled -> "Protected • Owner only"
                                                 isMutual -> "Unlocked • Chat & HD Calls ready"
-                                                status == FollowStatus.FOLLOW_BACK -> "Follow back to unlock calls"
-                                                status == FollowStatus.FOLLOWING -> "Waiting for follow back"
-                                                else -> "${peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode }} • Follow each other"
+                                                status == FollowStatus.FOLLOW_BACK -> "Flox Back to unlock calls"
+                                                status == FollowStatus.FOLLOWING -> "Waiting to Flox Back"
+                                                else -> "${peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode }} • Mutual Flox ⚡"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = when {
@@ -955,45 +963,6 @@ fun ChatListScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-
-                                // Floating 3D Neon Frosted-Glass Voice & Video Call Orbs right on the row
-                                CyberFloating3DOrbButton(
-                                    onClick = {
-                                        if (isMutual) startRealCall(peer, isVideo = false)
-                                        else viewModel.postStatusMessage("Follow each other first to unlock Voice Call")
-                                    },
-                                    orbSize = 40.dp,
-                                    ringStart = if (isMutual) ChatCyberCyan else Color(0xFF475569),
-                                    ringEnd = if (isMutual) NeonViolet else Color(0xFF334155),
-                                    isActive = isMutual,
-                                    testTag = "chat_row_audio_${peer.uid}"
-                                ) {
-                                    Icon(
-                                        imageVector = if (isBlocked) Icons.Rounded.PhoneDisabled else Icons.Rounded.Call,
-                                        contentDescription = "Voice call ${peer.displayName}",
-                                        tint = if (isMutual) ChatCyberCyan else TextSecondary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-
-                                CyberFloating3DOrbButton(
-                                    onClick = {
-                                        if (isMutual) startRealCall(peer, isVideo = true)
-                                        else viewModel.postStatusMessage("Follow each other first to unlock Video Call")
-                                    },
-                                    orbSize = 40.dp,
-                                    ringStart = if (isMutual) ChatCyberMagenta else Color(0xFF475569),
-                                    ringEnd = if (isMutual) ChatCyberCyan else Color(0xFF334155),
-                                    isActive = isMutual,
-                                    testTag = "chat_row_video_${peer.uid}"
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Videocam,
-                                        contentDescription = "Video call ${peer.displayName}",
-                                        tint = if (isMutual) ChatCyberMagenta else TextSecondary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
                             }
 
@@ -1340,7 +1309,7 @@ private fun LockedPeerRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode },
+                text = peer.handle.trim().removePrefix("@").let { if (it.isNotBlank()) "@$it" else peer.shortCode },
                 style = MaterialTheme.typography.labelSmall,
                 color = ChatCyberCyan
             )

@@ -212,7 +212,12 @@ object MediaVideoFilterBaker {
                     preset.bloomAlpha > 0f ||
                     preset.leakAlpha > 0f ||
                     preset.vignetteAlpha > 0f ||
-                    preset.hasFilmGrain
+                    preset.hasFilmGrain ||
+                    preset.hasScanlines ||
+                    preset.hasDateStamp ||
+                    preset.hasChromaticSplit ||
+                    preset.isBeatReactiveGlitch ||
+                    preset.hasAnamorphicFlare
                 ))
             if (needsOverlay) {
                 val overlayW = minOf(videoW, 720)

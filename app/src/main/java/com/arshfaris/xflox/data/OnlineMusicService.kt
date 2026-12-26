@@ -97,6 +97,76 @@ object OnlineMusicService {
             }
         }
 
+    /**
+     * Rich category queries for Music Player & Reels/Story Music Picker.
+     * Special multi-query aggregation populates Slowed & Phonk and Naat Sharif generously.
+     */
+    val CURATED_CATEGORIES: List<String> = listOf(
+        "Trending",
+        "Slowed & Phonk",
+        "Naat Sharif",
+        "Bollywood Hits",
+        "Punjabi Vibes",
+        "Lo-Fi Chill",
+        "Romantic"
+    )
+
+    fun queriesForCategory(category: String): List<String> = when (category.trim().lowercase(Locale.US)) {
+        "slowed & phonk", "slowed", "phonk" -> listOf(
+            "phonk drift bass boosted",
+            "slowed reverb hindi songs",
+            "brazilian phonk slowed",
+            "lofi slowed reverb aesthetic"
+        )
+        "naat sharif", "naat" -> listOf(
+            "Owais Raza Qadri naat",
+            "Azmat Raza Bhagalpuri naat",
+            "Dilbar Shahi naat",
+            "Hafiz Tahir Qadri naat",
+            "Islamic naat sharif"
+        )
+        "trending" -> listOf("Bollywood trending hits", "Arijit Singh hits")
+        "bollywood hits" -> listOf("Bollywood superhit songs")
+        "punjabi vibes" -> listOf("Punjabi trending songs")
+        "lo-fi chill" -> listOf("Hindi lofi chill beats")
+        "romantic" -> listOf("Romantic Bollywood songs")
+        else -> listOf(category.trim().ifBlank { "Bollywood trending hits" })
+    }
+
+    suspend fun searchCategory(category: String): Result<List<OnlineMusicTrack>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val queries = queriesForCategory(category)
+                val merged = LinkedHashMap<String, OnlineMusicTrack>()
+                var lastFailure: Throwable? = null
+                for (q in queries) {
+                    val res = searchTracks(q)
+                    if (res.isSuccess) {
+                        res.getOrNull().orEmpty().forEach { track ->
+                            val dedupKey = "${track.title.lowercase(Locale.US)}|${track.artist.lowercase(Locale.US)}"
+                            if (dedupKey !in merged) {
+                                merged[dedupKey] = track
+                            }
+                        }
+                    } else {
+                        lastFailure = res.exceptionOrNull()
+                    }
+                    if (merged.size >= 40) break
+                }
+                if (merged.isNotEmpty()) {
+                    Result.success(merged.values.toList())
+                } else if (lastFailure != null) {
+                    Result.failure(lastFailure)
+                } else {
+                    Result.success(emptyList())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
     internal fun parseItunesTracks(rawJson: String): List<OnlineMusicTrack> {
         val root = JSONObject(rawJson)
         val results = root.optJSONArray("results") ?: return emptyList()

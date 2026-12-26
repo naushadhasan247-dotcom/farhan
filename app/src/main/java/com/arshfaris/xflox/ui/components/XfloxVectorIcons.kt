@@ -193,35 +193,36 @@ fun Cyber3DNeonBadge(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     accent: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 38.dp
+    size: Dp = 40.dp
 ) {
-    val badgeShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val badgeShape = androidx.compose.foundation.shape.RoundedCornerShape(13.dp)
     Box(
         modifier = modifier
             .size(size)
             .shadow(
-                elevation = 10.dp,
+                elevation = 12.dp,
                 shape = badgeShape,
-                ambientColor = accent,
+                ambientColor = accent.copy(alpha = 0.7f),
                 spotColor = Color(0xFF00F5FF)
             )
             .clip(badgeShape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        accent.copy(alpha = 0.34f),
-                        Color(0xFF1B1534).copy(alpha = 0.94f),
-                        Color(0xFF100C22).copy(alpha = 0.96f)
+                        accent.copy(alpha = 0.44f),
+                        Color(0xFF23184A).copy(alpha = 0.95f),
+                        Color(0xFF0D0B20).copy(alpha = 0.98f)
                     )
                 )
             )
             .border(
-                width = 1.15.dp,
+                width = 1.25.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.60f),
-                        accent.copy(alpha = 0.88f),
-                        Color(0xFF00F5FF).copy(alpha = 0.45f)
+                        Color.White.copy(alpha = 0.78f),
+                        accent.copy(alpha = 0.95f),
+                        Color(0xFFFF2B9B).copy(alpha = 0.65f),
+                        Color(0xFF00F5FF).copy(alpha = 0.72f)
                     )
                 ),
                 shape = badgeShape

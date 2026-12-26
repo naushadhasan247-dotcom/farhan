@@ -15,19 +15,22 @@ object AppConfig {
             ?.toSet()
             .orEmpty()
 
-    fun isAdminEmail(email: String?): Boolean {
-        val clean = email?.trim()?.lowercase().orEmpty()
-        if (clean.isBlank()) return false
-        if (clean == "arshfaris23@gmail.com") return true
-        return clean in ADMIN_EMAILS
-    }
+    const val FOUNDER_ADMIN_EMAIL: String = "arshfaris23@gmail.com"
+
+    fun isFounderAdminEmail(email: String?): Boolean =
+        email?.trim()?.lowercase() == FOUNDER_ADMIN_EMAIL
+
+    fun isAdminEmail(email: String?): Boolean =
+        isFounderAdminEmail(email)
 
     // Primary & backup Gemini API keys for XAI Assistant & Help/Support (injected via GitHub Secrets / .env -> BuildConfig)
     val GEMINI_API_KEY: String
         get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY)
 
     val GEMINI_API_KEY_2: String
-        get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY_2)
+        get() = sanitizeGeminiKey(
+            BuildConfig.GEMINI_API_KEY2.ifBlank { BuildConfig.GEMINI_API_KEY_2 }
+        )
 
     val GEMINI_API_KEYS: List<String>
         get() = resolveGeminiApiKeys()

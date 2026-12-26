@@ -119,10 +119,10 @@ object NotificationHelper {
 
         val socialChannel = NotificationChannel(
             CHANNEL_SOCIAL,
-            "Followers & Activity",
+            "Floxers & Activity",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Real-time alerts when someone follows you or follows back"
+            description = "Real-time alerts when someone Floxes you, Floxes back, or says Hi"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 90L, 60L, 90L)
@@ -403,15 +403,15 @@ object NotificationHelper {
 
         val title = when {
             redactForOwner -> "X Flox"
-            isFollowBack -> "$displayName followed you back!"
-            else -> "$displayName started following you"
+            isFollowBack -> "$displayName Floxed you back! ⚡"
+            else -> "$displayName Floxed you!"
         }
         val body = when {
-            redactForOwner -> "New follower alert • Owner check required"
-            isFollowBack && cleanHandle.isNotBlank() -> "$cleanHandle • Mutual follow! Chat & call unlocked"
-            isFollowBack -> "Mutual follow! Chat & call unlocked"
-            cleanHandle.isNotBlank() -> "$cleanHandle • Tap to view profile & follow back"
-            else -> "Tap to view profile & follow back"
+            redactForOwner -> "New Flox alert • Owner check required"
+            isFollowBack && cleanHandle.isNotBlank() -> "@$cleanHandle • Mutual Flox ⚡! Chat & HD calls unlocked"
+            isFollowBack -> "Mutual Flox ⚡! Chat & HD calls unlocked"
+            cleanHandle.isNotBlank() -> "@$cleanHandle • Tap to view profile & Flox Back"
+            else -> "Tap to view profile & Flox Back"
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
@@ -432,6 +432,65 @@ object NotificationHelper {
         try {
             NotificationManagerCompat.from(context)
                 .notify((actorUid.hashCode() and 0x7FFFF) + 2000, notification)
+        } catch (_: SecurityException) {
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun showSayHiNotification(
+        context: Context,
+        actorUid: String,
+        actorName: String,
+        actorHandle: String = ""
+    ) {
+        ensureChannels(context)
+        val redactForOwner = isOwnerNotificationPrivacyActive(context)
+        val displayName = actorName.trim().ifBlank {
+            actorHandle.trim().ifBlank { "Someone" }
+        }
+        val cleanHandle = actorHandle.trim().removePrefix("@")
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (actorUid.isNotBlank()) {
+                putExtra(EXTRA_OPEN_PROFILE_UID, actorUid)
+            }
+            putExtra(EXTRA_FROM_NOTIFICATION, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            (actorUid.hashCode() + 4299),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = if (redactForOwner) "X Flox" else "$displayName said Hi! 👋"
+        val body = when {
+            redactForOwner -> "New wave alert • Owner check required"
+            cleanHandle.isNotBlank() -> "@$cleanHandle waved at you — Flox Back to start chatting!"
+            else -> "Waved at you — Flox Back to start chatting!"
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(
+                if (redactForOwner) NotificationCompat.VISIBILITY_PRIVATE
+                else NotificationCompat.VISIBILITY_PUBLIC
+            )
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify((actorUid.hashCode() and 0x7FFFF) + 2500, notification)
         } catch (_: SecurityException) {
         } catch (_: Throwable) {
         }

@@ -485,10 +485,10 @@ class UserPreferencesStore(private val context: Context) {
             .map { prefs ->
                 com.arshfaris.xflox.model.XaiUsageQuota(
                     freePhotosUsed = prefs[photoUsedKey] ?: 0,
-                    freePhotoLimit = 5,
+                    freePhotoLimit = 10,
                     extraPhotoCredits = prefs[photoExtraKey] ?: 0,
                     freeVideosUsed = prefs[videoUsedKey] ?: 0,
-                    freeVideoLimit = 2,
+                    freeVideoLimit = 0,
                     extraVideoCredits = prefs[videoExtraKey] ?: 0
                 )
             }
@@ -498,7 +498,7 @@ class UserPreferencesStore(private val context: Context) {
         val safeUid = uid.trim().ifBlank { "default" }
         val usedKey = intPreferencesKey(if (isVideo) "xai_video_used_$safeUid" else "xai_photo_used_$safeUid")
         val extraKey = intPreferencesKey(if (isVideo) "xai_video_extra_$safeUid" else "xai_photo_extra_$safeUid")
-        val limit = if (isVideo) 2 else 5
+        val limit = if (isVideo) 0 else 10
         context.xfloxDataStore.edit { prefs ->
             val used = prefs[usedKey] ?: 0
             val extra = prefs[extraKey] ?: 0

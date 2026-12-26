@@ -115,9 +115,9 @@ class XfloxApplication : Application(), ImageLoaderFactory {
             val memPercent = DevicePerformanceOptimizer.coilMemoryCachePercent(deviceProfile.tier)
             val diskBytes = DevicePerformanceOptimizer.coilDiskCacheBytes(deviceProfile.tier)
             val okHttpClient = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
@@ -140,7 +140,7 @@ class XfloxApplication : Application(), ImageLoaderFactory {
                         .build()
                 }
                 .respectCacheHeaders(false)
-                .crossfade(true)
+                .crossfade(120)
                 .allowRgb565(deviceProfile.isLowRamDevice)
                 .build()
         } catch (_: Throwable) {

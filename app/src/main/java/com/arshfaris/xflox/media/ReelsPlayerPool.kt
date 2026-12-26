@@ -29,19 +29,42 @@ class PooledReelPlayer internal constructor(
     internal var lastUsedAtMs: Long = System.currentTimeMillis()
     internal var inUse: Boolean = false
 
-    fun applyStreamingProfile(profile: StreamingProfile, manualDataSaver: Boolean) {
+    fun applyStreamingProfile(
+        profile: StreamingProfile,
+        manualDataSaver: Boolean,
+        preferredQualityHeight: Int = 0
+    ) {
         if (isAudioOnly) return
         val forceSaver = profile.isDataSaverActive || manualDataSaver
         val params = trackSelector.buildUponParameters().apply {
-            if (forceSaver) {
-                val maxW = if (profile.isDataSaverActive) profile.maxVideoWidth else 540
-                val maxH = if (profile.isDataSaverActive) profile.maxVideoHeight else 960
-                val maxBps = if (profile.isDataSaverActive) profile.maxVideoBitrateBps else 750_000
-                setMaxVideoSize(maxW, maxH)
-                setMaxVideoBitrate(maxBps)
-            } else {
-                clearVideoSizeConstraints()
-                setMaxVideoBitrate(Int.MAX_VALUE)
+            when {
+                preferredQualityHeight > 0 -> {
+                    val maxW = when (preferredQualityHeight) {
+                        480 -> 480
+                        720 -> 720
+                        1080 -> 1080
+                        else -> Int.MAX_VALUE
+                    }
+                    val maxH = when (preferredQualityHeight) {
+                        480 -> 854
+                        720 -> 1280
+                        1080 -> 1920
+                        else -> Int.MAX_VALUE
+                    }
+                    setMaxVideoSize(maxW, maxH)
+                    setMaxVideoBitrate(Int.MAX_VALUE)
+                }
+                forceSaver -> {
+                    val maxW = if (profile.isDataSaverActive) profile.maxVideoWidth else 540
+                    val maxH = if (profile.isDataSaverActive) profile.maxVideoHeight else 960
+                    val maxBps = if (profile.isDataSaverActive) profile.maxVideoBitrateBps else 750_000
+                    setMaxVideoSize(maxW, maxH)
+                    setMaxVideoBitrate(maxBps)
+                }
+                else -> {
+                    clearVideoSizeConstraints()
+                    setMaxVideoBitrate(Int.MAX_VALUE)
+                }
             }
         }.build()
         trackSelector.parameters = params

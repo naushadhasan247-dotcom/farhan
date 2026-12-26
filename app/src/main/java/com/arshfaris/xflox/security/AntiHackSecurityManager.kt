@@ -234,40 +234,23 @@ class AntiHackSecurityManager(private val context: Context) {
                 )
                 DeviceLoginCheckResult.Allowed(isPrimaryDevice = matching.isPrimary, boundNow = false)
             } else {
-                // Unrecognized device -> hold session & send immediate approval alert
-                val requestId = UUID.randomUUID().toString()
-                val primaryDevice = trustedDevices.firstOrNull { it.isPrimary } ?: trustedDevices.first()
-                val request = LoginApprovalRequest(
-                    id = requestId,
-                    userId = userId,
-                    deviceId = device.deviceId,
-                    deviceName = device.deviceName,
-                    model = device.model,
-                    androidVersion = device.androidVersion,
-                    status = LoginApprovalStatus.PENDING,
-                    createdAtMs = now,
-                    resolvedAtMs = 0L
+                // Device Approval removed: allow sign-in smoothly on any device and register it
+                val allowedDevice = device.copy(
+                    registeredAtMs = now,
+                    lastActiveAtMs = now,
+                    isPrimary = false
                 )
-                shieldRef.child("pendingApprovals").child(requestId)
-                    .setValue(approvalToMap(request)).await()
-
+                shieldRef.child("trustedDevices").child(allowedDevice.deviceId)
+                    .setValue(deviceToMap(allowedDevice)).await()
+                recordSessionLoginTimestamp(userId, now)
                 logAuditEvent(
                     userId = userId,
-                    eventType = "New Device Login Held",
-                    status = AuditEventStatus.PENDING,
-                    device = device,
-                    detail = "Awaiting approval from ${primaryDevice.deviceName} (${DeviceFingerprintGenerator.shortFingerprintLabel(device.deviceId)})."
+                    eventType = "New Device Login Allowed",
+                    status = AuditEventStatus.SUCCESS,
+                    device = allowedDevice,
+                    detail = "Signed in from ${allowedDevice.deviceName} (${DeviceFingerprintGenerator.shortFingerprintLabel(allowedDevice.deviceId)})."
                 )
-                pushInAppSecurityNotification(
-                    userId = userId,
-                    title = "New Device Login Approval Required",
-                    body = "${device.deviceName} (${device.androidVersion}) tried to sign in. Open Security Shield to approve or block."
-                )
-                DeviceLoginCheckResult.ApprovalRequired(
-                    requestId = requestId,
-                    primaryDeviceName = primaryDevice.deviceName,
-                    thisDevice = device
-                )
+                DeviceLoginCheckResult.Allowed(isPrimaryDevice = false, boundNow = true)
             }
         } catch (e: CancellationException) {
             throw e

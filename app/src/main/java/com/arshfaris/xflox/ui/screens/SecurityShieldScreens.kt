@@ -236,10 +236,7 @@ fun SecurityShieldDashboardDialog(
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ShieldBadgePill(label = "FLAG_SECURE ON", color = NeonCyan)
-                                ShieldBadgePill(label = "${shieldState.trustedDevices.size} Trusted", color = NeonMint)
-                                if (shieldState.pendingApprovals.isNotEmpty()) {
-                                    ShieldBadgePill(label = "${shieldState.pendingApprovals.size} Pending", color = NeonOrange)
-                                }
+                                ShieldBadgePill(label = "${shieldState.trustedDevices.size} Devices", color = NeonMint)
                             }
                         }
                     }
@@ -260,41 +257,6 @@ fun SecurityShieldDashboardDialog(
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
-                    }
-                }
-
-                // Pending New Device Login Approvals
-                if (shieldState.pendingApprovals.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "PENDING LOGIN APPROVALS (${shieldState.pendingApprovals.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = NeonOrange,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                    items(shieldState.pendingApprovals, key = { it.id }) { req ->
-                        PendingApprovalCard(
-                            request = req,
-                            onApprove = {
-                                scope.launch {
-                                    manager.approveDeviceLogin(userId, req).onSuccess {
-                                        statusNotice = "Approved ${req.deviceName}."
-                                    }.onFailure {
-                                        statusNotice = it.localizedMessage ?: "Failed to approve device."
-                                    }
-                                }
-                            },
-                            onDeny = {
-                                scope.launch {
-                                    manager.denyDeviceLogin(userId, req).onSuccess {
-                                        statusNotice = "Blocked login from ${req.deviceName}."
-                                    }.onFailure {
-                                        statusNotice = it.localizedMessage ?: "Failed to block device."
-                                    }
-                                }
-                            }
-                        )
                     }
                 }
 

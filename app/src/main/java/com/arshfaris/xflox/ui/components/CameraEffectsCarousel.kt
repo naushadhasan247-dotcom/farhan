@@ -47,6 +47,9 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material.icons.rounded.Flare
+import androidx.compose.material.icons.rounded.CrueltyFree
+import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -71,6 +74,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,14 +96,16 @@ enum class StudioEffectDeckMode(val label: String) {
 
 /**
  * Live atmospheric grading overlay matching photo/video baking parity:
- * soft glow bloom (Paris/Oslo), warm light leaks (Los Angeles / Tokyo / Vintage 1998),
- * organic retro VHS grain animation (Vintage 1998), and vignette.
+ * soft glow bloom, warm light leaks, anamorphic golden sunset flare,
+ * retro VHS 90s scanlines + date stamp, beat-reactive Glitch & RGB Split,
+ * organic 35mm film grain animation, and vignette.
  */
 @Composable
 fun InstagramFilterAtmosphereOverlay(
     filter: CameraFilterPreset,
     intensity: Float = 1f,
-    applyFallbackTint: Boolean = false
+    applyFallbackTint: Boolean = false,
+    beatEnergy: Float = 0f
 ) {
     val alphaScale = intensity.coerceIn(0f, 1f)
     val smoothOverlayColor by animateColorAsState(
@@ -177,6 +183,96 @@ fun InstagramFilterAtmosphereOverlay(
                 )
         )
     }
+    // Anamorphic warm horizontal lens flare for Golden Sunset Cinematic
+    if (filter.hasAnamorphicFlare && alphaScale > 0.04f) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val flareY = size.height * 0.34f
+            val flareH = (size.height * 0.09f).coerceAtLeast(32f)
+            val fa = (0.46f * alphaScale).coerceIn(0f, 0.55f)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFFFB923C).copy(alpha = fa * 0.65f),
+                        Color(0xFFFEF08A).copy(alpha = fa),
+                        Color(0xFFFB923C).copy(alpha = fa * 0.65f),
+                        Color.Transparent
+                    )
+                ),
+                topLeft = Offset(0f, flareY - flareH * 0.5f),
+                size = androidx.compose.ui.geometry.Size(size.width, flareH)
+            )
+            drawLine(
+                color = Color(0xFFFFFBEB).copy(alpha = (0.55f * alphaScale).coerceIn(0f, 0.65f)),
+                start = Offset(size.width * 0.06f, flareY),
+                end = Offset(size.width * 0.94f, flareY),
+                strokeWidth = 3.2f
+            )
+        }
+    }
+
+    // Subtle chromatic RGB edge split & beat-reactive digital glitch slices
+    if (filter.hasChromaticSplit && alphaScale > 0.04f) {
+        val glitchTransition = rememberInfiniteTransition(label = "glitchTick")
+        val gTick by glitchTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "glitchPhase"
+        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val energyBoost = 1f + beatEnergy.coerceIn(0f, 1f) * 1.1f
+            val stripW = (size.width * 0.028f * alphaScale * energyBoost).coerceAtLeast(4f)
+            val edgeAlpha = (0.22f * alphaScale * energyBoost).coerceIn(0.05f, 0.42f)
+            drawRect(
+                color = Color(0xFFFF005F).copy(alpha = edgeAlpha),
+                topLeft = Offset.Zero,
+                size = androidx.compose.ui.geometry.Size(stripW, size.height)
+            )
+            drawRect(
+                color = Color(0xFF00F5FF).copy(alpha = edgeAlpha),
+                topLeft = Offset(size.width - stripW, 0f),
+                size = androidx.compose.ui.geometry.Size(stripW, size.height)
+            )
+            if (filter.isBeatReactiveGlitch) {
+                val rng = Random(707 + gTick.toInt())
+                val bars = if (beatEnergy > 0.45f) 6 else 3
+                for (b in 0 until bars) {
+                    val by = rng.nextFloat() * size.height
+                    val bh = size.height * (0.010f + rng.nextFloat() * 0.026f * energyBoost)
+                    val isCyan = b % 2 == 0
+                    drawRect(
+                        color = (if (isCyan) Color(0xFF00F5FF) else Color(0xFFFF007F))
+                            .copy(alpha = (0.18f * alphaScale * energyBoost).coerceIn(0.06f, 0.36f)),
+                        topLeft = Offset(0f, by),
+                        size = androidx.compose.ui.geometry.Size(size.width, bh)
+                    )
+                }
+            }
+        }
+    }
+
+    // CRT / VHS retro horizontal scanlines
+    if (filter.hasScanlines && alphaScale > 0.04f) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = (size.height / 140f).coerceAtLeast(5f)
+            val la = (0.13f * alphaScale).coerceIn(0.02f, 0.20f)
+            var y = 0f
+            while (y < size.height) {
+                drawLine(
+                    color = Color.Black.copy(alpha = la),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = (step * 0.28f).coerceAtLeast(1.1f)
+                )
+                y += step
+            }
+        }
+    }
+
     if (filter.hasFilmGrain && alphaScale > 0.05f) {
         val grainTransition = rememberInfiniteTransition(label = "vhsGrainTick")
         val tick by grainTransition.animateFloat(
@@ -191,8 +287,8 @@ fun InstagramFilterAtmosphereOverlay(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val seed = tick.toInt()
             val rng = Random(1998 + seed)
-            val specks = 280
-            val a = (0.14f * alphaScale).coerceIn(0.02f, 0.20f)
+            val specks = 300
+            val a = (0.15f * alphaScale).coerceIn(0.02f, 0.22f)
             for (i in 0 until specks) {
                 val gx = rng.nextFloat() * size.width
                 val gy = rng.nextFloat() * size.height
@@ -204,6 +300,33 @@ fun InstagramFilterAtmosphereOverlay(
             }
         }
     }
+
+    // VHS 90s camcorder PLAY + date stamp overlay
+    if (filter.hasDateStamp && alphaScale > 0.08f) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = "PLAY ▸",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = Color(0xFFFFF3C4).copy(alpha = (0.86f * alphaScale).coerceIn(0f, 0.92f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 22.dp, top = 74.dp)
+            )
+            Text(
+                text = "98.07.14",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = Color(0xFFFFF3C4).copy(alpha = (0.86f * alphaScale).coerceIn(0f, 0.92f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = 265.dp)
+            )
+        }
+    }
+
     if (smoothVignetteAlpha > 0.002f) {
         Box(
             modifier = Modifier
@@ -271,15 +394,22 @@ fun FilterIntensitySliderBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.56f))
+            .border(1.dp, preset.glowAccent.copy(alpha = 0.36f), RoundedCornerShape(999.dp))
+            .padding(start = 14.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = "${pct}%",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = preset.glowAccent,
-            modifier = Modifier.width(38.dp)
+            modifier = Modifier
+                .width(38.dp)
+                .clickable { onIntensityChange(0.85f) }
+                .semantics { contentDescription = "Reset filter intensity to 85%" }
         )
         Slider(
             value = intensity.coerceIn(0f, 1f),
@@ -287,7 +417,7 @@ fun FilterIntensitySliderBar(
             valueRange = 0f..1f,
             modifier = Modifier
                 .weight(1f)
-                .height(28.dp)
+                .heightIn(min = 40.dp)
                 .testTag("filter_intensity_slider"),
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
@@ -591,6 +721,9 @@ fun ArLensCarouselRow(
                 ArFaceFilter.NEON_CROWN -> Icons.Rounded.WorkspacePremium
                 ArFaceFilter.PARTY_GLASSES -> Icons.Rounded.Celebration
                 ArFaceFilter.NEON_MASK -> Icons.Rounded.TheaterComedy
+                ArFaceFilter.HEART_EYES -> Icons.Rounded.VolunteerActivism
+                ArFaceFilter.BUNNY_EARS -> Icons.Rounded.CrueltyFree
+                ArFaceFilter.ANGEL_HALO -> Icons.Rounded.Flare
             }
             Column(
                 modifier = Modifier
@@ -675,7 +808,9 @@ fun ArLensCarouselRow(
                                 ArFaceFilter.SPARKLE_GLAM,
                                 ArFaceFilter.CUTE_PUPPY,
                                 ArFaceFilter.BUTTERFLY_CROWN,
-                                ArFaceFilter.CUTE_CAT -> Color(0xFF1F160D)
+                                ArFaceFilter.CUTE_CAT,
+                                ArFaceFilter.BUNNY_EARS,
+                                ArFaceFilter.ANGEL_HALO -> Color(0xFF1F160D)
                                 else -> Color.White
                             },
                             modifier = Modifier.size(26.dp)

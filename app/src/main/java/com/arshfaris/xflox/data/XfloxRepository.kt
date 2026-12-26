@@ -1042,6 +1042,33 @@ class XfloxRepository(
         Result.failure(e)
     }
 
+    suspend fun deleteReel(reelId: String): Result<Unit> = try {
+        database.getReference("reels").child(reelId).removeValue().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun deleteFeedPost(postId: String): Result<Unit> = try {
+        database.getReference("posts").child(postId).removeValue().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> = try {
+        database.getReference("stories").child(storyId).removeValue().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun toggleLikeFeedPost(
         postId: String,
         currentlyLiked: Boolean,
@@ -1194,6 +1221,21 @@ class XfloxRepository(
         database.getReference("users").child(targetUid).updateChildren(
             mapOf(
                 "isSuspended" to suspended,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun setUserYellowTick(targetUid: String, enabled: Boolean): Result<Unit> = try {
+        requireUid()
+        database.getReference("users").child(targetUid).updateChildren(
+            mapOf(
+                "yellowTickVerified" to enabled,
                 "updatedAt" to System.currentTimeMillis()
             )
         ).await()

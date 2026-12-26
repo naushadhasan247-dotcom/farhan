@@ -157,6 +157,10 @@ internal object ArFaceAccessoriesRenderer {
         canvas.drawLine(-offset - lensW * 0.46f, -lensH * 0.26f, -span * 1.15f, -lensH * 0.28f, frameGold)
         canvas.drawLine(offset + lensW * 0.46f, -lensH * 0.26f, span * 1.15f, -lensH * 0.28f, frameGold)
 
+        // Subtle animated sparkle glint on upper-right frame corner
+        val glintPulse = 0.55f + 0.45f * sin(animPhase * 2f * PI.toFloat())
+        drawStar(canvas, offset + lensW * 0.42f, -lensH * 0.34f, maxOf(7f, span * 0.14f * glintPulse), Color.rgb(255, 248, 200))
+
         canvas.restore()
     }
 
@@ -546,5 +550,263 @@ internal object ArFaceAccessoriesRenderer {
         }
         canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
         canvas.drawCircle(cx, cy, maxOf(1.5f, r * 0.18f), Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. HEART EYES & BLUSH (Sparkling Floating Hearts + Rosy Cheeks)
+    // -------------------------------------------------------------------------
+    fun drawHeartEyesAndBlushFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPoint(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPoint(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val lc = mapNormPoint(face.leftCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val rc = mapNormPoint(face.rightCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpan(le, re)
+        val pulse = 1f + 0.12f * sin(animPhase * 4f * PI.toFloat()) + face.smilingProb * 0.10f
+
+        // Soft glowing rosy cheek blush
+        for (cheek in listOf(lc, rc)) {
+            val br = span * (0.36f + face.smilingProb * 0.08f)
+            val blush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    cheek.x, cheek.y, br,
+                    intArrayOf(
+                        Color.argb(145, 255, 82, 140),
+                        Color.argb(55, 255, 138, 180),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(cheek.x, cheek.y, br, blush)
+        }
+
+        // Glossy beating heart directly over each eye
+        for (eye in listOf(le, re)) {
+            canvas.save()
+            canvas.translate(eye.x, eye.y)
+            canvas.rotate(face.rollDeg)
+            val hs = span * 0.54f * pulse
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, 255, 46, 120)
+                maskFilter = BlurMaskFilter(maxOf(4f, hs * 0.25f), BlurMaskFilter.Blur.NORMAL)
+            }
+            val heartPath = buildHeartPath(0f, 0f, hs)
+            canvas.drawPath(heartPath, glow)
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, -hs * 0.5f, 0f, hs * 0.4f,
+                    intArrayOf(Color.rgb(255, 175, 205), Color.rgb(255, 46, 120), Color.rgb(190, 18, 60)),
+                    null, Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawPath(heartPath, fill)
+            // Specular highlight dot
+            canvas.drawOval(
+                RectF(-hs * 0.26f, -hs * 0.28f, -hs * 0.08f, -hs * 0.14f),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 255, 255, 255) }
+            )
+            canvas.restore()
+        }
+
+        // Floating mini sparkle hearts drifting around temples
+        val midX = (le.x + re.x) * 0.5f
+        val midY = (le.y + re.y) * 0.5f
+        for (i in 0 until 4) {
+            val side = if (i % 2 == 0) -1f else 1f
+            val p = (animPhase + i * 0.25f) % 1f
+            val hx = midX + side * (span * (0.90f + (i / 2) * 0.22f))
+            val hy = midY - p * span * 1.1f
+            val alpha = ((1f - p) * 230).toInt().coerceIn(0, 230)
+            val mini = buildHeartPath(hx, hy, span * 0.18f)
+            canvas.drawPath(mini, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alpha, 255, 105, 165)
+            })
+        }
+    }
+
+    private fun buildHeartPath(cx: Float, cy: Float, size: Float): Path = Path().apply {
+        moveTo(cx, cy + size * 0.36f)
+        cubicTo(cx - size * 0.68f, cy - size * 0.06f, cx - size * 0.54f, cy - size * 0.64f, cx, cy - size * 0.22f)
+        cubicTo(cx + size * 0.54f, cy - size * 0.64f, cx + size * 0.68f, cy - size * 0.06f, cx, cy + size * 0.36f)
+        close()
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. BUNNY EARS & WHISKERS (Animated Tall Bunny Ears + Cute Nose)
+    // -------------------------------------------------------------------------
+    fun drawBunnyEarsFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPoint(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPoint(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val nose = mapNormPoint(face.noseTip, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val lt = mapNormPoint(face.leftTemple, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val rt = mapNormPoint(face.rightTemple, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val lc = mapNormPoint(face.leftCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val rc = mapNormPoint(face.rightCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpan(le, re)
+        val earBounce = sin(animPhase * 2f * PI.toFloat()) * (5f + face.smilingProb * 4f)
+
+        // Soft peach-pink cheek blush
+        for (cheek in listOf(lc, rc)) {
+            canvas.drawCircle(
+                cheek.x, cheek.y, span * 0.30f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cheek.x, cheek.y, span * 0.30f,
+                        intArrayOf(Color.argb(115, 255, 168, 198), Color.TRANSPARENT),
+                        null, Shader.TileMode.CLAMP
+                    )
+                }
+            )
+        }
+
+        // Tall plush white bunny ears with pink inner canal
+        val earW = span * 0.48f
+        val earH = span * 1.48f
+        val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, -earH, 0f, 0f, Color.rgb(255, 255, 255), Color.rgb(241, 245, 249), Shader.TileMode.CLAMP)
+        }
+        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, -earH * 0.85f, 0f, -earH * 0.08f, Color.rgb(255, 182, 208), Color.rgb(244, 114, 182), Shader.TileMode.CLAMP)
+        }
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(2f, span * 0.024f)
+            color = Color.argb(160, 244, 114, 182)
+        }
+
+        for ((anchor, side) in listOf(lt to -1f, rt to 1f)) {
+            canvas.save()
+            canvas.translate(anchor.x + side * span * 0.02f, anchor.y + span * 0.08f)
+            // One ear tilts gently outward, animating bounce
+            val tilt = if (side < 0f) -14f - earBounce * 0.7f else 18f + earBounce
+            canvas.rotate(face.rollDeg + tilt)
+            val outer = RectF(-earW * 0.5f, -earH, earW * 0.5f, earH * 0.06f)
+            val inner = RectF(-earW * 0.28f, -earH * 0.84f, earW * 0.28f, -earH * 0.06f)
+            canvas.drawOval(outer, outerPaint)
+            canvas.drawOval(outer, rimPaint)
+            canvas.drawOval(inner, innerPaint)
+            canvas.restore()
+        }
+
+        // Cute pink bunny button nose + delicate white whiskers
+        canvas.save()
+        canvas.translate(nose.x, nose.y)
+        canvas.rotate(face.rollDeg)
+        val nw = span * 0.30f
+        val nh = span * 0.22f
+        canvas.drawOval(RectF(-nw * 0.5f, -nh * 0.45f, nw * 0.5f, nh * 0.55f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 142, 184)
+        })
+        canvas.drawCircle(-nw * 0.16f, -nh * 0.12f, maxOf(2f, nw * 0.13f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 255, 255, 255)
+        })
+        val whiskerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(2f, span * 0.024f)
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(235, 255, 255, 255)
+        }
+        for (side in listOf(-1f, 1f)) {
+            for (idx in -1..1) {
+                val sx = side * span * 0.22f
+                val sy = nh * 0.2f + idx * span * 0.08f
+                val ex = side * span * 0.88f
+                val ey = sy + idx * span * 0.16f
+                canvas.drawLine(sx, sy, ex, ey, whiskerPaint)
+            }
+        }
+        canvas.restore()
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. ANGEL HALO & SPARKLES (Golden Glowing Ring Above Head)
+    // -------------------------------------------------------------------------
+    fun drawAngelHaloFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPoint(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPoint(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val crown = mapNormPoint(face.crownCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpan(le, re)
+        val bob = sin(animPhase * 2f * PI.toFloat()) * span * 0.06f
+
+        canvas.save()
+        canvas.translate(crown.x, crown.y - span * 0.24f + bob)
+        canvas.rotate(face.rollDeg)
+
+        val hw = span * 1.18f
+        val hh = span * 0.30f
+        val haloRect = RectF(-hw * 0.5f, -hh * 0.5f, hw * 0.5f, hh * 0.5f)
+
+        // Radiant soft heavenly aura behind halo
+        val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                0f, 0f, hw * 0.95f,
+                intArrayOf(
+                    Color.argb(120, 255, 250, 205),
+                    Color.argb(48, 253, 224, 71),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(0f, 0f, hw * 0.95f, auraPaint)
+
+        // Outer diffused golden glow ring
+        val glowRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(10f, span * 0.14f)
+            color = Color.argb(185, 253, 224, 71)
+            maskFilter = BlurMaskFilter(maxOf(6f, span * 0.16f), BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawOval(haloRect, glowRing)
+
+        // Crisp metallic gold-white ring core
+        val coreRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(4f, span * 0.055f)
+            shader = LinearGradient(
+                -hw * 0.5f, -hh * 0.5f, hw * 0.5f, hh * 0.5f,
+                intArrayOf(Color.rgb(255, 255, 240), Color.rgb(250, 204, 21), Color.rgb(255, 251, 235), Color.rgb(234, 179, 8)),
+                null, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawOval(haloRect, coreRing)
+
+        // Floating golden star sparkles orbiting the halo
+        val starCoords = listOf(
+            PointF(-hw * 0.58f, -hh * 0.45f) to 0.14f,
+            PointF(hw * 0.62f, -hh * 0.35f) to 0.16f,
+            PointF(0f, -hh * 1.10f) to 0.13f,
+            PointF(-hw * 0.34f, hh * 0.85f) to 0.10f,
+            PointF(hw * 0.36f, hh * 0.90f) to 0.11f
+        )
+        for ((idx, item) in starCoords.withIndex()) {
+            val pulse = 0.55f + 0.45f * sin((animPhase * 2f * PI + idx * 1.25).toFloat())
+            drawStar(canvas, item.first.x, item.first.y, span * item.second * pulse, Color.rgb(255, 243, 176))
+        }
+
+        canvas.restore()
     }
 }

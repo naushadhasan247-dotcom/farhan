@@ -18,9 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -66,9 +72,11 @@ import com.arshfaris.xflox.data.PasswordResetChallenge
 import com.arshfaris.xflox.data.SignUpChallenge
 import com.arshfaris.xflox.data.SupabaseAuthService
 import com.arshfaris.xflox.data.SupabaseAuthStateEvent
+import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.UserPreferencesStore
+import com.arshfaris.xflox.model.suggestUsernameVariants
 import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
@@ -93,17 +101,13 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val supabaseAuth = remember { SupabaseAuthService() }
+    val supabaseRealtime = remember(context) { SupabaseRealtimeService(context.applicationContext) }
     val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context.applicationContext) }
 
     // Anti-Spyware Screen Protection: block screenshots & screen recording on Login, OTP & Reset screens
     com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
-
-    var pendingApprovalSession by remember { mutableStateOf<SupabaseSession?>(null) }
-    var pendingApprovalRequestId by remember { mutableStateOf<String?>(null) }
-    var pendingApprovalPrimaryName by remember { mutableStateOf("") }
-    var pendingApprovalDevice by remember { mutableStateOf<com.arshfaris.xflox.security.DeviceFingerprintInfo?>(null) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isBiometricScanning by remember { mutableStateOf(false) }
@@ -128,6 +132,43 @@ fun AuthScreen(
     var signUpPasswordVisible by remember { mutableStateOf(false) }
     var isSignUpSubmitting by remember { mutableStateOf(false) }
     var signUpError by remember { mutableStateOf<String?>(null) }
+    var usernameCheckState by remember { mutableStateOf<String>("idle") } // idle, checking, available, taken, invalid
+    var usernameSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(showCreateAccountDialog, usernameInput) {
+        if (!showCreateAccountDialog) return@LaunchedEffect
+        val cleaned = usernameInput.trim().removePrefix("@").lowercase()
+        if (cleaned.isEmpty()) {
+            usernameCheckState = "idle"
+            usernameSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        val validRegex = Regex("^[a-z0-9_]{3,24}$")
+        if (!validRegex.matches(cleaned)) {
+            usernameCheckState = "invalid"
+            usernameSuggestions = suggestUsernameVariants(cleaned)
+            return@LaunchedEffect
+        }
+        usernameCheckState = "checking"
+        delay(350L)
+        val res = supabaseRealtime.checkUsernameAvailable(cleaned, "")
+        res.fold(
+            onSuccess = { available ->
+                if (available) {
+                    usernameCheckState = "available"
+                    usernameSuggestions = emptyList()
+                } else {
+                    usernameCheckState = "taken"
+                    usernameSuggestions = suggestUsernameVariants(cleaned)
+                }
+            },
+            onFailure = {
+                // Keep sign-up smooth even if offline before submit
+                usernameCheckState = "available"
+                usernameSuggestions = emptyList()
+            }
+        )
+    }
 
     // 6-Digit Email OTP Verification dialog state
     var pendingVerifyEmail by remember { mutableStateOf<String?>(null) }
@@ -198,21 +239,15 @@ fun AuthScreen(
                 SupabaseAuthService.consumeAuthStateEvent()
                 scope.launch {
                     when (val check = securityManager.evaluateDeviceLogin(event.session)) {
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
-                            runCatching { sessionStore.saveSession(event.session) }
-                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
-                            onSupabaseAuthSuccess(event.session)
-                        }
                         is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                             runCatching { supabaseAuth.signOut(event.session.accessToken) }
                             infoMessage = null
                             errorMessage = check.message
                         }
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
-                            pendingApprovalSession = event.session
-                            pendingApprovalRequestId = check.requestId
-                            pendingApprovalPrimaryName = check.primaryDeviceName
-                            pendingApprovalDevice = check.thisDevice
+                        else -> {
+                            runCatching { sessionStore.saveSession(event.session) }
+                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                            onSupabaseAuthSuccess(event.session)
                         }
                     }
                 }
@@ -224,21 +259,15 @@ fun AuthScreen(
                 SupabaseAuthService.consumeAuthStateEvent()
                 scope.launch {
                     when (val check = securityManager.evaluateDeviceLogin(event.session)) {
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
-                            runCatching { sessionStore.saveSession(event.session) }
-                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
-                            onSupabaseAuthSuccess(event.session)
-                        }
                         is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                             runCatching { supabaseAuth.signOut(event.session.accessToken) }
                             infoMessage = null
                             errorMessage = check.message
                         }
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
-                            pendingApprovalSession = event.session
-                            pendingApprovalRequestId = check.requestId
-                            pendingApprovalPrimaryName = check.primaryDeviceName
-                            pendingApprovalDevice = check.thisDevice
+                        else -> {
+                            runCatching { sessionStore.saveSession(event.session) }
+                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
+                            onSupabaseAuthSuccess(event.session)
                         }
                     }
                 }
@@ -296,23 +325,16 @@ fun AuthScreen(
                         when (outcome) {
                             is AuthLoginOutcome.Supabase -> {
                                 when (val check = securityManager.evaluateDeviceLogin(outcome.session)) {
-                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.Allowed -> {
-                                        isLoading = false
-                                        runCatching { sessionStore.saveSession(outcome.session) }
-                                        runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
-                                        onSupabaseAuthSuccess(outcome.session)
-                                    }
                                     is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                                         isLoading = false
                                         runCatching { supabaseAuth.signOut(outcome.session.accessToken) }
                                         errorMessage = check.message
                                     }
-                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.ApprovalRequired -> {
+                                    else -> {
                                         isLoading = false
-                                        pendingApprovalSession = outcome.session
-                                        pendingApprovalRequestId = check.requestId
-                                        pendingApprovalPrimaryName = check.primaryDeviceName
-                                        pendingApprovalDevice = check.thisDevice
+                                        runCatching { sessionStore.saveSession(outcome.session) }
+                                        runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
+                                        onSupabaseAuthSuccess(outcome.session)
                                     }
                                 }
                             }
@@ -419,7 +441,7 @@ fun AuthScreen(
         infoMessage = infoMessage
     )
 
-    // Create Account Modal Dialog (Direct Email Verification Link — NO OTP)
+    // Create Account Modal Dialog (6-Digit Email OTP Verification)
     if (showCreateAccountDialog) {
         AlertDialog(
             onDismissRequest = { if (!isSignUpSubmitting) showCreateAccountDialog = false },
@@ -448,8 +470,74 @@ fun AuthScreen(
                     )
                     OutlinedTextField(
                         value = usernameInput,
-                        onValueChange = { usernameInput = it.replace(" ", "").lowercase() },
-                        label = { Text("username") },
+                        onValueChange = { raw ->
+                            usernameInput = raw
+                                .removePrefix("@")
+                                .replace(" ", "")
+                                .lowercase()
+                                .filter { it.isLetterOrDigit() || it == '_' }
+                                .take(24)
+                        },
+                        label = { Text("Username") },
+                        prefix = {
+                            Text(
+                                text = "@",
+                                color = NeonCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        supportingText = {
+                            when (usernameCheckState) {
+                                "checking" -> Text(
+                                    text = "Checking @$usernameInput...",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                "available" -> Text(
+                                    text = "Available — @$usernameInput is yours!",
+                                    color = NeonMint,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                "taken" -> Text(
+                                    text = "Already taken — pick a suggestion below",
+                                    color = Color(0xFFFF6B6B),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                "invalid" -> Text(
+                                    text = "Use 3–24 letters, numbers, or underscores only.",
+                                    color = Color(0xFFFFB74D),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                else -> Text(
+                                    text = "Example: @arshfaris, @tanhai_01 — letters, numbers, underscores only",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            when (usernameCheckState) {
+                                "checking" -> CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = NeonCyan
+                                )
+                                "available" -> Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Username available",
+                                    tint = NeonMint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                "taken" -> Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "Username already taken",
+                                    tint = Color(0xFFFF6B6B),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                else -> Unit
+                            }
+                        },
+                        isError = usernameCheckState == "taken",
                         singleLine = true,
                         enabled = !isSignUpSubmitting,
                         colors = authDialogFieldColors(),
@@ -457,6 +545,33 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .testTag("username_input")
                     )
+                    if (usernameSuggestions.isNotEmpty() && (usernameCheckState == "taken" || usernameCheckState == "invalid")) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            usernameSuggestions.take(4).forEach { suggestion ->
+                                AssistChip(
+                                    onClick = {
+                                        usernameInput = suggestion.removePrefix("@")
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "@${suggestion.removePrefix("@")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NeonCyan
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = GlassSurface
+                                    ),
+                                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.4f))
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = signUpEmailInput,
                         onValueChange = { signUpEmailInput = it },
@@ -1139,48 +1254,6 @@ fun AuthScreen(
                 ) {
                     Text("Cancel", color = TextSecondary)
                 }
-            }
-        )
-    }
-
-    val heldSession = pendingApprovalSession
-    val heldReqId = pendingApprovalRequestId
-    val heldDevice = pendingApprovalDevice
-    if (heldSession != null && heldReqId != null && heldDevice != null) {
-        NewDeviceApprovalPendingDialog(
-            primaryDeviceName = pendingApprovalPrimaryName,
-            thisDevice = heldDevice,
-            userId = heldSession.userId,
-            requestId = heldReqId,
-            onApproved = {
-                pendingApprovalSession = null
-                pendingApprovalRequestId = null
-                pendingApprovalDevice = null
-                scope.launch {
-                    securityManager.recordSessionLoginTimestamp(heldSession.userId)
-                    runCatching { sessionStore.saveSession(heldSession) }
-                    runCatching { supabaseAuth.syncUserProfileToSupabase(heldSession) }
-                    onSupabaseAuthSuccess(heldSession)
-                }
-            },
-            onDenied = { notice ->
-                pendingApprovalSession = null
-                pendingApprovalRequestId = null
-                pendingApprovalDevice = null
-                scope.launch {
-                    runCatching { supabaseAuth.signOut(heldSession.accessToken) }
-                }
-                errorMessage = notice
-            },
-            onCancel = {
-                pendingApprovalSession = null
-                pendingApprovalRequestId = null
-                pendingApprovalDevice = null
-                scope.launch {
-                    runCatching { securityManager.cancelApprovalRequest(heldSession.userId, heldReqId) }
-                    runCatching { supabaseAuth.signOut(heldSession.accessToken) }
-                }
-                infoMessage = "New device sign-in cancelled."
             }
         )
     }
