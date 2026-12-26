@@ -8,6 +8,10 @@ import com.arshfaris.xflox.model.AdminDashboardSnapshot
 import com.arshfaris.xflox.model.AdminUserActivity
 import com.arshfaris.xflox.model.AppNotification
 import com.arshfaris.xflox.model.ChatMessage
+import com.arshfaris.xflox.model.FeedPost
+import com.arshfaris.xflox.model.MyAppListing
+import com.arshfaris.xflox.model.ReelItem
+import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -125,13 +129,33 @@ class SupabaseRealtimeService(private val context: Context) {
     private val _newNotificationEvents = MutableSharedFlow<AppNotification>(extraBufferCapacity = 16)
     val newNotificationEvents: Flow<AppNotification> = _newNotificationEvents.asSharedFlow()
 
+    private val _reelsFlow = MutableStateFlow<List<ReelItem>>(emptyList())
+    val reelsFlow: StateFlow<List<ReelItem>> = _reelsFlow.asStateFlow()
+
+    private val _postsFlow = MutableStateFlow<List<FeedPost>>(emptyList())
+    val postsFlow: StateFlow<List<FeedPost>> = _postsFlow.asStateFlow()
+
+    private val _storiesFlow = MutableStateFlow<List<StoryItem>>(emptyList())
+    val storiesFlow: StateFlow<List<StoryItem>> = _storiesFlow.asStateFlow()
+
+    private val _myAppsFlow = MutableStateFlow<List<MyAppListing>>(emptyList())
+    val myAppsFlow: StateFlow<List<MyAppListing>> = _myAppsFlow.asStateFlow()
+
     private val _chatMessageUpdates = MutableSharedFlow<String>(extraBufferCapacity = 32)
 
     private var heartbeatJob: kotlinx.coroutines.Job? = null
     private var reconnectJob: kotlinx.coroutines.Job? = null
     private var hasSyncedOnce = false
 
-    private fun isAdminSession(): Boolean = AppConfig.isAdminEmail(currentUserEmail)
+    @Volatile
+    private var currentUserIsAdminFlag: Boolean = false
+
+    fun setCurrentUserIsAdmin(isAdmin: Boolean) {
+        currentUserIsAdminFlag = isAdmin
+    }
+
+    private fun isAdminSession(): Boolean =
+        currentUserIsAdminFlag || AppConfig.isAdminEmail(currentUserEmail)
 
     fun clearBannedLogoutEvent() {
         _bannedLogoutEvent.value = null
@@ -298,6 +322,10 @@ class SupabaseRealtimeService(private val context: Context) {
         fetchAllFollowCounts()
         fetchBlocks(uid)
         fetchNotifications(uid)
+        fetchReels()
+        fetchPosts()
+        fetchStories()
+        fetchMyApps()
         if (isAdminSession()) {
             fetchAdminDashboardStats()
         }
@@ -345,7 +373,7 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun sendPhoenixJoin(ws: WebSocket) {
         val token = currentAccessToken.ifBlank { AppConfig.SUPABASE_ANON_KEY }
         val changes = JSONArray().apply {
-            listOf("profiles", "follows", "blocks", "messages", "notifications").forEach { table ->
+            listOf("profiles", "follows", "blocks", "messages", "notifications", "posts", "reels", "stories", "my_apps").forEach { table ->
                 put(
                     JSONObject().apply {
                         put("event", "*")
@@ -485,6 +513,11 @@ class SupabaseRealtimeService(private val context: Context) {
                         }
                     }
                 }
+
+                "posts" -> scope.launch { fetchPosts() }
+                "reels" -> scope.launch { fetchReels() }
+                "stories" -> scope.launch { fetchStories() }
+                "my_apps" -> scope.launch { fetchMyApps() }
             }
         }
     }
@@ -584,6 +617,31 @@ class SupabaseRealtimeService(private val context: Context) {
                 _bannedLogoutEvent.value = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
             }
             list
+        }
+    }
+
+    suspend fun searchProfiles(query: String, limit: Int = 25): Result<List<UserProfile>> {
+        val cleaned = query.trim().removePrefix("@")
+        if (cleaned.isBlank()) return fetchProfiles()
+        val pattern = "*${cleaned.replace("*", "").replace("%", "")}*"
+        val safeEnc = enc(pattern)
+        val res = executeRest(
+            "profiles?select=*&or=(username.ilike.$safeEnc,display_name.ilike.$safeEnc)&order=updated_at.desc&limit=$limit"
+        )
+        return res.mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val matches = buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseProfile(arr.getJSONObject(i)))
+                }
+            }
+            if (matches.isNotEmpty()) {
+                val byUid = linkedMapOf<String, UserProfile>()
+                _profilesFlow.value.forEach { byUid[it.uid] = it }
+                matches.forEach { byUid[it.uid] = it }
+                _profilesFlow.value = byUid.values.sortedByDescending { it.updatedAt }
+            }
+            matches
         }
     }
 
@@ -1279,5 +1337,283 @@ class SupabaseRealtimeService(private val context: Context) {
         body = obj.optString("body"),
         isRead = obj.optBoolean("is_read", false),
         createdAt = obj.optLong("created_at", 0L)
+    )
+
+    // =========================================================================
+    // SUPABASE REALTIME POSTS, REELS, STORIES & MY APPS STORE
+    // =========================================================================
+
+    suspend fun fetchPosts(): Result<List<FeedPost>> =
+        executeRest("posts?select=*&order=created_at.desc&limit=200").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val p = parseFeedPost(arr.getJSONObject(i))
+                    if (p.id.isNotBlank() && p.mediaUrl.isNotBlank()) add(p)
+                }
+            }
+            _postsFlow.value = list
+            list
+        }
+
+    suspend fun publishPost(post: FeedPost): Result<Unit> {
+        val likesJson = JSONObject().apply {
+            post.likes.forEach { (k, v) -> if (v) put(k, true) }
+        }
+        val body = JSONObject().apply {
+            put("id", post.id)
+            put("author_uid", post.authorUid)
+            put("supabase_user_id", post.supabaseUserId.ifBlank { post.authorUid })
+            put("author_name", post.authorName)
+            put("author_handle", post.authorHandle)
+            put("author_photo_url", post.authorPhotoUrl)
+            put("media_url", post.mediaUrl)
+            put("is_video", post.isVideo)
+            put("caption", post.caption)
+            put("filter_name", post.filterName)
+            put("likes", likesJson)
+            put("created_at", post.createdAt)
+        }
+        return executeRest(
+            pathAndQuery = "posts",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchPosts()
+        }
+    }
+
+    suspend fun toggleLikePost(postId: String, currentlyLiked: Boolean, likeUserId: String): Result<Unit> {
+        val targetPost = _postsFlow.value.firstOrNull { it.id == postId } ?: return Result.success(Unit)
+        val nextLikes = targetPost.likes.toMutableMap().apply {
+            if (currentlyLiked) remove(likeUserId) else put(likeUserId, true)
+        }
+        val likesJson = JSONObject().apply {
+            nextLikes.forEach { (k, v) -> if (v) put(k, true) }
+        }
+        return executeRest(
+            pathAndQuery = "posts?id=eq.${enc(postId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("likes", likesJson).toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchPosts()
+        }
+    }
+
+    suspend fun fetchReels(): Result<List<ReelItem>> =
+        executeRest("reels?select=*&order=created_at.desc&limit=200").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val r = parseReelItem(arr.getJSONObject(i))
+                    if (r.id.isNotBlank() && r.videoUrl.isNotBlank()) add(r)
+                }
+            }
+            _reelsFlow.value = list
+            list
+        }
+
+    suspend fun publishReel(reel: ReelItem): Result<Unit> {
+        val likesJson = JSONObject().apply {
+            reel.likes.forEach { (k, v) -> if (v) put(k, true) }
+        }
+        val body = JSONObject().apply {
+            put("id", reel.id)
+            put("author_uid", reel.authorUid)
+            put("supabase_user_id", reel.supabaseUserId.ifBlank { reel.authorUid })
+            put("author_name", reel.authorName)
+            put("author_photo_url", reel.authorPhotoUrl)
+            put("video_url", reel.videoUrl)
+            put("caption", reel.caption)
+            put("filter_name", reel.filterName)
+            put("music_title", reel.musicTitle)
+            put("music_artist", reel.musicArtist)
+            put("music_url", reel.musicUrl)
+            put("music_start_ms", reel.musicStartMs)
+            put("music_duration_ms", reel.musicDurationMs)
+            put("music_artwork_url", reel.musicArtworkUrl)
+            put("likes", likesJson)
+            put("created_at", reel.createdAt)
+        }
+        return executeRest(
+            pathAndQuery = "reels",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchReels()
+        }
+    }
+
+    suspend fun toggleLikeReel(reelId: String, currentlyLiked: Boolean, likeUserId: String): Result<Unit> {
+        val targetReel = _reelsFlow.value.firstOrNull { it.id == reelId } ?: return Result.success(Unit)
+        val nextLikes = targetReel.likes.toMutableMap().apply {
+            if (currentlyLiked) remove(likeUserId) else put(likeUserId, true)
+        }
+        val likesJson = JSONObject().apply {
+            nextLikes.forEach { (k, v) -> if (v) put(k, true) }
+        }
+        return executeRest(
+            pathAndQuery = "reels?id=eq.${enc(reelId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("likes", likesJson).toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchReels()
+        }
+    }
+
+    suspend fun fetchStories(): Result<List<StoryItem>> {
+        val now = System.currentTimeMillis()
+        return executeRest("stories?expires_at=gt.$now&select=*&order=created_at.desc&limit=200").mapCatching { raw ->
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val s = parseStoryItem(arr.getJSONObject(i))
+                    if (s.id.isNotBlank() && s.mediaUrl.isNotBlank()) add(s)
+                }
+            }
+            _storiesFlow.value = list
+            list
+        }
+    }
+
+    suspend fun publishStory(story: StoryItem): Result<Unit> {
+        val viewersJson = JSONObject().apply {
+            story.viewers.forEach { (k, ts) -> if (ts > 0L) put(k, ts) }
+        }
+        val body = JSONObject().apply {
+            put("id", story.id)
+            put("author_uid", story.authorUid)
+            put("author_name", story.authorName)
+            put("author_handle", story.authorHandle)
+            put("author_photo_url", story.authorPhotoUrl)
+            put("media_url", story.mediaUrl)
+            put("is_video", story.isVideo)
+            put("caption", story.caption)
+            put("filter_name", story.filterName)
+            put("audience", story.audience)
+            put("music_title", story.musicTitle)
+            put("music_artist", story.musicArtist)
+            put("music_url", story.musicUrl)
+            put("music_start_ms", story.musicStartMs)
+            put("music_duration_ms", story.musicDurationMs)
+            put("music_artwork_url", story.musicArtworkUrl)
+            put("viewers", viewersJson)
+            put("created_at", story.createdAt)
+            put("expires_at", story.expiresAt)
+        }
+        return executeRest(
+            pathAndQuery = "stories",
+            method = "POST",
+            bodyJson = body.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal"
+        ).map {
+            fetchStories()
+        }
+    }
+
+    suspend fun recordStoryView(storyId: String, viewerUid: String): Result<Unit> {
+        val target = _storiesFlow.value.firstOrNull { it.id == storyId } ?: return Result.success(Unit)
+        if (viewerUid in target.viewers) return Result.success(Unit)
+        val nextViewers = target.viewers.toMutableMap().apply { put(viewerUid, System.currentTimeMillis()) }
+        val viewersJson = JSONObject().apply {
+            nextViewers.forEach { (k, ts) -> if (ts > 0L) put(k, ts) }
+        }
+        return executeRest(
+            pathAndQuery = "stories?id=eq.${enc(storyId)}",
+            method = "PATCH",
+            bodyJson = JSONObject().put("viewers", viewersJson).toString(),
+            prefer = "return=minimal"
+        ).map {
+            fetchStories()
+        }
+    }
+
+    suspend fun fetchMyApps(): Result<List<MyAppListing>> =
+        executeRest("my_apps?select=*&order=updated_at.desc&limit=100").mapCatching { raw ->
+            val list = XfloxRepository.parseMyAppsJsonPayload(raw)
+            _myAppsFlow.value = list
+            list
+        }
+
+    private fun JSONObject.toBooleanMap(field: String): Map<String, Boolean> {
+        val obj = optJSONObject(field) ?: return emptyMap()
+        return buildMap {
+            obj.keys().forEach { key ->
+                if (obj.optBoolean(key, false)) put(key, true)
+            }
+        }
+    }
+
+    private fun parseFeedPost(obj: JSONObject): FeedPost = FeedPost(
+        id = obj.text("id"),
+        authorUid = obj.text("author_uid"),
+        supabaseUserId = obj.text("supabase_user_id"),
+        authorName = obj.text("author_name"),
+        authorHandle = obj.text("author_handle"),
+        authorPhotoUrl = obj.text("author_photo_url"),
+        mediaUrl = obj.text("media_url"),
+        isVideo = obj.optBoolean("is_video", false),
+        caption = obj.text("caption"),
+        filterName = obj.text("filter_name").ifBlank { "Original" },
+        likes = obj.toBooleanMap("likes"),
+        createdAt = obj.optLong("created_at", 0L)
+    )
+
+    private fun parseReelItem(obj: JSONObject): ReelItem = ReelItem(
+        id = obj.text("id"),
+        authorUid = obj.text("author_uid"),
+        supabaseUserId = obj.text("supabase_user_id"),
+        authorName = obj.text("author_name"),
+        authorPhotoUrl = obj.text("author_photo_url"),
+        videoUrl = obj.text("video_url"),
+        caption = obj.text("caption"),
+        filterName = obj.text("filter_name").ifBlank { "Original" },
+        musicTitle = obj.text("music_title"),
+        musicArtist = obj.text("music_artist"),
+        musicUrl = obj.text("music_url"),
+        musicStartMs = obj.optLong("music_start_ms", 0L),
+        musicDurationMs = obj.optLong("music_duration_ms", 15_000L),
+        musicArtworkUrl = obj.text("music_artwork_url"),
+        likes = obj.toBooleanMap("likes"),
+        createdAt = obj.optLong("created_at", 0L)
+    )
+
+    private fun JSONObject.toLongMap(field: String): Map<String, Long> {
+        val obj = optJSONObject(field) ?: return emptyMap()
+        return buildMap {
+            obj.keys().forEach { key ->
+                val rawVal = obj.optLong(key, -1L)
+                when {
+                    rawVal > 0L -> put(key, rawVal)
+                    obj.optBoolean(key, false) -> put(key, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun parseStoryItem(obj: JSONObject): StoryItem = StoryItem(
+        id = obj.text("id"),
+        authorUid = obj.text("author_uid"),
+        authorName = obj.text("author_name"),
+        authorHandle = obj.text("author_handle"),
+        authorPhotoUrl = obj.text("author_photo_url"),
+        mediaUrl = obj.text("media_url"),
+        isVideo = obj.optBoolean("is_video", false),
+        caption = obj.text("caption"),
+        filterName = obj.text("filter_name").ifBlank { "Original" },
+        audience = obj.text("audience").ifBlank { "PUBLIC" },
+        musicTitle = obj.text("music_title"),
+        musicArtist = obj.text("music_artist"),
+        musicUrl = obj.text("music_url"),
+        musicStartMs = obj.optLong("music_start_ms", 0L),
+        musicDurationMs = obj.optLong("music_duration_ms", 15_000L),
+        musicArtworkUrl = obj.text("music_artwork_url"),
+        viewers = obj.toLongMap("viewers"),
+        createdAt = obj.optLong("created_at", 0L),
+        expiresAt = obj.optLong("expires_at", 0L)
     )
 }

@@ -7,6 +7,7 @@ import com.arshfaris.xflox.model.CallSession
 import com.arshfaris.xflox.model.ChatMessage
 import com.arshfaris.xflox.model.ChatSettings
 import com.arshfaris.xflox.model.FeedPost
+import com.arshfaris.xflox.model.MyAppListing
 import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.SavedCollectionItem
@@ -28,11 +29,18 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class XfloxRepository(
     private val database: FirebaseDatabase,
@@ -48,9 +56,16 @@ class XfloxRepository(
     @Volatile
     private var activeUserEmail: String = ""
 
+    @Volatile
+    private var activeUserIsAdmin: Boolean = false
+
     fun setActiveSession(userId: String, email: String = "") {
         activeUserId = userId.trim()
         if (email.isNotBlank()) activeUserEmail = email.trim()
+    }
+
+    fun setActiveUserIsAdmin(isAdmin: Boolean) {
+        activeUserIsAdmin = isAdmin
     }
 
     private fun requireUid(): String {
@@ -868,11 +883,17 @@ class XfloxRepository(
         musicTitle: String = "",
         musicArtist: String = "",
         musicUrl: String = "",
-        supabaseUserId: String = ""
-    ): Result<Unit> = try {
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 15_000L,
+        musicArtworkUrl: String = "",
+        supabaseUserId: String = "",
+        explicitId: String = ""
+    ): Result<ReelItem> = try {
         val myUid = requireUid()
-        val ref = database.getReference("reels").push()
-        val reelId = ref.key ?: UUID.randomUUID().toString()
+        val reelId = explicitId.trim().ifBlank {
+            database.getReference("reels").push().key ?: UUID.randomUUID().toString()
+        }
+        val ref = database.getReference("reels").child(reelId)
         val canonicalSupabaseId = supabaseUserId.trim().ifBlank { author.supabaseUserId.ifBlank { myUid } }
         val reel = ReelItem(
             id = reelId,
@@ -886,11 +907,14 @@ class XfloxRepository(
             musicTitle = musicTitle.trim(),
             musicArtist = musicArtist.trim(),
             musicUrl = musicUrl.trim(),
+            musicStartMs = musicStartMs.coerceAtLeast(0L),
+            musicDurationMs = musicDurationMs.coerceIn(5_000L, 30_000L),
+            musicArtworkUrl = musicArtworkUrl.trim(),
             likes = emptyMap(),
             createdAt = System.currentTimeMillis()
         )
         ref.setValue(reel).await()
-        Result.success(Unit)
+        Result.success(reel)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -987,11 +1011,14 @@ class XfloxRepository(
         caption: String,
         author: UserProfile,
         filterName: String = "Original",
-        supabaseUserId: String = ""
-    ): Result<Unit> = try {
+        supabaseUserId: String = "",
+        explicitId: String = ""
+    ): Result<FeedPost> = try {
         val myUid = requireUid()
-        val ref = database.getReference("posts").push()
-        val postId = ref.key ?: UUID.randomUUID().toString()
+        val postId = explicitId.trim().ifBlank {
+            database.getReference("posts").push().key ?: UUID.randomUUID().toString()
+        }
+        val ref = database.getReference("posts").child(postId)
         val canonicalSupabaseId = supabaseUserId.trim().ifBlank { author.supabaseUserId.ifBlank { myUid } }
         val post = FeedPost(
             id = postId,
@@ -1008,7 +1035,7 @@ class XfloxRepository(
             createdAt = System.currentTimeMillis()
         )
         ref.setValue(post).await()
-        Result.success(Unit)
+        Result.success(post)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1338,11 +1365,17 @@ class XfloxRepository(
         audience: String = "PUBLIC",
         musicTitle: String = "",
         musicArtist: String = "",
-        musicUrl: String = ""
-    ): Result<Unit> = try {
+        musicUrl: String = "",
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 15_000L,
+        musicArtworkUrl: String = "",
+        explicitId: String = ""
+    ): Result<StoryItem> = try {
         val myUid = requireUid()
-        val ref = database.getReference("stories").push()
-        val storyId = ref.key ?: UUID.randomUUID().toString()
+        val storyId = explicitId.trim().ifBlank {
+            database.getReference("stories").push().key ?: UUID.randomUUID().toString()
+        }
+        val ref = database.getReference("stories").child(storyId)
         val now = System.currentTimeMillis()
         val cleanAudience = if (audience == "CLOSE_FRIENDS") "CLOSE_FRIENDS" else "PUBLIC"
         val story = StoryItem(
@@ -1359,10 +1392,29 @@ class XfloxRepository(
             musicTitle = musicTitle.trim(),
             musicArtist = musicArtist.trim(),
             musicUrl = musicUrl.trim(),
+            musicStartMs = musicStartMs.coerceAtLeast(0L),
+            musicDurationMs = musicDurationMs.coerceIn(5_000L, 30_000L),
+            musicArtworkUrl = musicArtworkUrl.trim(),
             createdAt = now,
             expiresAt = now + 86_400_000L
         )
         ref.setValue(story).await()
+        Result.success(story)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun recordStoryView(storyId: String): Result<Unit> = try {
+        val myUid = requireUid()
+        if (storyId.isBlank()) return Result.success(Unit)
+        database.getReference("stories")
+            .child(storyId)
+            .child("viewers")
+            .child(myUid)
+            .setValue(System.currentTimeMillis())
+            .await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -1541,7 +1593,7 @@ class XfloxRepository(
 
     suspend fun publishAppUpdateConfig(config: AppUpdateConfig): Result<Unit> = try {
         val email = activeUserEmail.ifBlank { auth.currentUser?.email.orEmpty() }
-        require(AppConfig.isAdminEmail(email)) { "Only admin can publish app updates" }
+        require(activeUserIsAdmin || AppConfig.isAdminEmail(email)) { "Only admin can publish app updates" }
         val payload = config.copy(updatedAt = System.currentTimeMillis())
         database.getReference("app_config").child("update_policy").setValue(payload).await()
         Result.success(Unit)
@@ -1704,5 +1756,110 @@ class XfloxRepository(
         throw e
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    // --- Real-Time "My Apps" Store ---
+
+    fun observeMyApps(): Flow<List<MyAppListing>> = callbackFlow {
+        val ref = database.getReference("app_config").child("my_apps")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = snapshot.children.mapNotNull { child ->
+                    val parsed = runCatching { child.getValue(MyAppListing::class.java) }.getOrNull()
+                        ?: return@mapNotNull null
+                    if (parsed.name.isBlank()) null
+                    else if (parsed.id.isBlank()) parsed.copy(id = child.key.orEmpty()) else parsed
+                }.sortedByDescending { it.updatedAt }
+                trySend(list)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    fun observeMyAppsFeedUrl(): Flow<String> = callbackFlow {
+        val ref = database.getReference("app_config").child("my_apps_feed_url")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val url = snapshot.getValue(String::class.java)?.trim().orEmpty()
+                trySend(url)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend("")
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    suspend fun fetchMyAppsFromJsonUrl(url: String): List<MyAppListing> = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) return@withContext emptyList()
+        runCatching {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder().url(cleanUrl).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body?.string().orEmpty().trim()
+                if (raw.isBlank()) return@use emptyList()
+                parseMyAppsJsonPayload(raw)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        fun parseMyAppsJsonPayload(rawJson: String): List<MyAppListing> {
+            val trimmed = rawJson.trim()
+            if (trimmed.isBlank()) return emptyList()
+            val arr = runCatching {
+                when {
+                    trimmed.startsWith("[") -> JSONArray(trimmed)
+                    trimmed.startsWith("{") -> {
+                        val obj = JSONObject(trimmed)
+                        obj.optJSONArray("apps") ?: obj.optJSONArray("items") ?: JSONArray()
+                    }
+                    else -> JSONArray()
+                }
+            }.getOrNull() ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val screenshots = mutableListOf<String>()
+                    val sArr = obj.optJSONArray("screenshot_urls") ?: obj.optJSONArray("screenshotUrls")
+                    if (sArr != null) {
+                        for (j in 0 until sArr.length()) {
+                            val u = sArr.optString(j).trim()
+                            if (u.isNotBlank() && !u.equals("null", ignoreCase = true)) screenshots += u
+                        }
+                    }
+                    val item = MyAppListing(
+                        id = obj.optString("id").ifBlank { obj.optString("package_name").ifBlank { obj.optString("name") } },
+                        name = obj.optString("name").ifBlank { obj.optString("title") },
+                        tagline = obj.optString("tagline").ifBlank { obj.optString("subtitle") },
+                        description = obj.optString("description"),
+                        versionName = obj.optString("version_name").ifBlank { obj.optString("version").ifBlank { "1.0" } },
+                        fileSizeLabel = obj.optString("file_size").ifBlank { obj.optString("fileSizeLabel") },
+                        category = obj.optString("category", "App").ifBlank { "App" },
+                        ratingLabel = obj.optString("rating_label").ifBlank { obj.optString("rating", "5.0") }.ifBlank { "5.0" },
+                        iconUrl = obj.optString("icon_url").ifBlank { obj.optString("iconUrl") },
+                        screenshotUrls = screenshots,
+                        apkUrl = obj.optString("apk_url").ifBlank { obj.optString("apkUrl").ifBlank { obj.optString("download_url") } },
+                        packageName = obj.optString("package_name").ifBlank { obj.optString("packageName") },
+                        updatedAt = obj.optLong("updated_at", obj.optLong("updatedAt", 0L))
+                    )
+                    if (item.name.isNotBlank() && (item.apkUrl.isNotBlank() || item.packageName.isNotBlank())) {
+                        add(item)
+                    }
+                }
+            }
+        }
     }
 }

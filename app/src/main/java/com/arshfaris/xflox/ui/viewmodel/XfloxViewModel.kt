@@ -388,9 +388,9 @@ class XfloxViewModel(
     private val _isLoadingSmartReplies = MutableStateFlow(false)
     val isLoadingSmartReplies: StateFlow<Boolean> = _isLoadingSmartReplies.asStateFlow()
 
-    val reels: StateFlow<List<ReelItem>> = combine(
+    val reels: StateFlow<List<ReelItem>> = combine<List<ReelItem>, List<ReelItem>, List<ReelItem>>(
         repository.observeReels().catch { emit(emptyList()) },
-        supabaseRealtime?.reelsFlow ?: flowOf(emptyList())
+        supabaseRealtime?.reelsFlow ?: flowOf<List<ReelItem>>(emptyList())
     ) { rtdbReels, sbReels ->
         val merged = linkedMapOf<String, ReelItem>()
         rtdbReels.forEach { merged[it.id] = it }
@@ -401,9 +401,9 @@ class XfloxViewModel(
         merged.values.sortedByDescending { it.createdAt }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val feedPosts: StateFlow<List<FeedPost>> = combine(
+    val feedPosts: StateFlow<List<FeedPost>> = combine<List<FeedPost>, List<FeedPost>, List<FeedPost>>(
         repository.observeFeedPosts().catch { emit(emptyList()) },
-        supabaseRealtime?.postsFlow ?: flowOf(emptyList())
+        supabaseRealtime?.postsFlow ?: flowOf<List<FeedPost>>(emptyList())
     ) { rtdbPosts, sbPosts ->
         val merged = linkedMapOf<String, FeedPost>()
         rtdbPosts.forEach { merged[it.id] = it }
@@ -415,9 +415,9 @@ class XfloxViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val stories: StateFlow<List<StoryItem>> =
-        combine(
+        combine<List<StoryItem>, List<StoryItem>, Set<String>, List<StoryItem>>(
             repository.observeActiveStories().catch { emit(emptyList()) },
-            supabaseRealtime?.storiesFlow ?: flowOf(emptyList()),
+            supabaseRealtime?.storiesFlow ?: flowOf<List<StoryItem>>(emptyList()),
             closeFriendAuthorsForMe
         ) { rtdbStories, sbStories, allowedAuthors ->
             val now = System.currentTimeMillis()
@@ -440,9 +440,9 @@ class XfloxViewModel(
     private val _isRefreshingMyApps = MutableStateFlow(false)
     val isRefreshingMyApps: StateFlow<Boolean> = _isRefreshingMyApps.asStateFlow()
 
-    val myApps: StateFlow<List<MyAppListing>> = combine(
+    val myApps: StateFlow<List<MyAppListing>> = combine<List<MyAppListing>, List<MyAppListing>, List<MyAppListing>, List<MyAppListing>>(
         repository.observeMyApps().catch { emit(emptyList()) },
-        supabaseRealtime?.myAppsFlow ?: flowOf(emptyList()),
+        supabaseRealtime?.myAppsFlow ?: flowOf<List<MyAppListing>>(emptyList()),
         _remoteFeedMyApps
     ) { rtdbApps, sbApps, feedApps ->
         val merged = linkedMapOf<String, MyAppListing>()
