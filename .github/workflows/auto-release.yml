@@ -189,7 +189,8 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
             echo "Decoding release keystore from GitHub Secrets..."
-            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+            echo "Length: $(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | wc -c)"
+            printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > "$KEYSTORE_PATH"
             EFFECTIVE_STORE_PASSWORD="$STORE_PASSWORD"
             EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
             if [ -n "$KEY_ALIAS" ]; then
