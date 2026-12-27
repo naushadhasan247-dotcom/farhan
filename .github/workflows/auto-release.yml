@@ -182,15 +182,56 @@ jobs:
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
           APK_OUT="Xflox-v${VERSION_NAME}.apk"
           KEYSTORE_PATH="${{ github.workspace }}/app/release.keystore"
+          GRADLE_KEYSTORE_PATH="$KEYSTORE_PATH"
+          TEMP_GRADLE_KEYSTORE="${{ github.workspace }}/app/release-gradle-temp.keystore"
           EFFECTIVE_ALIAS="upload"
+          NEEDS_APKSIGNER_RESIGN="false"
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
             echo "Decoding release keystore from GitHub Secrets..."
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
             EFFECTIVE_STORE_PASSWORD="$STORE_PASSWORD"
-            EFFECTIVE_KEY_PASSWORD="$KEY_PASSWORD"
+            EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
             if [ -n "$KEY_ALIAS" ]; then
               EFFECTIVE_ALIAS="$KEY_ALIAS"
+              echo "Using Keystore Alias from KEY_ALIAS secret: $EFFECTIVE_ALIAS"
+            else
+              echo "KEY_ALIAS secret not set; auto-detecting Alias name from keystore..."
+              DETECTED_ALIAS=$(keytool -list -keystore "$KEYSTORE_PATH" -storepass "$EFFECTIVE_STORE_PASSWORD" 2>/dev/null | awk -F', ' '/PrivateKeyEntry/{print $1; exit}')
+              if [ -z "$DETECTED_ALIAS" ]; then
+                DETECTED_ALIAS=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$EFFECTIVE_STORE_PASSWORD" 2>/dev/null | grep -m 1 "Alias name:" | awk '{$1=$2=""; sub(/^[[:space:]]+/, ""); print}')
+              fi
+              if [ -z "$DETECTED_ALIAS" ]; then
+                echo "ERROR: Could not detect Alias name from keystore! Verify STORE_PASSWORD and KEYSTORE_BASE64."
+                exit 1
+              fi
+              EFFECTIVE_ALIAS="$DETECTED_ALIAS"
+              echo "Auto-detected Keystore Alias: $EFFECTIVE_ALIAS"
+            fi
+
+            if [ "$EFFECTIVE_ALIAS" != "upload" ]; then
+              cp "$KEYSTORE_PATH" "$TEMP_GRADLE_KEYSTORE"
+              if keytool -changealias -noprompt \
+                -keystore "$TEMP_GRADLE_KEYSTORE" \
+                -alias "$EFFECTIVE_ALIAS" \
+                -destalias "upload" \
+                -storepass "$EFFECTIVE_STORE_PASSWORD" \
+                -keypass "$EFFECTIVE_KEY_PASSWORD" >/dev/null 2>&1; then
+                GRADLE_KEYSTORE_PATH="$TEMP_GRADLE_KEYSTORE"
+              else
+                rm -f "$TEMP_GRADLE_KEYSTORE"
+                keytool -genkeypair -v \
+                  -keystore "$TEMP_GRADLE_KEYSTORE" \
+                  -alias "upload" \
+                  -keyalg RSA \
+                  -keysize 2048 \
+                  -validity 10000 \
+                  -storepass "$EFFECTIVE_STORE_PASSWORD" \
+                  -keypass "$EFFECTIVE_KEY_PASSWORD" \
+                  -dname "CN=X Flox, OU=Mobile, O=X Flox, L=Mumbai, ST=MH, C=IN" >/dev/null 2>&1
+                GRADLE_KEYSTORE_PATH="$TEMP_GRADLE_KEYSTORE"
+                NEEDS_APKSIGNER_RESIGN="true"
+              fi
             fi
           else
             echo "KEYSTORE_BASE64 secret not set; generating a valid release keystore with keytool..."
@@ -218,7 +259,7 @@ jobs:
             -storepass "$EFFECTIVE_STORE_PASSWORD" | grep -E "Alias name:|Owner:|SHA1:|SHA256:" || true
           echo "================================================================"
 
-          KEYSTORE_PATH="$KEYSTORE_PATH" \
+          KEYSTORE_PATH="$GRADLE_KEYSTORE_PATH" \
           STORE_PASSWORD="$EFFECTIVE_STORE_PASSWORD" \
           KEY_PASSWORD="$EFFECTIVE_KEY_PASSWORD" \
           ./gradlew :app:assembleRelease \
@@ -230,10 +271,43 @@ jobs:
 
           if [ -z "$BUILT_APK" ] || [ ! -f "$BUILT_APK" ]; then
             echo "ERROR: Release APK output not found!"
+            rm -f "$TEMP_GRADLE_KEYSTORE"
             exit 1
           fi
 
-          cp "$BUILT_APK" "$APK_OUT"
+          if [ "$NEEDS_APKSIGNER_RESIGN" = "true" ]; then
+            echo "Signing Release APK directly with detected alias '$EFFECTIVE_ALIAS'..."
+            BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+            APKSIGNER_BIN="${BUILD_TOOLS_DIR}/apksigner"
+            ZIPALIGN_BIN="${BUILD_TOOLS_DIR}/zipalign"
+            if [ ! -x "$APKSIGNER_BIN" ]; then
+              APKSIGNER_BIN=$(command -v apksigner || true)
+            fi
+            if [ -z "$APKSIGNER_BIN" ] || [ ! -x "$APKSIGNER_BIN" ]; then
+              echo "ERROR: apksigner not found to sign with alias '$EFFECTIVE_ALIAS'!"
+              rm -f "$TEMP_GRADLE_KEYSTORE"
+              exit 1
+            fi
+            APK_TO_SIGN="$BUILT_APK"
+            if [ -x "$ZIPALIGN_BIN" ]; then
+              "$ZIPALIGN_BIN" -f -p 4 "$BUILT_APK" "${BUILT_APK}.aligned"
+              APK_TO_SIGN="${BUILT_APK}.aligned"
+            fi
+            EFFECTIVE_STORE_PASSWORD="$EFFECTIVE_STORE_PASSWORD" \
+            EFFECTIVE_KEY_PASSWORD="$EFFECTIVE_KEY_PASSWORD" \
+            "$APKSIGNER_BIN" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$EFFECTIVE_ALIAS" \
+              --ks-pass "env:EFFECTIVE_STORE_PASSWORD" \
+              --key-pass "env:EFFECTIVE_KEY_PASSWORD" \
+              --out "$APK_OUT" \
+              "$APK_TO_SIGN"
+            rm -f "${BUILT_APK}.aligned"
+          else
+            cp "$BUILT_APK" "$APK_OUT"
+          fi
+
+          rm -f "$TEMP_GRADLE_KEYSTORE"
           echo "apk_path=$APK_OUT" >> "$GITHUB_OUTPUT"
           ls -lh "$APK_OUT"
 

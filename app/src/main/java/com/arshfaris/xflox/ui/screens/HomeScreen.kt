@@ -126,6 +126,7 @@ import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.UserAvatar
+import com.arshfaris.xflox.ui.components.XfloxAnalogWatch3D
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
@@ -316,12 +317,10 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        XfloxCrystalBrandEmblem(
-                            size = 42.dp,
-                            enableGlow = true,
-                            tiltX = 4f,
-                            tiltY = -6f,
-                            contentDescription = "X Flox emblem"
+                        XfloxAnalogWatch3D(
+                            size = 48.dp,
+                            modifier = Modifier.testTag("home_live_watch"),
+                            contentDescription = "X Flox live 1 to 12 analog watch"
                         )
                         Text(
                             text = "X FLOX",
