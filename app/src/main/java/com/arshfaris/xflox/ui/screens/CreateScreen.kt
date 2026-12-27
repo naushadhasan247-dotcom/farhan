@@ -52,7 +52,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +91,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -241,6 +242,10 @@ fun CreateScreen(
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var selectedCategory by remember { mutableStateOf(FilterCategory.ALL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
+    var showSwipeIntensityBadge by remember { mutableStateOf(false) }
+    var swipeBadgeTimestamp by remember { mutableLongStateOf(0L) }
+    var snapseedAdjustments by remember { mutableStateOf(com.arshfaris.xflox.model.SnapseedAdjustments()) }
+    var showSnapseedSliders by remember { mutableStateOf(false) }
     var selectedArFilter by remember { mutableStateOf(ArFaceFilter.NONE) }
     var effectDeckMode by remember { mutableStateOf(StudioEffectDeckMode.COLOR_LUTS) }
     var liveFilterThumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -771,12 +776,12 @@ fun CreateScreen(
     }
 
     // Apply GPU hardware ColorMatrixColorFilter directly onto PreviewView's TextureView
-    LaunchedEffect(cameraBound, selectedFilter, filterIntensity, showLiveCameraFeed, capturedUri) {
+    LaunchedEffect(cameraBound, selectedFilter, filterIntensity, snapseedAdjustments, showLiveCameraFeed, capturedUri) {
         if (showLiveCameraFeed && capturedUri == null) {
-            applyFilterToPreviewView(previewView, selectedFilter, filterIntensity)
+            applyFilterToPreviewView(previewView, selectedFilter, filterIntensity, snapseedAdjustments)
             if (findTextureView(previewView) == null) {
                 delay(90L)
-                applyFilterToPreviewView(previewView, selectedFilter, filterIntensity)
+                applyFilterToPreviewView(previewView, selectedFilter, filterIntensity, snapseedAdjustments)
             }
         } else {
             applyFilterToPreviewView(previewView, CameraFilterPreset.ORIGINAL, 1f)
@@ -1094,6 +1099,8 @@ fun CreateScreen(
             isVideo = capturedIsVideo,
             selectedFilter = selectedFilter,
             filterIntensity = filterIntensity,
+            snapseedAdjustments = snapseedAdjustments,
+            showSnapseedSliders = showSnapseedSliders,
             selectedCategory = selectedCategory,
             selectedArFilter = selectedArFilter,
             liveFacesFallback = trackedFaces,
@@ -1101,6 +1108,8 @@ fun CreateScreen(
             onSelectCategory = { selectedCategory = it },
             onSelectFilter = { selectedFilter = it },
             onIntensityChange = { filterIntensity = it },
+            onSnapseedChange = { snapseedAdjustments = it },
+            onToggleSnapseed = { showSnapseedSliders = !showSnapseedSliders },
             onSelectArFilter = { selectedArFilter = it },
             destination = destination,
             onSelectDestination = { dest ->
@@ -1135,14 +1144,20 @@ fun CreateScreen(
                 caption = ""
                 selectedMusic = null
                 editorBakedPhoto = false
+                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+                showSnapseedSliders = false
             },
             onPublish = {
                 scope.launch {
-                    val hasColorEffect = !editorBakedPhoto && selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f
+                    val hasColorEffect = !editorBakedPhoto && (
+                        (selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f) ||
+                            !snapseedAdjustments.isDefault
+                        )
                     val hasArEffect = selectedArFilter != ArFaceFilter.NONE
                     val cleanEffectLabel = listOfNotNull(
                         selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f },
-                        selectedArFilter.displayName.takeIf { hasArEffect }
+                        selectedArFilter.displayName.takeIf { hasArEffect },
+                        "Pro Tune".takeIf { !snapseedAdjustments.isDefault }
                     ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
 
                     var uploadUri = currentPreviewUri
@@ -1159,7 +1174,8 @@ fun CreateScreen(
                                     intensity = filterIntensity,
                                     arFilter = selectedArFilter,
                                     faceArEngine = faceArEngine,
-                                    fallbackFaces = trackedFaces
+                                    fallbackFaces = trackedFaces,
+                                    snapseedAdjustments = snapseedAdjustments
                                 )
                                 publishFilterName = "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel"
                             } else {
@@ -1170,7 +1186,8 @@ fun CreateScreen(
                                     intensity = filterIntensity,
                                     arFilter = selectedArFilter,
                                     faceArEngine = faceArEngine,
-                                    fallbackFaces = trackedFaces
+                                    fallbackFaces = trackedFaces,
+                                    snapseedAdjustments = snapseedAdjustments
                                 )
                                 uploadUri = bakedVidUri
                                 if (wasBaked) {
@@ -1200,6 +1217,8 @@ fun CreateScreen(
                                 capturedUri = null
                                 caption = ""
                                 selectedMusic = null
+                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+                                showSnapseedSliders = false
                                 onPublished(CaptureDestination.FEED)
                             }
                         }
@@ -1213,6 +1232,8 @@ fun CreateScreen(
                                 capturedUri = null
                                 caption = ""
                                 selectedMusic = null
+                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+                                showSnapseedSliders = false
                                 onPublished(CaptureDestination.REELS)
                             }
                         }
@@ -1228,6 +1249,8 @@ fun CreateScreen(
                                 capturedUri = null
                                 caption = ""
                                 selectedMusic = null
+                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+                                showSnapseedSliders = false
                                 onPublished(CaptureDestination.STORY)
                             }
                         }
@@ -1285,10 +1308,12 @@ fun CreateScreen(
                 )
                 .clipToBounds()
                 .pointerInput(selectedFilter, selectedArFilter, effectDeckMode) {
-                    detectHorizontalDragGestures(
+                    detectDragGestures(
                         onDragStart = { dragAccumulator = 0f },
-                        onHorizontalDrag = { _, dragAmount ->
-                            dragAccumulator += dragAmount
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            // Horizontal drag for filter/lens switching
+                            dragAccumulator += dragAmount.x
                             val threshold = 110f
                             if (dragAccumulator <= -threshold) {
                                 if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
@@ -1313,6 +1338,14 @@ fun CreateScreen(
                                 }
                                 dragAccumulator = 0f
                             }
+
+                            // Vertical drag for light/filter intensity adjustment
+                            if (kotlin.math.abs(dragAmount.y) > 0.5f) {
+                                val delta = -dragAmount.y * 0.0035f
+                                filterIntensity = (filterIntensity + delta).coerceIn(0f, 1f)
+                                showSwipeIntensityBadge = true
+                                swipeBadgeTimestamp = System.currentTimeMillis()
+                            }
                         }
                     )
                 }
@@ -1321,7 +1354,7 @@ fun CreateScreen(
                 AndroidView(
                     factory = { previewView },
                     update = { pv ->
-                        applyFilterToPreviewView(pv, selectedFilter, filterIntensity)
+                        applyFilterToPreviewView(pv, selectedFilter, filterIntensity, snapseedAdjustments)
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1438,7 +1471,7 @@ fun CreateScreen(
                     bitmap = liveGreenFrame.asImageBitmap(),
                     contentDescription = "AI Magic Green Screen preview",
                     contentScale = ContentScale.Crop,
-                    colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (showLiveCameraFeed && selectedArFilter.requiresBitmapWarp && liveWarpFrame != null && !liveWarpFrame.isRecycled) {
@@ -1446,7 +1479,7 @@ fun CreateScreen(
                     bitmap = liveWarpFrame.asImageBitmap(),
                     contentDescription = "Live Big Eyes AR warp preview",
                     contentScale = ContentScale.Crop,
-                    colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1474,6 +1507,31 @@ fun CreateScreen(
                     applyFallbackTint = false,
                     beatEnergy = liveBeatEnergy
                 )
+                com.arshfaris.xflox.ui.components.SnapseedVignetteOverlay(
+                    vignette = snapseedAdjustments.vignette
+                )
+            }
+
+            if (showSwipeIntensityBadge && selectedFilter != CameraFilterPreset.ORIGINAL) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.75f))
+                        .border(1.dp, selectedFilter.glowAccent, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${(filterIntensity * 100).toInt()}%",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = selectedFilter.glowAccent
+                    )
+                }
+                LaunchedEffect(swipeBadgeTimestamp) {
+                    delay(900L)
+                    showSwipeIntensityBadge = false
+                }
             }
 
             if (isFinalizingVideo) {
@@ -1801,7 +1859,13 @@ fun CreateScreen(
                 .padding(top = 18.dp, bottom = 106.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
+            if (showSnapseedSliders) {
+                com.arshfaris.xflox.ui.components.SnapseedTuneSlidersPanel(
+                    adjustments = snapseedAdjustments,
+                    onAdjustmentsChange = { snapseedAdjustments = it },
+                    onClose = { showSnapseedSliders = false }
+                )
+            } else if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
                 FilterIntensitySliderBar(
                     preset = selectedFilter,
                     intensity = filterIntensity,
@@ -1834,13 +1898,48 @@ fun CreateScreen(
                     activeArFilter = selectedArFilter,
                     onSelectDeckMode = { effectDeckMode = it }
                 )
-                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
-                    Text(
-                        text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Point at face",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else TextSecondary,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
+                        Text(
+                            text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Point at face",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else TextSecondary
+                        )
+                    }
+                    val tuneActive = showSnapseedSliders || !snapseedAdjustments.isDefault
+                    Surface(
+                        onClick = { showSnapseedSliders = !showSnapseedSliders },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (tuneActive) Color(0xFFF5D06F).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (tuneActive) Color(0xFFF5D06F) else Color.White.copy(alpha = 0.22f)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("camera_snapseed_tune_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Toggle Snapseed Pro Tune sliders",
+                                tint = if (tuneActive) Color(0xFFF5D06F) else Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Tune",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (tuneActive) Color(0xFFF5D06F) else Color.White
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2036,6 +2135,8 @@ private fun CaptureReviewComposer(
     isVideo: Boolean,
     selectedFilter: CameraFilterPreset,
     filterIntensity: Float,
+    snapseedAdjustments: com.arshfaris.xflox.model.SnapseedAdjustments,
+    showSnapseedSliders: Boolean,
     selectedCategory: FilterCategory,
     selectedArFilter: ArFaceFilter,
     liveFacesFallback: List<TrackedFaceState>,
@@ -2043,6 +2144,8 @@ private fun CaptureReviewComposer(
     onSelectCategory: (FilterCategory) -> Unit,
     onSelectFilter: (CameraFilterPreset) -> Unit,
     onIntensityChange: (Float) -> Unit,
+    onSnapseedChange: (com.arshfaris.xflox.model.SnapseedAdjustments) -> Unit,
+    onToggleSnapseed: () -> Unit,
     onSelectArFilter: (ArFaceFilter) -> Unit,
     destination: CaptureDestination,
     onSelectDestination: (CaptureDestination) -> Unit,
@@ -2250,6 +2353,7 @@ private fun CaptureReviewComposer(
                     exoPlayer = player,
                     filter = selectedFilter,
                     intensity = filterIntensity,
+                    snapseedAdjustments = snapseedAdjustments,
                     modifier = Modifier.fillMaxSize()
                 )
                 LiveArFaceOverlayCanvas(
@@ -2265,7 +2369,7 @@ private fun CaptureReviewComposer(
                         bitmap = warpBmp.asImageBitmap(),
                         contentDescription = "Captured preview",
                         contentScale = ContentScale.Crop,
-                        colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                        colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -2273,7 +2377,7 @@ private fun CaptureReviewComposer(
                         model = mediaUri,
                         contentDescription = "Captured preview",
                         contentScale = ContentScale.Crop,
-                        colorFilter = selectedFilter.toComposeColorFilter(filterIntensity),
+                        colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -2283,6 +2387,9 @@ private fun CaptureReviewComposer(
                     centerCropMatch = true
                 )
                 InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
+                com.arshfaris.xflox.ui.components.SnapseedVignetteOverlay(
+                    vignette = snapseedAdjustments.vignette
+                )
             }
         }
 
@@ -2295,7 +2402,13 @@ private fun CaptureReviewComposer(
                 .padding(top = 10.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
+            if (showSnapseedSliders) {
+                com.arshfaris.xflox.ui.components.SnapseedTuneSlidersPanel(
+                    adjustments = snapseedAdjustments,
+                    onAdjustmentsChange = onSnapseedChange,
+                    onClose = onToggleSnapseed
+                )
+            } else if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
                 FilterIntensitySliderBar(
                     preset = selectedFilter,
                     intensity = filterIntensity,
@@ -2303,18 +2416,50 @@ private fun CaptureReviewComposer(
                 )
             }
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioEffectModeSwitcher(
                     deckMode = reviewDeckMode,
                     activeFilter = selectedFilter,
                     activeArFilter = selectedArFilter,
-                    onSelectDeckMode = { reviewDeckMode = it },
-                    modifier = Modifier.align(Alignment.CenterStart)
+                    onSelectDeckMode = { reviewDeckMode = it }
                 )
+                val tuneActive = showSnapseedSliders || !snapseedAdjustments.isDefault
+                Surface(
+                    onClick = onToggleSnapseed,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (tuneActive) Color(0xFFF5D06F).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (tuneActive) Color(0xFFF5D06F) else GlassBorderLight
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("review_snapseed_tune_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Toggle Pro Tune sliders",
+                            tint = if (tuneActive) Color(0xFFF5D06F) else Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Tune",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (tuneActive) Color(0xFFF5D06F) else Color.White
+                        )
+                    }
+                }
             }
 
             if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
@@ -2616,14 +2761,18 @@ private fun findTextureView(view: View): TextureView? {
 private fun applyFilterToPreviewView(
     previewView: PreviewView,
     filter: CameraFilterPreset,
-    intensity: Float
+    intensity: Float,
+    snapseedAdjustments: com.arshfaris.xflox.model.SnapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
 ) {
     val textureView = findTextureView(previewView) ?: return
-    if (filter == CameraFilterPreset.ORIGINAL || intensity <= 0.01f) {
+    val hasPreset = filter != CameraFilterPreset.ORIGINAL && intensity > 0.01f
+    if (!hasPreset && !snapseedAdjustments.hasColorMatrixAdjustments) {
         textureView.setLayerType(View.LAYER_TYPE_NONE, null)
     } else {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(filter.scaledMatrixValues(intensity))
+            colorFilter = ColorMatrixColorFilter(
+                snapseedAdjustments.combineWithPreset(filter, intensity)
+            )
         }
         textureView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
     }

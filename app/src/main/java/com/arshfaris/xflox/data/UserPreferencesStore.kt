@@ -74,6 +74,8 @@ class UserPreferencesStore(private val context: Context) {
         val OWNER_CROWN_LAYOUT = stringPreferencesKey("owner_crown_layout")
         val VIDEO_REELS_QUALITY = stringPreferencesKey("video_reels_quality")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
+        val PRIVATE_ACCOUNT_ENABLED = booleanPreferencesKey("private_account_enabled")
+        val PUSH_EMAIL_SMS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("push_email_sms_notifications_enabled")
     }
 
     val preferences: Flow<UserAppPreferences> = context.xfloxDataStore.data
@@ -129,7 +131,9 @@ class UserPreferencesStore(private val context: Context) {
                 ownerGhostModeEnabled = prefs[Keys.OWNER_GHOST_MODE_ENABLED] ?: false,
                 ownerAdShieldMode = prefs[Keys.OWNER_AD_SHIELD_MODE] ?: "TEST_ADS_ONLY",
                 ownerCrownLayout = prefs[Keys.OWNER_CROWN_LAYOUT] ?: "DIAMOND_GOLD",
-                videoReelsQuality = prefs[Keys.VIDEO_REELS_QUALITY] ?: if (prefs[Keys.DATA_SAVER] == true) "DATA_SAVER_480P" else "AUTO"
+                videoReelsQuality = prefs[Keys.VIDEO_REELS_QUALITY] ?: if (prefs[Keys.DATA_SAVER] == true) "DATA_SAVER_480P" else "AUTO",
+                privateAccountEnabled = prefs[Keys.PRIVATE_ACCOUNT_ENABLED] ?: true,
+                pushEmailSmsNotificationsEnabled = prefs[Keys.PUSH_EMAIL_SMS_NOTIFICATIONS_ENABLED] ?: true
             )
         }
 
@@ -514,6 +518,14 @@ class UserPreferencesStore(private val context: Context) {
         context.xfloxDataStore.edit { it[Keys.OWNER_AD_SHIELD_MODE] = mode }
     }
 
+    suspend fun setPrivateAccountEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.PRIVATE_ACCOUNT_ENABLED] = enabled }
+    }
+
+    suspend fun setPushEmailSmsNotificationsEnabled(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.PUSH_EMAIL_SMS_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
     fun observeXaiQuota(uid: String): Flow<com.arshfaris.xflox.model.XaiUsageQuota> {
         val safeUid = uid.trim().ifBlank { "default" }
         val photoUsedKey = intPreferencesKey("xai_photo_used_$safeUid")
@@ -547,6 +559,24 @@ class UserPreferencesStore(private val context: Context) {
             } else if (extra > 0) {
                 prefs[extraKey] = extra - 1
             }
+        }
+    }
+
+    fun observeDeletedMessageIds(uid: String): Flow<Set<String>> {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val key = stringSetPreferencesKey("deleted_msg_ids_$safeUid")
+        return context.xfloxDataStore.data
+            .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+            .map { prefs -> prefs[key].orEmpty() }
+    }
+
+    suspend fun addDeletedMessageId(uid: String, msgId: String) {
+        val cleanId = msgId.trim()
+        if (cleanId.isBlank()) return
+        val safeUid = uid.trim().ifBlank { "default" }
+        val key = stringSetPreferencesKey("deleted_msg_ids_$safeUid")
+        context.xfloxDataStore.edit { prefs ->
+            prefs[key] = prefs[key].orEmpty() + cleanId
         }
     }
 

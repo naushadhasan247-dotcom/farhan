@@ -129,7 +129,7 @@ fun SovereignAdminCoreDialog(
     val allReels by viewModel.reels.collectAsStateWithLifecycle()
     val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
     val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
-    val followerCountUpdatingUids by viewModel.followerCountUpdatingUids.collectAsStateWithLifecycle()
+    val floxerCountUpdatingUids by viewModel.floxerCountUpdatingUids.collectAsStateWithLifecycle()
     val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -152,8 +152,9 @@ fun SovereignAdminCoreDialog(
 
     var activeReplyThreadUid by remember { mutableStateOf<String?>(null) }
     var activeReplyTitle by remember { mutableStateOf<String?>(null) }
-    var editingFollowersUser by remember { mutableStateOf<UserProfile?>(null) }
+    var editingFloxersUser by remember { mutableStateOf<UserProfile?>(null) }
     var showPublishAppDialog by remember { mutableStateOf(false) }
+    var directTargetUserIdInput by remember { mutableStateOf("") }
 
     // Reels Studio state
     var selectedReelVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -439,10 +440,60 @@ fun SovereignAdminCoreDialog(
                 when (activeTab) {
                     // 0 = USERS
                     0 -> {
+                        SovereignGlassCard(borderColor = SovereignGold.copy(alpha = 0.55f)) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "1-CLICK USER ID SUSPEND / RESTORE",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    color = SovereignGold
+                                )
+                                OutlinedTextField(
+                                    value = directTargetUserIdInput,
+                                    onValueChange = { directTargetUserIdInput = it },
+                                    placeholder = { Text("Paste User UID, @handle, or XF-ID...", color = TextSecondary) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = dialogFieldColors(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_direct_user_id_input")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SovereignActionButton(
+                                        icon = Icons.Rounded.Block,
+                                        label = "Suspend User",
+                                        accent = NeonDanger,
+                                        enabled = directTargetUserIdInput.isNotBlank(),
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "admin_direct_suspend_button",
+                                        onClick = { viewModel.toggleUserSuspended(directTargetUserIdInput, true) }
+                                    )
+                                    SovereignActionButton(
+                                        icon = Icons.Rounded.CheckCircle,
+                                        label = "Restore / Unsuspend",
+                                        accent = SovereignEmerald,
+                                        enabled = directTargetUserIdInput.isNotBlank(),
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "admin_direct_restore_button",
+                                        onClick = { viewModel.toggleUserSuspended(directTargetUserIdInput, false) }
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            placeholder = { Text("Search @username or XF-ID...", color = TextSecondary) },
+                            placeholder = { Text("Search @username, UID or XF-ID...", color = TextSecondary) },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = SovereignCyan) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -581,12 +632,12 @@ fun SovereignAdminCoreDialog(
                                                     label = "Boost",
                                                     accent = SovereignEmerald,
                                                     modifier = Modifier.weight(1f),
-                                                    testTag = "admin_edit_followers_${user.uid}",
-                                                    onClick = { editingFollowersUser = user }
+                                                    testTag = "admin_edit_floxers_${user.uid}",
+                                                    onClick = { editingFloxersUser = user }
                                                 )
                                                 SovereignActionButton(
                                                     icon = if (user.isSuspended) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
-                                                    label = if (isSelf) "Safe" else if (isUpdatingBan) "..." else if (user.isSuspended) "Unban" else "Block / Ban",
+                                                    label = if (isSelf) "Owner" else if (isUpdatingBan) "..." else if (user.isSuspended) "Restore" else "Suspend",
                                                     accent = if (isSelf) SovereignGold else if (user.isSuspended) SovereignEmerald else NeonDanger,
                                                     enabled = !isSelf && !isUpdatingBan,
                                                     modifier = Modifier.weight(1f),
@@ -1261,21 +1312,21 @@ fun SovereignAdminCoreDialog(
         )
     }
 
-    val editTarget = editingFollowersUser
+    val editTarget = editingFloxersUser
     if (editTarget != null) {
-        val realFollows = adminSnapshot.userActivity[editTarget.uid]?.followersCount ?: 0
-        val isSavingCount = editTarget.uid in followerCountUpdatingUids
-        var countInput by remember(editTarget.uid, editTarget.followersCount) {
-            mutableStateOf(editTarget.followersCount.toString())
+        val realFollows = adminSnapshot.userActivity[editTarget.uid]?.floxersCount ?: 0
+        val isSavingCount = editTarget.uid in floxerCountUpdatingUids
+        var countInput by remember(editTarget.uid, editTarget.floxersCount) {
+            mutableStateOf(editTarget.floxersCount.toString())
         }
         val parsedCount = countInput.trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
         val combinedTotal = (parsedCount + realFollows).coerceAtLeast(0L)
 
         AlertDialog(
-            onDismissRequest = { if (!isSavingCount) editingFollowersUser = null },
+            onDismissRequest = { if (!isSavingCount) editingFloxersUser = null },
             containerColor = GlassSurfaceElevated,
             title = {
-                Text("Boost Followers", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text("Boost Floxers", color = TextPrimary, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1287,13 +1338,13 @@ fun SovereignAdminCoreDialog(
                     OutlinedTextField(
                         value = countInput,
                         onValueChange = { raw -> countInput = raw.filter { it.isDigit() }.take(12) },
-                        label = { Text("Base followers_count") },
+                        label = { Text("Base floxers_count") },
                         singleLine = true,
                         enabled = !isSavingCount,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(14.dp),
                         colors = dialogFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_followers_count_input")
+                        modifier = Modifier.fillMaxWidth().testTag("admin_floxers_count_input")
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0L to "0", 10_000L to "10K", 100_000L to "100K", 1_000_000L to "1M").forEach { (presetVal, label) ->
@@ -1316,11 +1367,11 @@ fun SovereignAdminCoreDialog(
                 Button(
                     enabled = !isSavingCount,
                     onClick = {
-                        viewModel.adminUpdateFollowersCount(editTarget.uid, parsedCount)
-                        editingFollowersUser = null
+                        viewModel.adminUpdateFloxersCount(editTarget.uid, parsedCount)
+                        editingFloxersUser = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SovereignGold),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("admin_save_followers_count_button")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("admin_save_floxers_count_button")
                 ) {
                     Text(
                         text = if (isSavingCount) "Saving..." else "Save (${formatCompactCount(combinedTotal)})",
@@ -1332,7 +1383,7 @@ fun SovereignAdminCoreDialog(
             dismissButton = {
                 TextButton(
                     enabled = !isSavingCount,
-                    onClick = { editingFollowersUser = null },
+                    onClick = { editingFloxersUser = null },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Cancel", color = TextSecondary)

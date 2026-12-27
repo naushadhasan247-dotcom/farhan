@@ -97,6 +97,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -123,6 +124,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import com.arshfaris.xflox.ads.AdManager
 import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.data.findActivity
@@ -140,26 +142,27 @@ import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.sync.NetworkGenerationTier
 import com.arshfaris.xflox.sync.StreamingProfile
-import com.arshfaris.xflox.ui.components.AnimatedMusicSticker
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
 import com.arshfaris.xflox.ui.components.DEFAULT_REACTION_EMOJIS
 import com.arshfaris.xflox.ui.components.EmojiRainBurst
 import com.arshfaris.xflox.ui.components.EmojiRainOverlay
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
-import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing
 import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
 import com.arshfaris.xflox.ui.components.GlassCard
-import com.arshfaris.xflox.ui.components.LikedByFounderPill
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.MxGestureHudPill
 import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
 import com.arshfaris.xflox.ui.components.PocketBlackoutOverlay
 import com.arshfaris.xflox.ui.components.ReactionPickerStrip
+import com.arshfaris.xflox.ui.components.ReelsCreatorGlassCard
+import com.arshfaris.xflox.ui.components.ReelsFeedTab
+import com.arshfaris.xflox.ui.components.ReelsGoldSeekBar
 import com.arshfaris.xflox.ui.components.ReelsHandsFreeController
+import com.arshfaris.xflox.ui.components.ReelsLiquidGoldTopBar
+import com.arshfaris.xflox.ui.components.ReelsMicroArcCluster
 import com.arshfaris.xflox.ui.components.Speed2xHudBadge
-import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.WhatsAppExportProgressPill
 import com.arshfaris.xflox.ui.components.ZenModeExitPill
@@ -194,8 +197,8 @@ fun ReelsScreen(
     val allReels by viewModel.reels.collectAsStateWithLifecycle()
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
@@ -206,7 +209,13 @@ fun ReelsScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val deviceProfile = remember(context) { DevicePerformanceOptimizer.profile(context) }
-    val preloadAhead = DevicePerformanceOptimizer.maxPreloadReels(deviceProfile.tier, streamingProfile.tier)
+    val dataSaverActive = prefs.dataSaverEnabled || streamingProfile.isDataSaverActive
+    val preloadAhead = DevicePerformanceOptimizer.maxPreloadReels(
+        deviceTier = deviceProfile.tier,
+        networkTier = streamingProfile.tier,
+        manualDataSaver = dataSaverActive
+    )
+    var activeFeedTab by remember { mutableStateOf(ReelsFeedTab.FOR_YOU) }
     val savedIds = savedItems.keys
     val coroutineScope = rememberCoroutineScope()
 
@@ -293,9 +302,16 @@ fun ReelsScreen(
         }
     }
 
-    val reels = remember(allReels, prefs.mutedUids, prefs.hiddenWords) {
+    val reels = remember(allReels, prefs.mutedUids, prefs.hiddenWords, activeFeedTab, floxing) {
         allReels
             .filter { it.authorUid !in prefs.mutedUids }
+            .filter { reel ->
+                if (activeFeedTab == ReelsFeedTab.FOLLOWING) {
+                    reel.authorUid in floxing
+                } else {
+                    true
+                }
+            }
             .filter { reel ->
                 prefs.hiddenWords.none { w ->
                     reel.caption.contains(w, ignoreCase = true) || reel.authorName.contains(w, ignoreCase = true)
@@ -303,9 +319,11 @@ fun ReelsScreen(
             }
     }
 
-    // Trigger silent 100-Reels offline cache strictly on 5G or Wi-Fi (pauses automatically on 4G)
-    LaunchedEffect(reels, streamingProfile.tier) {
-        ReelsOfflineCacheManager.syncPrefetchQueue(context, reels, streamingProfile.tier)
+    // Trigger silent 100-Reels offline cache strictly on 5G or Wi-Fi when Data Saver is OFF
+    LaunchedEffect(reels, streamingProfile.tier, dataSaverActive) {
+        if (!dataSaverActive) {
+            ReelsOfflineCacheManager.syncPrefetchQueue(context, reels, streamingProfile.tier)
+        }
     }
 
     val audioManager = remember(context) {
@@ -362,7 +380,9 @@ fun ReelsScreen(
                 ) {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        borderBrush = Brush.linearGradient(listOf(NeonCyan, NeonViolet, NeonMagenta))
+                        borderBrush = Brush.linearGradient(
+                            listOf(ObsidianGoldPalette.GoldBright, ObsidianGoldPalette.GoldDeep)
+                        )
                     ) {
                         Column(
                             modifier = Modifier.padding(28.dp),
@@ -372,16 +392,16 @@ fun ReelsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(68.dp)
-                                    .shadow(16.dp, CircleShape, ambientColor = NeonCyan, spotColor = NeonMagenta)
+                                    .shadow(16.dp, CircleShape, ambientColor = ObsidianGoldPalette.GoldPrimary, spotColor = ObsidianGoldPalette.GoldBright)
                                     .clip(CircleShape)
                                     .background(
                                         Brush.verticalGradient(
-                                            listOf(Color(0xFF17223B), Color(0xFF0A0F1D))
+                                            listOf(Color(0xFF1A150E), Color(0xFF0A0907))
                                         )
                                     )
                                     .border(
                                         width = 1.6.dp,
-                                        brush = Brush.linearGradient(listOf(NeonCyan, NeonMagenta)),
+                                        brush = ObsidianGoldPalette.GoldLinearBrush,
                                         shape = CircleShape
                                     ),
                                 contentAlignment = Alignment.Center
@@ -389,65 +409,92 @@ fun ReelsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = NeonCyan,
+                                    tint = ObsidianGoldPalette.GoldBright,
                                     modifier = Modifier.size(36.dp)
                                 )
                             }
                             Text(
-                                text = "No Reels Published Yet",
+                                text = if (activeFeedTab == ReelsFeedTab.FOLLOWING) {
+                                    "No Floxing Reels Yet"
+                                } else {
+                                    "No Reels Published Yet"
+                                },
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
+                                color = TextPrimary,
+                                textAlign = TextAlign.Center
                             )
-                        Text(
-                            text = "No reels yet",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = {
-                                galleryReelPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("reels_upload_cta"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Upload Video from Gallery", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (activeFeedTab == ReelsFeedTab.FOLLOWING) {
+                                    "Creators you Flox will appear here as soon as they publish a Reel."
+                                } else {
+                                    "Create or upload your first Reel to start your feed."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (activeFeedTab == ReelsFeedTab.FOLLOWING && allReels.isNotEmpty()) {
+                                Button(
+                                    onClick = { activeFeedTab = ReelsFeedTab.FOR_YOU },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reels_switch_for_you_cta"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianGoldPalette.GoldPrimary)
+                                ) {
+                                    Text(
+                                        text = "Explore For You Reels",
+                                        color = ObsidianGoldPalette.GoldInk,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        galleryReelPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reels_upload_cta"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Upload Video from Gallery", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenCreate,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reels_camera_studio_cta"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, ObsidianGoldPalette.GoldBright.copy(alpha = 0.7f))
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = ObsidianGoldPalette.GoldBright)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Record in Camera Studio", color = ObsidianGoldPalette.GoldBright, fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                        }
-                        OutlinedButton(
-                            onClick = onOpenCreate,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("reels_camera_studio_cta"),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f))
-                        ) {
-                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Record in Camera Studio", color = NeonCyan, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-            }
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { reels.size })
@@ -510,11 +557,15 @@ fun ReelsScreen(
             ) { page ->
                 val reel = reels[page]
                 val isCurrentPage = pagerState.currentPage == page
-                val shouldAllocatePlayer = page in (pagerState.currentPage - 1)..(pagerState.currentPage + preloadAhead)
+                val shouldAllocatePlayer = if (dataSaverActive) {
+                    isCurrentPage
+                } else {
+                    page in (pagerState.currentPage - 1)..(pagerState.currentPage + preloadAhead)
+                }
                 val followStatus = when {
-                    reel.authorUid in following && reel.authorUid in followers -> FollowStatus.MUTUAL
-                    reel.authorUid in following -> FollowStatus.FOLLOWING
-                    reel.authorUid in followers -> FollowStatus.FOLLOW_BACK
+                    reel.authorUid in floxing && reel.authorUid in floxers -> FollowStatus.MUTUAL
+                    reel.authorUid in floxing -> FollowStatus.FOLLOWING
+                    reel.authorUid in floxers -> FollowStatus.FOLLOW_BACK
                     else -> FollowStatus.NONE
                 }
                 val isSaved = reel.id in savedIds
@@ -522,7 +573,7 @@ fun ReelsScreen(
                     viewModel.observeReelComments(reel.id)
                 }.collectAsStateWithLifecycle(initialValue = emptyList())
                 val authorUser = remember(allUsers, reel.authorUid) {
-                    allUsers.firstOrNull { it.uid == reel.authorUid }
+                    allUsers.firstOrNull { it.uid == reel.authorUid || it.supabaseUserId == reel.authorUid }
                 }
                 val isAuthorFounder = isFounderAdminProfile(authorUser)
                 val isAuthorVip = authorUser?.isVipActive == true
@@ -532,6 +583,7 @@ fun ReelsScreen(
                 }
                 ReelVideoPage(
                     reel = reel,
+                    resolvedHandle = authorUser?.handle.orEmpty(),
                     isActive = isCurrentPage,
                     shouldAllocatePlayer = shouldAllocatePlayer,
                     externalPaused = isCurrentPage && externalPaused,
@@ -547,7 +599,7 @@ fun ReelsScreen(
                     isSaved = isSaved,
                     commentCount = reelComments.size,
                     showLikeCount = prefs.showLikeShareCounts,
-                    dataSaverEnabled = prefs.dataSaverEnabled,
+                    dataSaverEnabled = dataSaverActive,
                     videoReelsQuality = prefs.videoReelsQuality,
                     streamingProfile = streamingProfile,
                     deviceProfile = deviceProfile,
@@ -643,72 +695,14 @@ fun ReelsScreen(
             }
         }
 
-        // Top Bar (hidden in PiP, Zen & Pocket modes)
+        // Top Bar (Metallic Gold X FLOX + FOR YOU | FOLLOWING pill + Gold-ring '+')
         if (!hideChrome) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = onBackHome,
-                    modifier = Modifier
-                        .shadow(12.dp, RoundedCornerShape(24.dp), ambientColor = NeonCyan, spotColor = NeonMagenta)
-                        .testTag("reels_back_button"),
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color(0xCC090E1B),
-                    border = BorderStroke(
-                        width = 1.2.dp,
-                        brush = Brush.horizontalGradient(listOf(NeonCyan.copy(alpha = 0.85f), NeonMagenta.copy(alpha = 0.85f)))
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to Home",
-                            tint = NeonCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "X Flox",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CyberFloating3DOrbButton(
-                        onClick = { showUploadChoiceDialog = true },
-                        orbSize = 42.dp,
-                        ringStart = NeonCyan,
-                        ringEnd = NeonMagenta,
-                        testTag = "reels_create_shortcut"
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Upload Reel",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    TopProfileCrownButton(
-                        onClick = onOpenProfile,
-                        testTag = "top_profile_button"
-                    )
-                }
-            }
+            ReelsLiquidGoldTopBar(
+                selectedTab = activeFeedTab,
+                onSelectTab = { activeFeedTab = it },
+                onBackHome = onBackHome,
+                onOpenCreate = { showUploadChoiceDialog = true }
+            )
         }
 
         // Subtle Zen Mode exit button (only visible when Clean Screen is active)
@@ -1249,6 +1243,7 @@ private fun NetworkQualityBadge(
 @Composable
 private fun ReelVideoPage(
     reel: ReelItem,
+    resolvedHandle: String,
     isActive: Boolean,
     shouldAllocatePlayer: Boolean,
     externalPaused: Boolean,
@@ -1288,6 +1283,11 @@ private fun ReelVideoPage(
     var isMuted by remember(reel.id) { mutableStateOf(false) }
     var doubleTapBurstCount by remember(reel.id) { mutableIntStateOf(0) }
     var showDoubleTapHeart by remember(reel.id) { mutableStateOf(false) }
+    var playbackPosMs by remember(reel.id) { mutableLongStateOf(0L) }
+    var playbackDurMs by remember(reel.id) { mutableLongStateOf(0L) }
+    var activeVideoPlayerRef by remember(reel.id) { mutableStateOf<ExoPlayer?>(null) }
+    var activeAudioPlayerRef by remember(reel.id) { mutableStateOf<ExoPlayer?>(null) }
+
     LaunchedEffect(doubleTapBurstCount) {
         if (doubleTapBurstCount > 0) {
             showDoubleTapHeart = true
@@ -1345,6 +1345,15 @@ private fun ReelVideoPage(
                 }
             } else null
 
+            DisposableEffect(pooledVideo, pooledAudio) {
+                activeVideoPlayerRef = pooledVideo.player
+                activeAudioPlayerRef = pooledAudio?.player
+                onDispose {
+                    activeVideoPlayerRef = null
+                    activeAudioPlayerRef = null
+                }
+            }
+
             LaunchedEffect(pooledVideo, streamingProfile, dataSaverEnabled, videoReelsQuality) {
                 val qualityHeight = when (videoReelsQuality.uppercase()) {
                     "DATA_SAVER_480P" -> 480
@@ -1360,20 +1369,33 @@ private fun ReelVideoPage(
                 )
             }
 
-            LaunchedEffect(pooledVideo, initialStreamUrl, hasMusic) {
-                pooledVideo.prepareMedia(
-                    url = initialStreamUrl,
-                    volume = if (isMuted) 0f else if (hasMusic) 0.22f else 1f
-                )
+            LaunchedEffect(pooledVideo, initialStreamUrl, hasMusic, isActive, dataSaverEnabled) {
+                if (isActive || !dataSaverEnabled) {
+                    pooledVideo.prepareMedia(
+                        url = initialStreamUrl,
+                        volume = if (isMuted) 0f else if (hasMusic) 0.22f else 1f
+                    )
+                }
             }
 
-            LaunchedEffect(pooledAudio, reel.musicUrl, reel.musicStartMs, reel.musicDurationMs) {
-                pooledAudio?.prepareMedia(
-                    url = reel.musicUrl,
-                    volume = if (isMuted) 0f else 1f,
-                    startMs = reel.musicStartMs,
-                    clipDurationMs = reel.musicDurationMs
-                )
+            LaunchedEffect(pooledAudio, reel.musicUrl, reel.musicStartMs, reel.musicDurationMs, isActive, dataSaverEnabled) {
+                if (isActive || !dataSaverEnabled) {
+                    pooledAudio?.prepareMedia(
+                        url = reel.musicUrl,
+                        volume = if (isMuted) 0f else 1f,
+                        startMs = reel.musicStartMs,
+                        clipDurationMs = reel.musicDurationMs
+                    )
+                }
+            }
+
+            LaunchedEffect(pooledVideo, isActive) {
+                if (!isActive) return@LaunchedEffect
+                while (true) {
+                    playbackPosMs = pooledVideo.player.currentPosition.coerceAtLeast(0L)
+                    playbackDurMs = pooledVideo.player.duration.takeIf { it > 0L } ?: 0L
+                    delay(200L)
+                }
             }
 
             LaunchedEffect(pooledVideo, pooledAudio, isMuted, hasMusic) {
@@ -1499,7 +1521,7 @@ private fun ReelVideoPage(
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(NeonMagenta.copy(alpha = 0.42f), Color.Transparent)
+                            colors = listOf(ObsidianGoldPalette.GoldPrimary.copy(alpha = 0.48f), Color.Transparent)
                         )
                     ),
                 contentAlignment = Alignment.Center
@@ -1507,427 +1529,140 @@ private fun ReelVideoPage(
                 Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = "Liked",
-                    tint = NeonMagenta,
-                    modifier = Modifier.size(74.dp)
+                    tint = ObsidianGoldPalette.GoldBright,
+                    modifier = Modifier.size(72.dp)
                 )
             }
         }
 
         if (!hideUiChrome) {
-            Box(
+            // Unobtrusive top-right frosted mini-strip for Mute, Auto-Scroll, Pocket & Zen controls
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 60.dp, end = 12.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xA60A0C12),
+                border = BorderStroke(0.8.dp, ObsidianGoldPalette.GoldBright.copy(alpha = 0.34f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("reel_mute_toggle_${reel.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute reel audio" else "Mute reel audio",
+                            tint = if (isMuted) NeonMagenta else ObsidianGoldPalette.GoldBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleAutoScroll,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("reel_autoscroll_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwipeUp,
+                            contentDescription = if (autoScrollEnabled) "Disable Auto-Scroll" else "Enable Auto-Scroll",
+                            tint = if (autoScrollEnabled) Color(0xFF00F5A0) else Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePocketMode,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("reel_pocket_mode_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = "Pocket audio-only mode",
+                            tint = if (pocketModeEnabled) ObsidianGoldPalette.GoldBright else Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleZenMode,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("reel_zen_mode_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = if (zenModeEnabled) "Exit Zen mode" else "Clean Screen Zen mode",
+                            tint = if (zenModeEnabled) NeonMagenta else Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bottom-Left Creator Card + Bottom-Right Micro-Arc Cluster (4 uniform 36.dp orbs) + Gold Seekbar
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 16.dp, top = 22.dp, bottom = 98.dp)
+                    .padding(top = 24.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 10.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Sleek Frosted Dark-Glass Card for Author, Filter, Caption & Music
-                    GlassCard(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        cornerRadius = 20.dp,
-                        borderBrush = Brush.linearGradient(
-                            listOf(
-                                NeonCyan.copy(alpha = 0.72f),
-                                NeonViolet.copy(alpha = 0.45f),
-                                NeonMagenta.copy(alpha = 0.72f)
-                            )
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 13.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable(onClick = onOpenAuthorProfile)
-                                        .padding(end = 4.dp, top = 2.dp, bottom = 2.dp)
-                                        .testTag("reel_author_${reel.authorUid}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (isAuthorFounder) {
-                                        FounderAnimatedGoldAvatarRing(avatarSize = 38.dp) {
-                                            UserAvatar(
-                                                photoUrl = reel.authorPhotoUrl,
-                                                displayName = reel.authorName,
-                                                size = 38.dp
-                                            )
-                                        }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(CircleShape)
-                                                .border(
-                                                    width = 1.8.dp,
-                                                    brush = Brush.sweepGradient(listOf(NeonCyan, NeonViolet, NeonMagenta, NeonCyan)),
-                                                    shape = CircleShape
-                                                )
-                                                .padding(2.5.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            UserAvatar(
-                                                photoUrl = reel.authorPhotoUrl,
-                                                displayName = reel.authorName,
-                                                size = 38.dp
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = reel.authorName,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isAuthorFounder) ObsidianGoldPalette.GoldBright else Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (isAuthorFounder) {
-                                        FounderCrownVerifiedBadge(size = 16.dp)
-                                    } else if (isAuthorVip) {
-                                        com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 16.dp)
-                                    }
-                                }
-                                if (!isOwnReel) {
-                                    FollowActionButton(
-                                        status = followStatus,
-                                        onClick = onToggleFollow,
-                                        testTag = "reel_follow_${reel.authorUid}"
-                                    )
-                                }
-                            }
+                    ReelsCreatorGlassCard(
+                        reel = reel,
+                        resolvedHandle = resolvedHandle,
+                        isAuthorFounder = isAuthorFounder,
+                        isAuthorVip = isAuthorVip,
+                        isOwnReel = isOwnReel,
+                        followStatus = followStatus,
+                        isPlaying = isActive && !effectivePaused,
+                        onOpenAuthorProfile = onOpenAuthorProfile,
+                        onToggleFollow = onToggleFollow,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
 
-                            val reelBadge = CameraFilterPreset.badgeLabel(reel.filterName)
-                            if (reelBadge.isNotBlank() && !reelBadge.equals(CameraFilterPreset.ORIGINAL.displayName, ignoreCase = true)) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xCC0A101F))
-                                        .border(1.dp, (if (reelFilter != CameraFilterPreset.ORIGINAL) reelFilter.glowAccent else NeonCyan).copy(alpha = 0.8f), RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = reelBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (reelFilter != CameraFilterPreset.ORIGINAL) reelFilter.glowAccent else NeonCyan
-                                    )
-                                }
-                            }
-
-                            if (isLikedByFounder) {
-                                LikedByFounderPill()
-                            }
-
-                            if (reel.caption.isNotBlank()) {
-                                Text(
-                                    text = reel.caption,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (hasMusic) {
-                                AnimatedMusicSticker(
-                                    title = reel.musicTitle.ifBlank { "Original Music" },
-                                    artist = reel.musicArtist,
-                                    artworkUrl = reel.musicArtworkUrl,
-                                    isPlaying = isActive && !effectivePaused
-                                )
-                            }
-                        }
-                    }
-
-                    // Right Action Rail: Instagram-style Creator Follow, Like, Comment, Share + Pro Modes
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Creator Avatar + Right-Rail Follow Button
-                        Box(
-                            modifier = Modifier
-                                .padding(bottom = 6.dp)
-                                .size(54.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isAuthorFounder) {
-                                FounderAnimatedGoldAvatarRing(
-                                    avatarSize = 40.dp,
-                                    modifier = Modifier
-                                        .clickable(onClick = onOpenAuthorProfile)
-                                        .testTag("reel_rail_avatar_${reel.authorUid}")
-                                ) {
-                                    UserAvatar(
-                                        photoUrl = reel.authorPhotoUrl,
-                                        displayName = reel.authorName,
-                                        size = 40.dp
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = 1.8.dp,
-                                            brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonCyan)),
-                                            shape = CircleShape
-                                        )
-                                        .clickable(onClick = onOpenAuthorProfile)
-                                        .padding(2.dp)
-                                        .testTag("reel_rail_avatar_${reel.authorUid}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    UserAvatar(
-                                        photoUrl = reel.authorPhotoUrl,
-                                        displayName = reel.authorName,
-                                        size = 40.dp
-                                    )
-                                }
-                            }
-                            if (!isOwnReel) {
-                                val isFollowingAuthor = followStatus == FollowStatus.FOLLOWING ||
-                                    followStatus == FollowStatus.MUTUAL
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .offset(y = 6.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isFollowingAuthor) NeonMint else NeonMagenta)
-                                        .border(1.5.dp, Color.Black, CircleShape)
-                                        .clickable(onClick = onToggleFollow)
-                                        .testTag("reel_rail_follow_${reel.authorUid}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isFollowingAuthor) Icons.Rounded.Check else Icons.Rounded.Add,
-                                        contentDescription = if (isFollowingAuthor) "Following creator" else "Follow creator",
-                                        tint = if (isFollowingAuthor) Color.Black else Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Like Button + Count
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .shadow(
-                                    elevation = if (isLiked) 16.dp else 10.dp,
-                                    shape = CircleShape,
-                                    ambientColor = NeonMagenta,
-                                    spotColor = NeonCyan
-                                )
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = if (isLiked) {
-                                            listOf(NeonMagenta.copy(alpha = 0.42f), Color(0xEC160C24), NeonCyan.copy(alpha = 0.20f))
-                                        } else {
-                                            listOf(Color(0xF01C253D), Color(0xEE0C1222), Color(0xF5070B14))
-                                        }
-                                    )
-                                )
-                                .border(
-                                    width = if (isLiked) 1.65.dp else 1.3.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(NeonMagenta, Color.White.copy(alpha = 0.65f), NeonCyan)
-                                    ),
-                                    shape = CircleShape
-                                )
-                                .semantics { contentDescription = "Like reel, long press for Emoji Rain reactions" }
-                                .combinedClickable(
-                                    role = Role.Button,
-                                    onClick = onToggleLike,
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onLongPressLike()
-                                    }
-                                )
-                                .testTag("reel_like_${reel.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 2.dp)
-                                    .size(width = 26.dp, height = 10.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent))
-                                    )
-                            )
-                            Icon(
-                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Like reel",
-                                tint = if (isLiked) NeonMagenta else Color.White,
-                                modifier = Modifier.size(25.dp)
-                            )
-                        }
-                        if (showLikeCount) {
-                            Text(
-                                text = formatCompactCount(reel.likes.size),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
-
-                        // Comment Button + Count
-                        CyberFloating3DOrbButton(
-                            onClick = onOpenComments,
-                            orbSize = 46.dp,
-                            ringStart = NeonCyan,
-                            ringEnd = NeonMagenta,
-                            isActive = commentCount > 0,
-                            testTag = "reel_comment_${reel.id}"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChatBubbleOutline,
-                                contentDescription = "Comments",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Text(
-                            text = formatCompactCount(commentCount),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-
-                        // Share Button (Apps / Link + WhatsApp Status)
-                        CyberFloating3DOrbButton(
-                            onClick = onOpenShareOptions,
-                            orbSize = 46.dp,
-                            ringStart = Color(0xFF25D366),
-                            ringEnd = NeonCyan,
-                            isActive = true,
-                            testTag = "reel_share_${reel.id}"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = "Share Reel",
-                                tint = Color(0xFF4ADE80),
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Text(
-                            text = "Share",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
-
-                        // Mute / Unmute Audio Toggle
-                        CyberFloating3DOrbButton(
-                            onClick = { isMuted = !isMuted },
-                            orbSize = 46.dp,
-                            ringStart = if (isMuted) NeonMagenta else NeonCyan,
-                            ringEnd = if (isMuted) Color(0xFFA855F7) else Color(0xFF4ADE80),
-                            isActive = !isMuted,
-                            testTag = "reel_mute_toggle_${reel.id}"
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = if (isMuted) "Unmute reel audio" else "Mute reel audio",
-                                tint = if (isMuted) NeonMagenta else Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Text(
-                            text = if (isMuted) "Muted" else "Sound",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
-
-                        CyberFloating3DOrbButton(
-                            onClick = onToggleSave,
-                            orbSize = 42.dp,
-                            ringStart = NeonCyan,
-                            ringEnd = NeonViolet,
-                            isActive = isSaved,
-                            testTag = "reel_save_${reel.id}"
-                        ) {
-                            Icon(
-                                imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                contentDescription = if (isSaved) "Remove saved reel" else "Save reel",
-                                tint = if (isSaved) NeonCyan else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Auto-Scroll Mode toggle
-                        CyberFloating3DOrbButton(
-                            onClick = onToggleAutoScroll,
-                            orbSize = 42.dp,
-                            ringStart = Color(0xFF00F5A0),
-                            ringEnd = NeonCyan,
-                            isActive = autoScrollEnabled,
-                            testTag = "reel_autoscroll_toggle"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SwipeUp,
-                                contentDescription = if (autoScrollEnabled) "Disable Auto-Scroll" else "Enable Auto-Scroll",
-                                tint = if (autoScrollEnabled) Color(0xFF00F5A0) else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Screen-Off Audio (Pocket) Mode toggle
-                        CyberFloating3DOrbButton(
-                            onClick = onTogglePocketMode,
-                            orbSize = 42.dp,
-                            ringStart = NeonCyan,
-                            ringEnd = NeonMagenta,
-                            isActive = pocketModeEnabled,
-                            testTag = "reel_pocket_mode_toggle"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Headphones,
-                                contentDescription = "Pocket audio-only mode",
-                                tint = if (pocketModeEnabled) NeonCyan else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Clean Screen (Zen Mode) toggle
-                        CyberFloating3DOrbButton(
-                            onClick = onToggleZenMode,
-                            orbSize = 42.dp,
-                            ringStart = NeonViolet,
-                            ringEnd = NeonMagenta,
-                            isActive = zenModeEnabled,
-                            testTag = "reel_zen_mode_toggle"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = if (zenModeEnabled) "Exit Zen mode" else "Clean Screen Zen mode",
-                                tint = if (zenModeEnabled) NeonMagenta else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
+                    ReelsMicroArcCluster(
+                        reelId = reel.id,
+                        likesCount = reel.likes.size,
+                        commentCount = commentCount,
+                        isLiked = isLiked,
+                        isSaved = isSaved,
+                        showLikeCount = showLikeCount,
+                        onToggleLike = onToggleLike,
+                        onLongPressLike = onLongPressLike,
+                        onOpenComments = onOpenComments,
+                        onOpenShareOptions = onOpenShareOptions,
+                        onToggleSave = onToggleSave
+                    )
                 }
+
+                ReelsGoldSeekBar(
+                    positionMs = playbackPosMs,
+                    durationMs = playbackDurMs,
+                    onSeekToMs = { targetMs ->
+                        playbackPosMs = targetMs
+                        activeVideoPlayerRef?.seekTo(targetMs)
+                        activeAudioPlayerRef?.seekTo(targetMs)
+                    }
+                )
             }
         }
     }

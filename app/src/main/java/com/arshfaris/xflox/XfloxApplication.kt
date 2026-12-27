@@ -114,7 +114,12 @@ class XfloxApplication : Application(), ImageLoaderFactory {
             val deviceProfile = DevicePerformanceOptimizer.profile(this)
             val memPercent = DevicePerformanceOptimizer.coilMemoryCachePercent(deviceProfile.tier)
             val diskBytes = DevicePerformanceOptimizer.coilDiskCacheBytes(deviceProfile.tier)
+            val httpCache = okhttp3.Cache(
+                cacheDir.resolve("xflox_okhttp_cache"),
+                50L * 1024L * 1024L
+            )
             val okHttpClient = okhttp3.OkHttpClient.Builder()
+                .cache(httpCache)
                 .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .writeTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
@@ -133,12 +138,14 @@ class XfloxApplication : Application(), ImageLoaderFactory {
                         .maxSizePercent(memPercent)
                         .build()
                 }
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                 .diskCache {
                     DiskCache.Builder()
                         .directory(cacheDir.resolve("xflox_image_cache"))
                         .maxSizeBytes(diskBytes)
                         .build()
                 }
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                 .respectCacheHeaders(false)
                 .crossfade(120)
                 .allowRgb565(deviceProfile.isLowRamDevice)

@@ -41,7 +41,7 @@ class LocalOfflineCacheStore(context: Context) {
                         put("vipUntil", u.vipUntil)
                         put("faceVerified", u.faceVerified)
                         put("isAdmin", u.isAdmin)
-                        put("followersCount", u.followersCount)
+                        put("floxersCount", u.floxersCount)
                         put("showOnlineStatus", u.showOnlineStatus)
                         put("lastSeen", u.lastSeen)
                     }
@@ -72,7 +72,7 @@ class LocalOfflineCacheStore(context: Context) {
                             vipUntil = o.optLong("vipUntil", 0L),
                             faceVerified = o.optBoolean("faceVerified", false),
                             isAdmin = o.optBoolean("isAdmin", false),
-                            followersCount = o.optLong("followersCount", 0L),
+                            floxersCount = o.optLong("floxersCount", 0L),
                             showOnlineStatus = o.optBoolean("showOnlineStatus", true),
                             lastSeen = o.optLong("lastSeen", 0L)
                         )

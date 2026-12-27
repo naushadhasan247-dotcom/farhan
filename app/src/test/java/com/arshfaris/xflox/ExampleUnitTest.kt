@@ -178,10 +178,9 @@ class ExampleUnitTest {
         assertEquals(
             listOf(
                 "gemini-2.5-flash",
-                "gemini-2.5-pro",
+                "gemini-2.0-flash",
                 "gemini-2.5-flash-lite",
-                "gemini-helium",
-                "gemini-hydrogen"
+                "gemini-2.5-pro"
             ),
             XaiSupportService.GEMINI_CHAT_MODEL_CHAIN
         )
@@ -189,6 +188,9 @@ class ExampleUnitTest {
             XaiSupportService.GEMINI_CHAT_MODEL_CHAIN,
             XaiSupportService.modelChainWithPreference("auto")
         )
+        assertTrue(com.arshfaris.xflox.config.AppConfig.isFounderAdminEmail("arshfaris23@gmail.com"))
+        assertFalse(com.arshfaris.xflox.config.AppConfig.isFounderAdminEmail("other@gmail.com"))
+        assertEquals(setOf("arshfaris23@gmail.com"), com.arshfaris.xflox.config.AppConfig.ADMIN_EMAILS)
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(429, "Quota exceeded"))
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(503, "Service unavailable"))
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(504, "Gateway timeout"))

@@ -414,6 +414,7 @@ fun GreenScreenPickerRow(
             val accent = when (mode) {
                 GreenScreenMode.OFF -> Color.White.copy(alpha = 0.55f)
                 GreenScreenMode.BLUR -> NeonCyan
+                GreenScreenMode.DSLR_BOKEH -> Color(0xFFF5D06F)
                 GreenScreenMode.DUBAI_BURJ -> Color(0xFFF59E0B)
                 GreenScreenMode.LUSH_GARDEN -> Color(0xFF22C55E)
                 GreenScreenMode.STUDIO_NEON -> NeonMagenta
@@ -445,7 +446,7 @@ fun GreenScreenPickerRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (mode == GreenScreenMode.BLUR) {
+                    if (mode == GreenScreenMode.BLUR || mode == GreenScreenMode.DSLR_BOKEH) {
                         Icon(Icons.Rounded.BlurOn, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
                     } else if (mode == GreenScreenMode.CUSTOM_PHOTO) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))

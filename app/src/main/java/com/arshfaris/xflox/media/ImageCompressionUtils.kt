@@ -103,6 +103,59 @@ object ImageCompressionUtils {
         }
     }
 
+    /**
+     * Pure-Kotlin aspect-preserving resize bounds calculation (unit-test safe).
+     */
+    fun computeScaledDimensions(rawW: Int, rawH: Int, maxDimPx: Int): Pair<Int, Int> {
+        if (rawW <= 0 || rawH <= 0 || maxDimPx <= 0) return 1 to 1
+        val maxSide = max(rawW, rawH)
+        if (maxSide <= maxDimPx) return rawW to rawH
+        val scale = maxDimPx.toFloat() / maxSide.toFloat()
+        val targetW = (rawW * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (rawH * scale).roundToInt().coerceAtLeast(1)
+        return targetW to targetH
+    }
+
+    /**
+     * Compresses an image [uri] into a lightweight EXIF-oriented WebP file (max [maxDimPx],
+     * default 1080px, quality 78) to cut mobile upload/download MB consumption.
+     */
+    suspend fun compressImageToTempWebpFile(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int = 1080,
+        quality: Int = 78
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        val bitmapRes = decodeScaledOrientedBitmap(context, uri, maxDimPx)
+        val finalBitmap = bitmapRes.getOrElse { return@withContext Result.failure(it) }
+        try {
+            val outFile = File(context.cacheDir, "xflox_webp_${System.currentTimeMillis()}.webp")
+            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            val q = quality.coerceIn(45, 92)
+            val compressedOk = FileOutputStream(outFile).use { out ->
+                finalBitmap.compress(format, q, out)
+            }
+            if (!compressedOk || !outFile.exists() || outFile.length() <= 0L) {
+                runCatching { outFile.delete() }
+                return@withContext Result.failure(IllegalStateException("WebP compression produced empty data"))
+            }
+            Result.success(Uri.fromFile(outFile))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(IllegalStateException(t.localizedMessage ?: "Failed to save WebP image"))
+        } finally {
+            if (!finalBitmap.isRecycled) {
+                finalBitmap.recycle()
+            }
+        }
+    }
+
     private suspend fun compressImageToBase64DataUri(
         context: Context,
         uri: Uri,
@@ -124,20 +177,59 @@ object ImageCompressionUtils {
         maxDimPx: Int,
         targetMaxBytes: Int
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val bitmapRes = decodeScaledOrientedBitmap(context, uri, maxDimPx)
+        val finalBitmap = bitmapRes.getOrElse { return@withContext Result.failure(it) }
         try {
+            // Compress to JPEG iteratively until within targetMaxBytes
+            val jpegBytes = try {
+                var quality = 82
+                var bytes = ByteArray(0)
+                while (quality >= 38) {
+                    val out = ByteArrayOutputStream()
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    bytes = out.toByteArray()
+                    if (bytes.size <= targetMaxBytes) break
+                    quality -= 12
+                }
+                bytes
+            } finally {
+                if (!finalBitmap.isRecycled) {
+                    finalBitmap.recycle()
+                }
+            }
+
+            if (jpegBytes.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Image compression produced empty data"))
+            }
+
+            Result.success(jpegBytes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(
+                IllegalStateException(t.localizedMessage ?: "Failed to compress image")
+            )
+        }
+    }
+
+    private fun decodeScaledOrientedBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int
+    ): Result<Bitmap> {
+        return try {
             val resolver = context.contentResolver
 
             // 1. Read bounds only
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            // decodeStream always returns null in bounds-only mode, so check the stream itself.
             val boundsStream = resolver.openInputStream(uri)
-                ?: return@withContext Result.failure(IllegalStateException("Unable to open selected image"))
+                ?: return Result.failure(IllegalStateException("Unable to open selected image"))
             boundsStream.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
 
             val rawW = boundsOpts.outWidth
             val rawH = boundsOpts.outHeight
             if (rawW <= 0 || rawH <= 0) {
-                return@withContext Result.failure(IllegalStateException("Selected file is not a valid image"))
+                return Result.failure(IllegalStateException("Selected file is not a valid image"))
             }
 
             // 2. Calculate power-of-two sub-sampling to minimize memory allocation
@@ -152,7 +244,7 @@ object ImageCompressionUtils {
             }
             val sampled = resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return@withContext Result.failure(IllegalStateException("Could not decode selected image"))
+            } ?: return Result.failure(IllegalStateException("Could not decode selected image"))
 
             // 3. Apply EXIF orientation if present
             val exifRotation = runCatching {
@@ -180,44 +272,20 @@ object ImageCompressionUtils {
             }
 
             // 4. Exact scale to fit within maxDimPx x maxDimPx
-            val maxSide = max(oriented.width, oriented.height)
-            val finalBitmap = if (maxSide > maxDimPx) {
-                val scale = maxDimPx.toFloat() / maxSide.toFloat()
-                val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
-                val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
+            val (targetW, targetH) = computeScaledDimensions(oriented.width, oriented.height, maxDimPx)
+            val finalBitmap = if (targetW != oriented.width || targetH != oriented.height) {
                 Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
                     if (it !== oriented) oriented.recycle()
                 }
             } else {
                 oriented
             }
-
-            // 5. Compress to JPEG iteratively until within targetMaxBytes
-            val jpegBytes = try {
-                var quality = 82
-                var bytes = ByteArray(0)
-                while (quality >= 38) {
-                    val out = ByteArrayOutputStream()
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    bytes = out.toByteArray()
-                    if (bytes.size <= targetMaxBytes) break
-                    quality -= 12
-                }
-                bytes
-            } finally {
-                finalBitmap.recycle()
-            }
-
-            if (jpegBytes.isEmpty()) {
-                return@withContext Result.failure(IllegalStateException("Image compression produced empty data"))
-            }
-
-            Result.success(jpegBytes)
+            Result.success(finalBitmap)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
             Result.failure(
-                IllegalStateException(t.localizedMessage ?: "Failed to compress image")
+                IllegalStateException(t.localizedMessage ?: "Failed to decode image")
             )
         }
     }

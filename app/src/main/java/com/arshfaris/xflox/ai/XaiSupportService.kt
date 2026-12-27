@@ -51,8 +51,8 @@ import kotlin.math.max
 import kotlin.math.sin
 
 private const val TAG = "XaiSupportService"
-private const val MODEL_STEP_TIMEOUT_MS = 25_000L
-private const val FINAL_MODEL_TIMEOUT_MS = 35_000L
+private const val MODEL_STEP_TIMEOUT_MS = 16_000L
+private const val FINAL_MODEL_TIMEOUT_MS = 20_000L
 private const val GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 private val GEMINI_IMAGE_GEN_MODELS = listOf(
     "gemini-2.5-flash-image",
@@ -107,16 +107,20 @@ class XaiSupportService {
          */
         val GEMINI_CHAT_MODEL_CHAIN: List<String> = listOf(
             "gemini-2.5-flash",
-            "gemini-2.5-pro",
+            "gemini-2.0-flash",
             "gemini-2.5-flash-lite",
-            "gemini-helium",
-            "gemini-hydrogen"
+            "gemini-2.5-pro"
         )
 
         fun modelChainWithPreference(preferredModelId: String?): List<String> {
             val clean = preferredModelId?.trim().orEmpty()
-            return if (clean.isNotBlank() && !clean.equals("auto", ignoreCase = true)) {
-                listOf(clean) + GEMINI_CHAT_MODEL_CHAIN.filterNot { it.equals(clean, ignoreCase = true) }
+            val mapped = when {
+                clean.equals("gemini-helium", ignoreCase = true) -> "gemini-2.5-flash"
+                clean.equals("gemini-hydrogen", ignoreCase = true) -> "gemini-2.0-flash"
+                else -> clean
+            }
+            return if (mapped.isNotBlank() && !mapped.equals("auto", ignoreCase = true)) {
+                listOf(mapped) + GEMINI_CHAT_MODEL_CHAIN.filterNot { it.equals(mapped, ignoreCase = true) }
             } else {
                 GEMINI_CHAT_MODEL_CHAIN
             }
@@ -250,9 +254,10 @@ class XaiSupportService {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(55, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .build()
     }
 

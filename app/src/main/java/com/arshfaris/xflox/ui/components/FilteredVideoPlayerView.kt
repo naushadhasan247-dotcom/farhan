@@ -5,6 +5,8 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.view.TextureView
 import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,29 +21,34 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.arshfaris.xflox.model.CameraFilterPreset
+import com.arshfaris.xflox.model.SnapseedAdjustments
 
 /**
  * Hardware-accelerated ExoPlayer TextureView wrapper that applies real-time
- * [CameraFilterPreset] ColorMatrix color-grading directly to playing video frames
- * while preserving clean center-crop aspect scaling with zero per-frame allocations.
+ * [CameraFilterPreset] + [SnapseedAdjustments] ColorMatrix color-grading directly to playing
+ * video frames while preserving clean center-crop aspect scaling with zero per-frame allocations.
  */
 @Composable
 fun FilteredVideoPlayerView(
     exoPlayer: ExoPlayer,
     filter: CameraFilterPreset,
     intensity: Float = 1f,
+    snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var latestVideoSize by remember(exoPlayer) { mutableStateOf(exoPlayer.videoSize) }
     val transformMatrix = remember { Matrix() }
 
-    val filterPaint = remember(filter, intensity) {
-        if (filter == CameraFilterPreset.ORIGINAL || intensity <= 0.01f) {
+    val filterPaint = remember(filter, intensity, snapseedAdjustments) {
+        val hasPreset = filter != CameraFilterPreset.ORIGINAL && intensity > 0.01f
+        if (!hasPreset && !snapseedAdjustments.hasColorMatrixAdjustments) {
             null
         } else {
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                colorFilter = ColorMatrixColorFilter(filter.scaledMatrixValues(intensity))
+                colorFilter = ColorMatrixColorFilter(
+                    snapseedAdjustments.combineWithPreset(filter, intensity)
+                )
             }
         }
     }
@@ -84,13 +91,16 @@ fun FilteredVideoPlayerView(
         }
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { textureView },
-        update = { tv ->
-            applyCenterCropTransform(tv, latestVideoSize, transformMatrix)
-        }
-    )
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { textureView },
+            update = { tv ->
+                applyCenterCropTransform(tv, latestVideoSize, transformMatrix)
+            }
+        )
+        SnapseedVignetteOverlay(vignette = snapseedAdjustments.vignette)
+    }
 }
 
 private fun applyCenterCropTransform(

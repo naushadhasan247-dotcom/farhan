@@ -397,8 +397,8 @@ class XfloxRepository(
         awaitClose { ref.removeEventListener(listener) }
     }
 
-    fun observeFollowers(uid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("followers").child(uid)
+    fun observeFloxers(uid: String): Flow<Set<String>> = callbackFlow {
+        val ref = database.getReference("floxers").child(uid)
         ref.keepSynced(true)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
@@ -416,8 +416,8 @@ class XfloxRepository(
         awaitClose { ref.removeEventListener(listener) }
     }
 
-    fun observeFollowing(uid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("following").child(uid)
+    fun observeFloxing(uid: String): Flow<Set<String>> = callbackFlow {
+        val ref = database.getReference("floxing").child(uid)
         ref.keepSynced(true)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
@@ -435,13 +435,13 @@ class XfloxRepository(
         awaitClose { ref.removeEventListener(listener) }
     }
 
-    suspend fun toggleFollow(targetUid: String, currentlyFollowing: Boolean): Result<Unit> = try {
+    suspend fun toggleFollow(targetUid: String, currentlyFloxing: Boolean): Result<Unit> = try {
         val myUid = requireUid()
         require(targetUid.isNotBlank() && targetUid != myUid)
-        val value: Any? = if (currentlyFollowing) null else true
+        val value: Any? = if (currentlyFloxing) null else true
         val updates = mapOf(
-            "following/$myUid/$targetUid" to value,
-            "followers/$targetUid/$myUid" to value
+            "floxing/$myUid/$targetUid" to value,
+            "floxers/$targetUid/$myUid" to value
         )
         database.reference.updateChildren(updates).await()
         Result.success(Unit)

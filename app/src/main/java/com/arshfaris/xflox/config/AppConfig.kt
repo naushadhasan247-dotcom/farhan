@@ -5,17 +5,11 @@ import com.arshfaris.xflox.BuildConfig
 import com.arshfaris.xflox.model.AdNetworkType
 
 object AppConfig {
-    // Optional comma-separated Admin emails injected via .env / CI secrets (prefer DB isAdmin == true flag)
-    val ADMIN_EMAILS: Set<String>
-        get() = BuildConfig.ADMIN_EMAILS
-            .takeIf { it.isConfiguredValue("placeholder") }
-            ?.split(',', ';', ' ')
-            ?.map { it.trim().lowercase() }
-            ?.filter { it.contains('@') }
-            ?.toSet()
-            .orEmpty()
-
     const val FOUNDER_ADMIN_EMAIL: String = "arshfaris23@gmail.com"
+
+    // Super-Admin access is restricted strictly and exclusively to arshfaris23@gmail.com
+    val ADMIN_EMAILS: Set<String>
+        get() = setOf(FOUNDER_ADMIN_EMAIL)
 
     fun isFounderAdminEmail(email: String?): Boolean =
         email?.trim()?.lowercase() == FOUNDER_ADMIN_EMAIL

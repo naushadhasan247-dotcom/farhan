@@ -104,8 +104,8 @@ import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
 
 enum class ConnectionsSheetMode(val title: String, val emptyMessage: String) {
-    FOLLOWERS("Followers", "No followers yet"),
-    FOLLOWING("Following", "Not following anyone yet")
+    FOLLOWERS("Floxers", "No Floxers yet"),
+    FOLLOWING("Floxing", "Not floxing anyone yet")
 }
 
 @Composable
@@ -139,7 +139,7 @@ fun UnfollowConfirmDialog(
         },
         text = {
             Text(
-                text = "Your Following count and their Followers count will update immediately. Private chat & HD calls require mutual follow-back.",
+                text = "Your Floxing count and their Floxers count will update immediately. Private chat & HD calls require mutual follow-back.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -168,7 +168,7 @@ fun UnfollowConfirmDialog(
 }
 
 @Composable
-fun FollowersFollowingSheet(
+fun FloxersFloxingSheet(
     targetUid: String,
     initialMode: ConnectionsSheetMode,
     viewModel: XfloxViewModel,
@@ -176,17 +176,17 @@ fun FollowersFollowingSheet(
     onDismiss: () -> Unit
 ) {
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
-    val followerCountsMap by viewModel.userFollowerCounts.collectAsStateWithLifecycle()
+    val floxerCountsMap by viewModel.userFloxerCounts.collectAsStateWithLifecycle()
     val myUid = viewModel.currentUserId
-    val myFollowers by viewModel.followers.collectAsStateWithLifecycle()
-    val myFollowing by viewModel.following.collectAsStateWithLifecycle()
+    val myFloxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val myFloxing by viewModel.floxing.collectAsStateWithLifecycle()
 
-    val targetFollowers by remember(targetUid) {
-        viewModel.observeFollowersForUser(targetUid)
+    val targetFloxers by remember(targetUid) {
+        viewModel.observeFloxersForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
-    val targetFollowing by remember(targetUid) {
-        viewModel.observeFollowingForUser(targetUid)
+    val targetFloxing by remember(targetUid) {
+        viewModel.observeFloxingForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
@@ -194,7 +194,7 @@ fun FollowersFollowingSheet(
     var pendingUnfollowUser by remember { mutableStateOf<UserProfile?>(null) }
 
     val usersByUid = remember(allUsers) { allUsers.associateBy { it.uid } }
-    val activeUidSet = if (mode == ConnectionsSheetMode.FOLLOWERS) targetFollowers else targetFollowing
+    val activeUidSet = if (mode == ConnectionsSheetMode.FOLLOWERS) targetFloxers else targetFloxing
 
     val listedUsers = remember(activeUidSet, usersByUid, searchQuery) {
         activeUidSet
@@ -283,7 +283,7 @@ fun FollowersFollowingSheet(
                         }
                     }
 
-                    // Mode switcher tabs (Followers | Following) with live counts
+                    // Mode switcher tabs (Floxers | Floxing) with live counts
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -292,29 +292,29 @@ fun FollowersFollowingSheet(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val targetTotalFollowers = if (targetProfile != null) {
-                            viewModel.totalFollowersFor(
+                        val targetTotalFloxers = if (targetProfile != null) {
+                            viewModel.totalFloxersFor(
                                 user = targetProfile,
-                                realFollowersOverride = targetFollowers.size,
-                                followerCountsMap = followerCountsMap
+                                realFloxersOverride = targetFloxers.size,
+                                floxerCountsMap = floxerCountsMap
                             )
                         } else {
-                            targetFollowers.size.toLong()
+                            targetFloxers.size.toLong()
                         }
                         ConnectionsModeTab(
-                            label = "Followers (${formatCompactCount(targetTotalFollowers)})",
+                            label = "Floxers (${formatCompactCount(targetTotalFloxers)})",
                             selected = mode == ConnectionsSheetMode.FOLLOWERS,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("connections_tab_followers"),
+                                .testTag("connections_tab_floxers"),
                             onClick = { mode = ConnectionsSheetMode.FOLLOWERS }
                         )
                         ConnectionsModeTab(
-                            label = "Following (${targetFollowing.size})",
+                            label = "Floxing (${targetFloxing.size})",
                             selected = mode == ConnectionsSheetMode.FOLLOWING,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("connections_tab_following"),
+                                .testTag("connections_tab_floxing"),
                             onClick = { mode = ConnectionsSheetMode.FOLLOWING }
                         )
                     }
@@ -395,9 +395,9 @@ fun FollowersFollowingSheet(
                                 val isSelf = user.uid == myUid
                                 val followStatus = when {
                                     isSelf -> FollowStatus.MUTUAL
-                                    user.uid in myFollowing && user.uid in myFollowers -> FollowStatus.MUTUAL
-                                    user.uid in myFollowing -> FollowStatus.FOLLOWING
-                                    user.uid in myFollowers -> FollowStatus.FOLLOW_BACK
+                                    user.uid in myFloxing && user.uid in myFloxers -> FollowStatus.MUTUAL
+                                    user.uid in myFloxing -> FollowStatus.FOLLOWING
+                                    user.uid in myFloxers -> FollowStatus.FOLLOW_BACK
                                     else -> FollowStatus.NONE
                                 }
                                 Row(
@@ -459,12 +459,12 @@ fun FollowersFollowingSheet(
                                                 )
                                             }
                                         }
-                                        val cardTotalFollowers = viewModel.totalFollowersFor(
+                                        val cardTotalFloxers = viewModel.totalFloxersFor(
                                             user = user,
-                                            followerCountsMap = followerCountsMap
+                                            floxerCountsMap = floxerCountsMap
                                         )
                                         Text(
-                                            text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFollowers)} followers",
+                                            text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFloxers)} floxers",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonCyan,
                                             maxLines = 1,
@@ -544,16 +544,16 @@ fun OtherUserProfileDialog(
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val reels by viewModel.reels.collectAsStateWithLifecycle()
     val myUid = viewModel.currentUserId
-    val myFollowers by viewModel.followers.collectAsStateWithLifecycle()
-    val myFollowing by viewModel.following.collectAsStateWithLifecycle()
-    val founderFollowingUids by viewModel.founderFollowingUids.collectAsStateWithLifecycle()
+    val myFloxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val myFloxing by viewModel.floxing.collectAsStateWithLifecycle()
+    val founderFloxingUids by viewModel.founderFloxingUids.collectAsStateWithLifecycle()
 
-    val targetFollowers by remember(targetUid) {
-        viewModel.observeFollowersForUser(targetUid)
+    val targetFloxers by remember(targetUid) {
+        viewModel.observeFloxersForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
-    val targetFollowing by remember(targetUid) {
-        viewModel.observeFollowingForUser(targetUid)
+    val targetFloxing by remember(targetUid) {
+        viewModel.observeFloxingForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
     LaunchedEffect(targetUid) {
@@ -569,7 +569,7 @@ fun OtherUserProfileDialog(
     }
 
     val isTargetFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(user)
-    val isFollowedByFounder = !isTargetFounder && (targetUid in founderFollowingUids)
+    val isFollowedByFounder = !isTargetFounder && (targetUid in founderFloxingUids)
     val animatedBg by androidx.compose.animation.animateColorAsState(
         targetValue = if (isTargetFounder) {
             com.arshfaris.xflox.ui.components.ObsidianGoldPalette.ObsidianBg
@@ -614,9 +614,9 @@ fun OtherUserProfileDialog(
     }
     val followStatus = when {
         isSelf -> FollowStatus.MUTUAL
-        targetUid in myFollowing && targetUid in myFollowers -> FollowStatus.MUTUAL
-        targetUid in myFollowing -> FollowStatus.FOLLOWING
-        targetUid in myFollowers -> FollowStatus.FOLLOW_BACK
+        targetUid in myFloxing && targetUid in myFloxers -> FollowStatus.MUTUAL
+        targetUid in myFloxing -> FollowStatus.FOLLOWING
+        targetUid in myFloxers -> FollowStatus.FOLLOW_BACK
         else -> FollowStatus.NONE
     }
     val isMutual = followStatus == FollowStatus.MUTUAL
@@ -810,9 +810,9 @@ fun OtherUserProfileDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val totalFollowersCount = viewModel.totalFollowersFor(
+                            val totalFloxersCount = viewModel.totalFloxersFor(
                                 user = user,
-                                realFollowersOverride = targetFollowers.size
+                                realFloxersOverride = targetFloxers.size
                             )
                             ClickableStatBlock(
                                 countText = formatCompactCount(userPosts.size + userReels.size),
@@ -821,15 +821,15 @@ fun OtherUserProfileDialog(
                                 onClick = { selectedTab = 0 }
                             )
                             ClickableStatBlock(
-                                countText = formatCompactCount(totalFollowersCount),
-                                label = com.arshfaris.xflox.model.tr("followers"),
-                                testTag = "other_profile_followers_button",
+                                countText = formatCompactCount(totalFloxersCount),
+                                label = com.arshfaris.xflox.model.tr("floxers"),
+                                testTag = "other_profile_floxers_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWERS }
                             )
                             ClickableStatBlock(
-                                countText = formatCompactCount(targetFollowing.size),
-                                label = com.arshfaris.xflox.model.tr("following"),
-                                testTag = "other_profile_following_button",
+                                countText = formatCompactCount(targetFloxing.size),
+                                label = com.arshfaris.xflox.model.tr("floxing"),
+                                testTag = "other_profile_floxing_button",
                                 onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
                             )
                         }
@@ -895,7 +895,7 @@ fun OtherUserProfileDialog(
                     }
                 }
 
-                // Follow / Follow Back / Following + Message buttons
+                // Follow / Follow Back / Floxing + Message buttons
                 if (!isSelf) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1100,7 +1100,7 @@ fun OtherUserProfileDialog(
 
     val openMode = connectionsMode
     if (openMode != null) {
-        FollowersFollowingSheet(
+        FloxersFloxingSheet(
             targetUid = targetUid,
             initialMode = openMode,
             viewModel = viewModel,

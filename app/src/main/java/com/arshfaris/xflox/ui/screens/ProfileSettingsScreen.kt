@@ -184,8 +184,8 @@ fun ProfileSettingsScreen(
     val clipboardManager = LocalClipboardManager.current
 
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val reels by viewModel.reels.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
@@ -196,7 +196,7 @@ fun ProfileSettingsScreen(
     val secretMediaVaultState by viewModel.secretMediaVaultState.collectAsStateWithLifecycle()
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val myApps by viewModel.myApps.collectAsStateWithLifecycle()
-    val founderFollowingUids by viewModel.founderFollowingUids.collectAsStateWithLifecycle()
+    val founderFloxingUids by viewModel.founderFloxingUids.collectAsStateWithLifecycle()
     val profileVisitors by viewModel.profileVisitors.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -383,7 +383,7 @@ fun ProfileSettingsScreen(
     }
 
     val isOwnerProfile = isFounderAdminProfile(profile) || isAdminUser
-    val isFollowedByFounder = !isOwnerProfile && profile.uid in founderFollowingUids
+    val isFollowedByFounder = !isOwnerProfile && profile.uid in founderFloxingUids
     val animatedObsidianBg by animateColorAsState(
         targetValue = if (isOwnerProfile && !showAllSettings) ObsidianGoldPalette.ObsidianBg.copy(alpha = 0.72f) else Color.Transparent,
         animationSpec = tween(durationMillis = 420),
@@ -395,7 +395,10 @@ fun ProfileSettingsScreen(
         label = "ownProfileGoldHeader"
     )
 
-    CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
+    CosmicBackdrop(
+        modifier = Modifier.fillMaxSize(),
+        allowCustomWallpaper = showAllSettings
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -603,10 +606,10 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val totalFollowersText = formatCompactCount(
-                                viewModel.totalFollowersFor(
+                            val totalFloxersText = formatCompactCount(
+                                viewModel.totalFloxersFor(
                                     user = profile,
-                                    realFollowersOverride = followers.size
+                                    realFloxersOverride = floxers.size
                                 )
                             )
                             ProfileStatColumn(
@@ -618,15 +621,15 @@ fun ProfileSettingsScreen(
                                 }
                             )
                             ProfileStatColumn(
-                                countText = totalFollowersText,
-                                label = "followers",
-                                testTag = "profile_followers_button",
+                                countText = totalFloxersText,
+                                label = "floxers",
+                                testTag = "profile_floxers_button",
                                 onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWERS }
                             )
                             ProfileStatColumn(
-                                countText = formatCompactCount(following.size),
-                                label = "following",
-                                testTag = "profile_following_button",
+                                countText = formatCompactCount(floxing.size),
+                                label = "floxing",
+                                testTag = "profile_floxing_button",
                                 onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWING }
                             )
                         }
@@ -1093,8 +1096,8 @@ fun ProfileSettingsScreen(
                 vaultState = vaultState,
                 secretMediaVaultState = secretMediaVaultState,
                 securityShieldState = securityShieldState,
-                followersCount = followers.size,
-                followingCount = following.size,
+                floxersCount = floxers.size,
+                floxingCount = floxing.size,
                 visitorsCount = profileVisitors.size,
                 myApps = myApps,
                 isAdminUser = isAdminUser,
@@ -1458,7 +1461,7 @@ fun ProfileSettingsScreen(
     }
     val openConnectionsMode = connectionsSheetMode
     if (openConnectionsMode != null) {
-        FollowersFollowingSheet(
+        FloxersFloxingSheet(
             targetUid = profile.uid,
             initialMode = openConnectionsMode,
             viewModel = viewModel,

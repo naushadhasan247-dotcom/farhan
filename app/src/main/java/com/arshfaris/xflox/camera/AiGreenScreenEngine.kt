@@ -38,6 +38,7 @@ enum class GreenScreenMode(
 ) {
     OFF("Off"),
     BLUR("Blur"),
+    DSLR_BOKEH("DSLR Bokeh"),
     DUBAI_BURJ("Dubai", isBuiltIn = true),
     LUSH_GARDEN("Garden", isBuiltIn = true),
     TRAVEL_BEACH("Beach", isBuiltIn = true),
@@ -255,6 +256,10 @@ class AiGreenScreenEngine(
         val bgSource = when (mode) {
             GreenScreenMode.BLUR -> {
                 fastBoxBlur(fgPixels, blurredPixels, w, h, radius = if (isLowRamDevice) 6 else 10)
+                null
+            }
+            GreenScreenMode.DSLR_BOKEH -> {
+                fastBoxBlur(fgPixels, blurredPixels, w, h, radius = if (isLowRamDevice) 11 else 18)
                 null
             }
             GreenScreenMode.CUSTOM_PHOTO -> {

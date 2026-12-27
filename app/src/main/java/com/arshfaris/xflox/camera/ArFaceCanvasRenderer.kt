@@ -105,6 +105,7 @@ object ArFaceCanvasRenderer {
                 ArFaceFilter.ANGEL_HALO -> ArFaceAccessoriesRenderer.drawAngelHaloFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.GLOWING_EYES -> ArFaceAccessoriesRenderer.drawGlowingEyesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.PARTICLE_AURA -> ArFaceAccessoriesRenderer.drawParticleAuraFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.GOLD_BEAUTY_24K -> drawGoldBeauty24kFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NONE -> Unit
             }
         }
@@ -435,6 +436,96 @@ object ArFaceCanvasRenderer {
         }
         canvas.drawPath(path, glow)
         canvas.drawPath(path, core)
+    }
+
+    private fun drawGoldBeauty24kFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPointToCanvas(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPointToCanvas(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val lc = mapNormPointToCanvas(face.leftCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val rc = mapNormPointToCanvas(face.rightCheek, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val nose = mapNormPointToCanvas(face.noseTip, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val fh = mapNormPointToCanvas(face.foreheadCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val fc = mapNormPointToCanvas(face.faceCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = hypot(re.x - le.x, re.y - le.y).coerceAtLeast(48f)
+
+        // 1. Warm 24K golden keylight skin aura
+        val auraRadius = span * 1.72f
+        val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                fc.x, fc.y, auraRadius,
+                intArrayOf(
+                    Color.argb(66, 255, 226, 138),
+                    Color.argb(26, 212, 175, 55),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(fc.x, fc.y, auraRadius, auraPaint)
+
+        // 2. Sculpted 3D metallic gold cheekbone highlighter & temple contour arcs
+        val cheekRadius = span * 0.42f
+        for (cheek in listOf(lc, rc)) {
+            val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    cheek.x, cheek.y - span * 0.06f, cheekRadius,
+                    intArrayOf(
+                        Color.argb(128, 255, 232, 145),
+                        Color.argb(56, 212, 175, 55),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(cheek.x, cheek.y - span * 0.06f, cheekRadius, shimmerPaint)
+        }
+
+        // 3. Nose-bridge 24K highlight beam + Cupid's bow specular dot
+        val eyeMidX = (le.x + re.x) * 0.5f
+        val eyeMidY = (le.y + re.y) * 0.5f
+        val bridgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                eyeMidX, eyeMidY, nose.x, nose.y,
+                Color.argb(115, 255, 244, 194),
+                Color.argb(150, 245, 208, 111),
+                Shader.TileMode.CLAMP
+            )
+            strokeWidth = maxOf(3f, span * 0.065f)
+            strokeCap = Paint.Cap.ROUND
+            maskFilter = BlurMaskFilter(maxOf(2.5f, span * 0.045f), BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawLine(eyeMidX, eyeMidY + span * 0.04f, nose.x, nose.y, bridgePaint)
+        canvas.drawCircle(
+            nose.x, nose.y - span * 0.02f, span * 0.055f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 255, 250, 224) }
+        )
+
+        // 4. Orbiting 24K gold dust stars around brow, temples & cheeks
+        val dustSpots = listOf(
+            PointF(fh.x - span * 0.45f, fh.y + span * 0.04f) to 0.14f,
+            PointF(fh.x + span * 0.45f, fh.y + span * 0.02f) to 0.16f,
+            PointF(lc.x - span * 0.20f, lc.y - span * 0.10f) to 0.13f,
+            PointF(rc.x + span * 0.20f, rc.y - span * 0.10f) to 0.13f
+        )
+        for ((idx, spot) in dustSpots.withIndex()) {
+            val pulse = 0.65f + 0.35f * sin((animPhase * 2f * PI + idx * 1.15).toFloat())
+            drawFourPointStar(
+                canvas,
+                spot.first.x,
+                spot.first.y,
+                span * spot.second * pulse,
+                Color.rgb(245, 208, 111)
+            )
+        }
     }
 
     private fun drawBigEyesComicShimmer(

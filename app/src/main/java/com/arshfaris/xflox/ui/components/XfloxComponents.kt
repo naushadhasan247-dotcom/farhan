@@ -80,13 +80,15 @@ import java.io.File
 @Composable
 fun CosmicBackdrop(
     modifier: Modifier = Modifier,
+    allowCustomWallpaper: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalXfloxThemePalette.current
     val wallpaper = LocalXfloxWallpaperState.current
     val isSmartPowerSave = com.arshfaris.xflox.security.LocalSmartPowerSaveActive.current
-    val wallpaperFile = androidx.compose.runtime.remember(wallpaper.path) {
-        wallpaper.path.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+    val wallpaperFile = androidx.compose.runtime.remember(allowCustomWallpaper, wallpaper.path) {
+        if (!allowCustomWallpaper) null
+        else wallpaper.path.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
     }
 
     Box(
@@ -383,7 +385,7 @@ fun FollowActionButton(
                 border = BorderStroke(1.dp, GlassBorderLight),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Text(text = "Following", style = MaterialTheme.typography.labelLarge)
+                Text(text = "Floxing", style = MaterialTheme.typography.labelLarge)
             }
         }
 

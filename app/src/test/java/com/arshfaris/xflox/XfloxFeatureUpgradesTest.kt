@@ -118,7 +118,8 @@ class XfloxFeatureUpgradesTest {
         assertEquals(CameraFilterPreset.TOKYO, tokyo)
         assertNotNull(tokyo.toComposeColorFilter(1f))
         assertTrue(tokyo.toComposeColorFilter(0f) == null)
-        assertEquals(CameraFilterPreset.PARIS, CameraFilterPreset.fromName("Paris"))
+        assertEquals(CameraFilterPreset.PORCELAIN_BEAUTY, CameraFilterPreset.fromName("Porcelain Beauty"))
+        assertEquals(CameraFilterPreset.CYBER_NEON_VIOLET, CameraFilterPreset.fromName("Cyber Violet"))
         assertEquals(CameraFilterPreset.VHS_90S_CAMCORDER, CameraFilterPreset.fromName("VHS 90s Camcorder"))
         assertEquals(CameraFilterPreset.GLITCH_RGB_SPLIT, CameraFilterPreset.fromName("Glitch & RGB Split"))
         assertTrue(CameraFilterPreset.VHS_90S_CAMCORDER.hasScanlines)
@@ -127,7 +128,7 @@ class XfloxFeatureUpgradesTest {
         assertTrue(CameraFilterPreset.GLITCH_RGB_SPLIT.isBeatReactiveGlitch)
 
         val arEntries = com.arshfaris.xflox.model.ArFaceFilter.entries
-        assertEquals(21, arEntries.size)
+        assertEquals(22, arEntries.size)
         val arNames = arEntries.map { it.displayName }
         assertEquals(arNames.size, arNames.distinct().size)
         val arShortLabels = arEntries.map { it.shortLabel }
@@ -142,5 +143,96 @@ class XfloxFeatureUpgradesTest {
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.HEART_EYES))
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.BUNNY_EARS))
         assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.ANGEL_HALO))
+        assertTrue(arEntries.contains(com.arshfaris.xflox.model.ArFaceFilter.GOLD_BEAUTY_24K))
+        assertTrue(
+            com.arshfaris.xflox.camera.GreenScreenMode.entries.contains(
+                com.arshfaris.xflox.camera.GreenScreenMode.DSLR_BOKEH
+            )
+        )
+    }
+
+    @Test
+    fun followNotificationSanitizesRawUidPrefixesToUsernames() {
+        val rawUid = "b31b9ba8-1234-4abc-9999-abcdef123456"
+        assertTrue(com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex("b31b9ba8", rawUid))
+        assertTrue(com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex(rawUid, rawUid))
+        assertFalse(com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex("arsh_faris23", rawUid))
+
+        assertEquals(
+            "@arsh_faris23",
+            com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
+                actorUid = rawUid,
+                actorName = "b31b9ba8",
+                actorHandle = "arsh_faris23"
+            )
+        )
+        assertEquals(
+            "X Flox Creator",
+            com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
+                actorUid = rawUid,
+                actorName = "b31b9ba8",
+                actorHandle = ""
+            )
+        )
+        assertEquals(
+            "@arsh_faris23 Floxed you!",
+            com.arshfaris.xflox.notifications.NotificationHelper.sanitizeFollowNotificationTitle(
+                rawTitle = "b31b9ba8 Floxed you!",
+                actorUid = rawUid,
+                actorName = "b31b9ba8",
+                actorHandle = "arsh_faris23",
+                type = "follow"
+            )
+        )
+        assertEquals(
+            "X Flox Creator Floxed you back! ⚡",
+            com.arshfaris.xflox.notifications.NotificationHelper.sanitizeFollowNotificationTitle(
+                rawTitle = "b31b9ba8 Floxed you back! ⚡",
+                actorUid = rawUid,
+                actorName = "",
+                actorHandle = "",
+                type = "follow_back"
+            )
+        )
+    }
+
+    @Test
+    fun snapseedAdjustmentsCombineWithPresetsCleanly() {
+        val neutral = com.arshfaris.xflox.model.SnapseedAdjustments()
+        assertTrue(neutral.isDefault)
+        assertFalse(neutral.hasColorMatrixAdjustments)
+        assertTrue(neutral.toComposeColorFilter(CameraFilterPreset.ORIGINAL, 1f) == null)
+
+        val tuned = neutral.copy(brightness = 0.25f, contrast = 0.30f, warmth = 0.20f, vignette = 0.4f)
+        assertFalse(tuned.isDefault)
+        assertTrue(tuned.hasColorMatrixAdjustments)
+        val matrix = tuned.toColorMatrixValues()
+        assertEquals(20, matrix.size)
+        val combined = tuned.combineWithPreset(CameraFilterPreset.TOKYO, 0.85f)
+        assertEquals(20, combined.size)
+        assertEquals(16, tuned.toOpenGl4x4Matrix(CameraFilterPreset.TOKYO, 0.85f).size)
+    }
+
+    @Test
+    fun dataSaverWebpScalingAndReelsSeekbarUtilitiesWork() {
+        assertEquals(
+            810 to 1080,
+            com.arshfaris.xflox.media.ImageCompressionUtils.computeScaledDimensions(3000, 4000, 1080)
+        )
+        assertEquals(
+            800 to 600,
+            com.arshfaris.xflox.media.ImageCompressionUtils.computeScaledDimensions(800, 600, 1080)
+        )
+        assertEquals(
+            0,
+            com.arshfaris.xflox.media.DevicePerformanceOptimizer.maxPreloadReels(
+                deviceTier = com.arshfaris.xflox.media.DevicePerformanceTier.FLAGSHIP,
+                networkTier = com.arshfaris.xflox.sync.NetworkGenerationTier.FIVE_G,
+                manualDataSaver = true
+            )
+        )
+        assertEquals("1:05", com.arshfaris.xflox.ui.components.formatSeekTime(65_000L))
+        assertEquals("0:00", com.arshfaris.xflox.ui.components.formatSeekTime(0L))
+        assertEquals(2, com.arshfaris.xflox.ui.components.ReelsFeedTab.entries.size)
     }
 }

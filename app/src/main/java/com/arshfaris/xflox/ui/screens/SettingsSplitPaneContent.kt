@@ -5,12 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,17 +15,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,51 +32,28 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.Analytics
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DataUsage
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.FamilyRestroom
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Payment
-import androidx.compose.material.icons.rounded.PermDeviceInformation
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PrivacyTip
-import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -94,18 +64,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -115,54 +84,35 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arshfaris.xflox.data.SavedAccountEntry
+import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.model.ChatVaultState
 import com.arshfaris.xflox.model.MyAppListing
 import com.arshfaris.xflox.model.SecretMediaVaultState
 import com.arshfaris.xflox.model.UserAppPreferences
 import com.arshfaris.xflox.model.UserProfile
-import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.security.AppDisguiseMode
 import com.arshfaris.xflox.security.LocalDeviceBatteryStatus
 import com.arshfaris.xflox.security.LocalSmartPowerSaveActive
 import com.arshfaris.xflox.security.SecurityShieldState
-import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
-import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
-import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
-import com.arshfaris.xflox.ui.components.GlowingVipTickBadge
-import com.arshfaris.xflox.ui.components.GoldenCrownGlyph
-import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
+import com.arshfaris.xflox.ui.components.OrigamiFoldedHeroPolygonCard
+import com.arshfaris.xflox.ui.components.OrigamiGhostVanishGraphic
+import com.arshfaris.xflox.ui.components.OrigamiGlowingChartEyeGraphic
+import com.arshfaris.xflox.ui.components.OrigamiGlowingWaveBellGraphic
+import com.arshfaris.xflox.ui.components.OrigamiObsidianBackdrop
+import com.arshfaris.xflox.ui.components.OrigamiObsidianPalette
+import com.arshfaris.xflox.ui.components.OrigamiPillToggle
+import com.arshfaris.xflox.ui.components.OrigamiRibbonSide
+import com.arshfaris.xflox.ui.components.OrigamiWaveRibbonCard
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
-import com.arshfaris.xflox.ui.theme.GlassBorderLight
-import com.arshfaris.xflox.ui.theme.GlassSurface
-import com.arshfaris.xflox.ui.theme.NeonCyan
-import com.arshfaris.xflox.ui.theme.NeonDanger
-import com.arshfaris.xflox.ui.theme.NeonGold
-import com.arshfaris.xflox.ui.theme.NeonMagenta
-import com.arshfaris.xflox.ui.theme.NeonMint
-import com.arshfaris.xflox.ui.theme.NeonOrange
-import com.arshfaris.xflox.ui.theme.NeonViolet
-import com.arshfaris.xflox.ui.theme.TextPrimary
-import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.theme.XfloxAppTheme
 import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.launch
-
-private data class DialNodeSpec(
-    val id: String,
-    val label: String,
-    val icon: ImageVector,
-    val accent: Color,
-    val listItemKey: String
-)
-
-private val MoltenGold = Color(0xFFFFD60A)
-private val ElectricViolet = Color(0xFFA855F7)
 
 @Composable
 internal fun SettingsSplitPaneContent(
@@ -173,8 +123,8 @@ internal fun SettingsSplitPaneContent(
     vaultState: ChatVaultState,
     secretMediaVaultState: SecretMediaVaultState,
     securityShieldState: SecurityShieldState,
-    followersCount: Int,
-    followingCount: Int,
+    floxersCount: Int,
+    floxingCount: Int,
     visitorsCount: Int,
     myApps: List<MyAppListing>,
     isAdminUser: Boolean,
@@ -209,1182 +159,290 @@ internal fun SettingsSplitPaneContent(
             subtitle.contains(searchQuery, ignoreCase = true)
     }
 
-    val shimmerTransition = rememberInfiniteTransition(label = "liquid_glass_shimmer")
-    val shimmerOffset by shimmerTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmer_offset"
-    )
-    val pulseAlpha by shimmerTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "founder_pulse"
-    )
-
-    val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
-
-    val showOwnerSection = (isOwnerProfile || isAdminUser) && (
-        searchQuery.isBlank() ||
-            matchesQuery("Owner Core Founder Pulse Ghost Stealth Mode Admin Dashboard Control Center", "ban unban users")
-        )
-    val showAccountsSection = searchQuery.isBlank() || matchesQuery(
-        "Accounts & Devices",
-        "profile vip yellow tick switch add account 5 accounts active devices remote logout"
-    )
-    val showPrivacySection = listOf(
-        matchesQuery("Online & Last Seen", "online offline last seen privacy status"),
-        matchesQuery("Story Privacy", "hide story close friends green ring"),
-        matchesQuery("Profile Visitors", "who viewed my profile visitors vip"),
-        matchesQuery("Security Shield (Anti-Hack)", "trusted devices audit panic lock"),
-        matchesQuery("Owner-Only Anti-Peeping Shield", "face match darkness flash triple tap"),
-        matchesQuery("Chat Lock & Vault Security", "biometric fingerprint pin intruder selfie"),
-        matchesQuery("Secret Media Vault", "private hidden gallery password"),
-        matchesQuery("Emergency Shake-to-Hide (Panic Gesture)", "shake double scratchpad"),
-        matchesQuery("App Icon & Name Disguise", "calculator disguise stealth")
-    ).any { it }
-
-    val showMediaSection = listOf(
-        matchesQuery("Reels Edge Glow"),
-        matchesQuery("Beat-Reactive Edge Glow"),
-        matchesQuery("Call Flash Alert"),
-        matchesQuery("Message Flash Alert"),
-        matchesQuery("VIP Friend Light & Vibe"),
-        matchesQuery("Dark Neon Themes", "AMOLED Cyberpunk Matrix Crimson Midnight"),
-        matchesQuery("Set Custom Chat/App Wallpaper", "background photo blur dim"),
-        matchesQuery("Touchless Air Gestures", "palm wave fist thumbs up"),
-        matchesQuery("In-Call Voice Changer", "bass robot chipmunk"),
-        matchesQuery("Watch Together / Screen Share"),
-        matchesQuery("Smart Battery & Data Saver Mode", "performance battery 20%"),
-        matchesQuery("Encrypted Local Chat Backup", "export restore backup"),
-        matchesQuery("Hidden Words", "filtered words"),
-        matchesQuery("Follow & Invite Friends"),
-        matchesQuery("Favorites"),
-        matchesQuery("Muted Accounts"),
-        matchesQuery("Content Preferences"),
-        matchesQuery("Like & Share Counts"),
-        matchesQuery("Device Permissions"),
-        matchesQuery("Archiving & Downloading"),
-        matchesQuery("Accessibility"),
-        matchesQuery("Language & Translations"),
-        matchesQuery("Data Usage & Media Quality", "data saver"),
-        matchesQuery("Reels Voice & Hand Gesture"),
-        matchesQuery("Supervision for Teen Accounts")
-    ).any { it }
-
-    val showAppsSection = listOf(
-        matchesQuery("Your Dashboard"),
-        matchesQuery("Account Type & Tools"),
-        matchesQuery("Orders & Payments"),
-        matchesQuery("Help & Support"),
-        matchesQuery("XAI Support Assistant", "Gemini AI"),
-        matchesQuery("AI Voice Calculator", "calculator hisaab mic math"),
-        matchesQuery("My Apps • App Store", "creator apps apk"),
-        matchesQuery("Privacy Center"),
-        matchesQuery("Account Status"),
-        matchesQuery("About X Flox"),
-        matchesQuery("Log Out")
-    ).any { it } || searchQuery.isBlank()
-
-    val itemKeyOrder = remember(showOwnerSection, showAccountsSection, showPrivacySection, showMediaSection, showAppsSection) {
-        buildList {
-            if (showOwnerSection) add("section_owner")
-            if (showAccountsSection) add("section_accounts")
-            if (showPrivacySection) add("section_privacy")
-            if (showMediaSection) add("section_media")
-            if (showAppsSection) add("section_apps")
-        }
+    val sessionStore = remember(context) { SupabaseSessionStore(context) }
+    var savedAccounts by remember { mutableStateOf<List<SavedAccountEntry>>(emptyList()) }
+    LaunchedEffect(profile.uid) {
+        savedAccounts = runCatching { sessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
     }
 
-    val dialNodes = remember(showOwnerSection, showAccountsSection, showPrivacySection, showMediaSection, showAppsSection) {
-        buildList {
-            if (showOwnerSection) {
-                add(DialNodeSpec("owner", "OWNER", Icons.Rounded.Star, MoltenGold, "section_owner"))
-            }
-            if (showAccountsSection) {
-                add(DialNodeSpec("accounts", "ACCOUNTS", Icons.Rounded.Person, NeonCyan, "section_accounts"))
-            }
-            if (showPrivacySection) {
-                add(DialNodeSpec("security", "SECURITY", Icons.Rounded.Lock, NeonCyan, "section_privacy"))
-                add(DialNodeSpec("privacy", "PRIVACY", Icons.Rounded.Shield, NeonMint, "section_privacy"))
-            }
-            if (showMediaSection) {
-                add(DialNodeSpec("chat", "CHAT", Icons.Rounded.AutoAwesome, ElectricViolet, "section_media"))
-            } else if (showAppsSection) {
-                add(DialNodeSpec("chat", "CHAT", Icons.Rounded.Storefront, ElectricViolet, "section_apps"))
-            }
+    val resolvedHandle = remember(profile.handle, profile.displayName, profile.shortCode, isOwnerProfile) {
+        val clean = profile.handle.trim().removePrefix("@")
+        val finalHandle = when {
+            clean.isNotBlank() -> clean
+            isOwnerProfile -> "arsh_faris23"
+            profile.displayName.isNotBlank() -> profile.displayName.trim().lowercase().replace(" ", "_")
+            profile.shortCode.isNotBlank() -> profile.shortCode.lowercase()
+            else -> "member"
         }
+        "@$finalHandle"
     }
 
-    val activeDialId by remember(itemKeyOrder) {
-        derivedStateOf {
-            val firstIdx = listState.firstVisibleItemIndex
-            val visibleKey = itemKeyOrder.getOrNull(firstIdx)
-            dialNodes.firstOrNull { it.listItemKey == visibleKey }?.id ?: dialNodes.firstOrNull()?.id.orEmpty()
+    val avatarStack = remember(profile.uid, profile.photoUrl, profile.displayName, savedAccounts) {
+        val list = mutableListOf<Pair<String, String>>()
+        list.add(profile.photoUrl to profile.displayName)
+        savedAccounts.filter { it.session.userId != profile.uid }.forEach { entry ->
+            if (list.size < 3) {
+                val label = entry.session.fullName.ifBlank { entry.session.username }
+                list.add(entry.session.avatarUrl to label)
+            }
         }
+        list.take(3)
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 720.dp)
-            .padding(top = 8.dp)
     ) {
-        // Top Header with Back & Search
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBackToProfile,
-                modifier = Modifier
-                    .padding(end = 6.dp)
-                    .clip(CircleShape)
-                    .background(GlassSurface.copy(alpha = 0.50f))
-                    .border(1.dp, GlassBorderLight, CircleShape)
-                    .testTag("settings_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to profile",
-                    tint = TextPrimary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                GradientHeaderTitle(text = "SETTINGS & PRIVACY")
-                Text(
-                    text = "COMMAND INTERFACE // v2.4",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = NeonCyan.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onToggleSearch,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(GlassSurface.copy(alpha = 0.50f))
-                    .border(1.dp, NeonCyan.copy(alpha = 0.55f), CircleShape)
-                    .testTag("settings_search_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search settings",
-                    tint = NeonCyan
-                )
-            }
-        }
+        OrigamiObsidianBackdrop(modifier = Modifier.fillMaxSize())
 
-        AnimatedVisibility(visible = showSearchBar) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Search settings, privacy, XAI...", color = TextSecondary) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = NeonCyan) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. TOP HEADER: Back Arrow | Centered "SETTINGS & PRIVACY" + "ACCOUNT // PREFERENCES" | Search
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .typingLoveBubbleAnchor(searchQuery)
-                    .testTag("settings_search_input"),
-                colors = dialogFieldColors()
-            )
-        }
-
-        // Split-Pane Body: 18% Left Command Dial | 82% Right Liquid-Glass Capsules
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(top = 6.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            // LEFT PANE (18%): Vertical Rotary Command Dial
-            Column(
-                modifier = Modifier
-                    .weight(0.18f)
-                    .fillMaxHeight()
-                    .padding(start = 6.dp, end = 4.dp, top = 8.dp, bottom = 120.dp)
-                    .drawBehind {
-                        val centerX = size.width * 0.5f
-                        drawLine(
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    MoltenGold.copy(alpha = 0.35f),
-                                    NeonCyan.copy(alpha = 0.45f),
-                                    ElectricViolet.copy(alpha = 0.45f),
-                                    Color.Transparent
-                                )
-                            ),
-                            start = Offset(centerX, 16f),
-                            end = Offset(centerX, size.height - 16f),
-                            strokeWidth = 3f
-                        )
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                dialNodes.forEachIndexed { idx, node ->
-                    val selected = node.id == activeDialId
-                    // Subtle arc horizontal stagger for curved rotary dial feel
-                    val arcInset = when {
-                        dialNodes.size >= 4 && (idx == 0 || idx == dialNodes.lastIndex) -> 6.dp
-                        else -> 0.dp
-                    }
-                    Column(
-                        modifier = Modifier
-                            .padding(start = arcInset)
-                            .widthIn(min = 52.dp)
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable {
-                                val targetIndex = itemKeyOrder.indexOf(node.listItemKey)
-                                if (targetIndex >= 0) {
-                                    coroutineScope.launch {
-                                        listState.animateScrollToItem(targetIndex)
-                                    }
-                                }
-                            }
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
-                            .testTag("settings_dial_node_${node.id}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (selected) 40.dp else 34.dp)
-                                .shadow(
-                                    elevation = if (selected) 14.dp else 2.dp,
-                                    shape = CircleShape,
-                                    ambientColor = node.accent,
-                                    spotColor = node.accent
-                                )
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) {
-                                        Brush.radialGradient(
-                                            listOf(node.accent.copy(alpha = 0.36f), Color(0xFF0A0F1F))
-                                        )
-                                    } else {
-                                        Brush.radialGradient(
-                                            listOf(Color(0xE00C1324), Color(0xE0070B16))
-                                        )
-                                    }
-                                )
-                                .border(
-                                    width = if (selected) 1.6.dp else 0.9.dp,
-                                    color = if (selected) node.accent else node.accent.copy(alpha = 0.35f),
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = node.icon,
-                                contentDescription = node.label,
-                                tint = if (selected) node.accent else TextSecondary,
-                                modifier = Modifier.size(if (selected) 19.dp else 16.dp)
-                            )
-                        }
-                        Text(
-                            text = node.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.5.sp,
-                                letterSpacing = 0.2.sp,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
-                            ),
-                            color = if (selected) node.accent else TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                IconButton(
+                    onClick = onBackToProfile,
+                    modifier = Modifier.testTag("settings_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to profile",
+                        tint = OrigamiObsidianPalette.TextWhite
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "SETTINGS & PRIVACY",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            letterSpacing = 1.1.sp
+                        ),
+                        color = OrigamiObsidianPalette.TextWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "ACCOUNT // PREFERENCES",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.4.sp
+                        ),
+                        color = OrigamiObsidianPalette.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleSearch,
+                    modifier = Modifier.testTag("settings_search_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search settings",
+                        tint = OrigamiObsidianPalette.TextSilver
+                    )
                 }
             }
 
-            // RIGHT PANE (82%): Floating Translucent Liquid-Glass Capsules
+            AnimatedVisibility(visible = showSearchBar) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("Search settings, privacy, security...", color = OrigamiObsidianPalette.TextMuted) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = OrigamiObsidianPalette.WarmGold
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .typingLoveBubbleAnchor(searchQuery)
+                        .testTag("settings_search_input"),
+                    colors = dialogFieldColors()
+                )
+            }
+
             LazyColumn(
-                state = listState,
                 modifier = Modifier
-                    .weight(0.82f)
-                    .fillMaxHeight()
-                    .padding(end = 12.dp, start = 2.dp),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 188.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 128.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                // 1. OWNER CORE HERO CARD (Molten Gold)
-                if (showOwnerSection) {
-                    item(key = "section_owner") {
-                        HolographicLiquidGlassCapsule(
-                            title = "XFLOX FOUNDER CORE • OWNER EXCLUSIVE",
-                            accent = MoltenGold,
-                            shimmerProgress = shimmerOffset
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(ObsidianGoldPalette.ObsidianCard)
-                                            .border(1.3.dp, ObsidianGoldPalette.GoldLinearBrush, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        GoldenCrownGlyph(modifier = Modifier.size(22.dp))
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Founder Core",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MoltenGold
-                                            )
-                                            FounderCrownVerifiedBadge(size = 15.dp)
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .alpha(pulseAlpha)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (prefs.ownerGhostModeEnabled) NeonViolet else Color(0xFF22C55E)
-                                                    )
-                                            )
-                                            Text(
-                                                text = if (prefs.ownerGhostModeEnabled) {
-                                                    "Founder Pulse: GHOST STEALTH"
-                                                } else {
-                                                    "Founder Pulse: ONLINE"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (prefs.ownerGhostModeEnabled) Color(0xFFC4B5FD) else Color(0xFF4ADE80)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                LiquidGlassSwitchRow(
-                                    icon = Icons.Rounded.VisibilityOff,
-                                    title = "Ghost / Stealth Mode",
-                                    subtitle = "Browse profiles & chats without showing Online or Seen",
-                                    checked = prefs.ownerGhostModeEnabled,
-                                    accent = MoltenGold,
-                                    testTag = "settings_owner_ghost_mode",
-                                    onCheckedChange = { viewModel.setOwnerGhostModeEnabled(it) }
-                                )
-
-                                if (isAdminUser) {
-                                    Button(
-                                        onClick = onOpenAdminPanel,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("admin_control_center_button"),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                                        contentPadding = PaddingValues(0.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .background(ObsidianGoldPalette.GoldLinearBrush, RoundedCornerShape(14.dp))
-                                                .padding(horizontal = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                                contentDescription = "Admin Dashboard",
-                                                tint = Color(0xFF1A1200),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "Launch Admin Dashboard",
-                                                color = Color(0xFF1A1200),
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                // 2. TOP FOLDED FACETED POLYGON CARD (Profile Header + 2 Wing Toggles)
+                if (searchQuery.isBlank() || matchesQuery("Private Account Activity Status $resolvedHandle Personal Account Settings")) {
+                    item(key = "origami_hero_polygon") {
+                        OrigamiFoldedHeroPolygonCard(
+                            photoUrl = profile.photoUrl,
+                            displayName = profile.displayName.ifBlank { "Arsh Faris" },
+                            handleText = resolvedHandle,
+                            subtitle = "Personal & Account Settings",
+                            isVerified = profile.isVipActive || isOwnerProfile || isAdminUser || resolvedHandle == "@arsh_faris23",
+                            privateAccountEnabled = prefs.privateAccountEnabled,
+                            onPrivateAccountChange = { viewModel.setPrivateAccountEnabled(it) },
+                            activityStatusEnabled = profile.showOnlineStatus,
+                            onActivityStatusChange = { viewModel.setShowOnlineStatus(it) },
+                            onProfileClick = onOpenEditProfile
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
 
-                // 2. ACCOUNTS & DEVICES (Neon Cyan)
-                if (showAccountsSection) {
-                    item(key = "section_accounts") {
-                        HolographicLiquidGlassCapsule(
-                            title = "5-ACCOUNT SWITCHER & DEVICES",
-                            accent = NeonCyan,
-                            shimmerProgress = shimmerOffset
+                // 3. FLOWING 3D FOLDED SMOKED-GLASS RIBBON CARDS (Alternating Wave Cascade)
+                if (matchesQuery("ACCOUNTS CENTER", "Password security personal details add account switch")) {
+                    item(key = "ribbon_accounts_center") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.LEFT,
+                            title = "ACCOUNTS CENTER",
+                            accentEdge = OrigamiObsidianPalette.WarmGold,
+                            testTag = "settings_add_account",
+                            onClick = onOpenAccountSwitcher
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    UserAvatar(
-                                        photoUrl = profile.photoUrl,
-                                        displayName = profile.displayName,
-                                        size = 46.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = profile.displayName.ifBlank { "X Flox User" },
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (profile.isVipActive) GlowingVipTickBadge(size = 15.dp)
-                                        }
-                                        Text(
-                                            text = "@${profile.handle.trim().removePrefix("@").ifBlank { profile.displayName }} • ${profile.shortCode}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NeonCyan,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = onOpenEditProfile,
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.65f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp)
-                                    ) {
-                                        Text("Edit", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                    }
-                                }
-
-                                Box(modifier = Modifier.padding(horizontal = 10.dp)) {
-                                    VipYellowTickCard(
-                                        vipUntilMs = profile.vipUntil,
-                                        viewModel = viewModel,
-                                        testTag = "settings_get_vip_card"
-                                    )
-                                }
-
-                                CapsuleDivider()
-                                LiquidGlassActionRow(
-                                    icon = Icons.Rounded.PersonAdd,
-                                    title = "Add / Switch Account",
-                                    subtitle = "Switch or add up to 5 accounts",
-                                    accent = NeonCyan,
-                                    testTag = "settings_add_account",
-                                    onClick = onOpenAccountSwitcher
-                                )
-                                CapsuleDivider()
-                                LiquidGlassActionRow(
-                                    icon = Icons.Rounded.Devices,
-                                    title = "Active Devices",
-                                    subtitle = "View logged-in phones & log out remotely",
-                                    accent = NeonMint,
-                                    testTag = "settings_active_devices",
-                                    onClick = onOpenActiveDevices
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. PRIVACY & SECURITY (Neon Cyan)
-                if (showPrivacySection) {
-                    item(key = "section_privacy") {
-                        HolographicLiquidGlassCapsule(
-                            title = "SECURITY, ONLINE & STORY PRIVACY",
-                            accent = NeonCyan,
-                            shimmerProgress = shimmerOffset
-                        ) {
-                            Column {
-                                if (matchesQuery("Online & Last Seen", "online offline last seen privacy status")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.Visibility,
-                                        title = "Online & Last Seen",
-                                        subtitle = if (isOwnerProfile) {
-                                            "Show Online & exact Last Seen to users (Founder always sees status unless Ghost Mode is ON)"
-                                        } else {
-                                            "Visible to others (if OFF, you also cannot see others' Online & Last Seen)"
-                                        },
-                                        checked = profile.showOnlineStatus,
-                                        accent = NeonMint,
-                                        testTag = "settings_online_last_seen",
-                                        onCheckedChange = { viewModel.setShowOnlineStatus(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Story Privacy", "hide story close friends green ring")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.VisibilityOff,
-                                        title = "Story Privacy",
-                                        subtitle = "Hide Story From ${profile.hiddenStoryUsers.size} • Close Friends green ring",
-                                        accent = NeonCyan,
-                                        testTag = "settings_story_privacy",
-                                        onClick = onOpenStoryPrivacy
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Profile Visitors", "who viewed my profile visitors vip")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Visibility,
-                                        title = "Profile Visitors",
-                                        subtitle = "$visitorsCount visit${if (visitorsCount == 1) "" else "s"} • Who opened your profile",
-                                        accent = NeonGold,
-                                        testTag = "settings_profile_visitors",
-                                        onClick = onOpenProfileVisitors
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Security Shield (Anti-Hack)", "trusted devices audit panic lock")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Security,
-                                        title = "Security Shield (Anti-Hack)",
-                                        subtitle = buildString {
-                                            if (securityShieldState.isAccountFrozen) {
-                                                append("ACCOUNT FROZEN")
-                                            } else {
-                                                append("${securityShieldState.trustedDevices.size} trusted devices")
-                                                if (securityShieldState.pendingApprovals.isNotEmpty()) {
-                                                    append(" • ${securityShieldState.pendingApprovals.size} approval pending")
-                                                } else {
-                                                    append(" • Audit log & Panic Lock")
-                                                }
-                                            }
-                                        },
-                                        accent = when {
-                                            securityShieldState.isAccountFrozen -> NeonDanger
-                                            securityShieldState.pendingApprovals.isNotEmpty() -> NeonOrange
-                                            else -> NeonMint
-                                        },
-                                        testTag = "settings_security_shield",
-                                        onClick = onOpenSecurityShield
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Owner-Only Anti-Peeping Shield", "face match darkness flash triple tap")) {
-                                    val activeGuards = buildList {
-                                        add("Face Match")
-                                        if (prefs.darknessScreenFlashEnabled) add("Darkness Flash")
-                                        if (prefs.secretHeaderTripleTapEnabled) add("Triple-Tap")
-                                    }
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Security,
-                                        title = "Owner-Only Anti-Peeping Shield",
-                                        subtitle = if (prefs.ownerChatShieldEnabled) {
-                                            "ON (Lock-Free) • ${activeGuards.joinToString(" • ")}"
-                                        } else {
-                                            "Lock-free face match • Darkness flash • Triple-tap backup"
-                                        },
-                                        accent = if (prefs.ownerChatShieldEnabled) NeonMint else NeonCyan,
-                                        testTag = "settings_owner_shield",
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.OWNER_PRIVACY_SHIELD) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Chat Lock & Vault Security", "biometric fingerprint pin intruder selfie")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Shield,
-                                        title = "Chat Lock & Vault Security",
-                                        subtitle = if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
-                                            "Active • ${vaultState.lockedPeerUids.size} locked chats"
-                                        } else {
-                                            "Fingerprint, Voice Passphrase, PIN & Intruder Selfie"
-                                        },
-                                        accent = NeonCyan,
-                                        testTag = "settings_chat_lock_vault",
-                                        onClick = onOpenVaultSettings
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Secret Media Vault", "private hidden gallery password")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Lock,
-                                        title = "Secret Media Vault",
-                                        subtitle = "${if (secretMediaVaultState.hasPassword) "Password Locked" else "Tap to set password"} • ${secretMediaVaultState.items.size} saved",
-                                        accent = NeonMagenta,
-                                        testTag = "settings_secret_media_vault",
-                                        onClick = onOpenSecretMediaVault
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Emergency Shake-to-Hide (Panic Gesture)", "shake double scratchpad")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.Vibration,
-                                        title = "Emergency Shake-to-Hide (Panic Gesture)",
-                                        subtitle = "Double-shake to hide chat",
-                                        checked = prefs.emergencyShakeToHideEnabled,
-                                        accent = if (prefs.emergencyShakeToHideEnabled) NeonMint else NeonOrange,
-                                        testTag = "settings_emergency_shake_to_hide",
-                                        onCheckedChange = { viewModel.setEmergencyShakeToHideEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("App Icon & Name Disguise", "calculator disguise stealth")) {
-                                    val disguiseMode = AppDisguiseMode.fromId(prefs.appDisguiseModeId)
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        title = "App Icon & Name Disguise",
-                                        subtitle = disguiseMode.label,
-                                        accent = if (disguiseMode == AppDisguiseMode.DEFAULT) NeonCyan else NeonOrange,
-                                        testTag = "settings_app_disguise",
-                                        onClick = onOpenAppDisguise
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. CHAT & MEDIA (Electric Violet)
-                if (showMediaSection) {
-                    item(key = "section_media") {
-                        HolographicLiquidGlassCapsule(
-                            title = "VANISH MODE, THEMES & APP CONTROLS",
-                            accent = ElectricViolet,
-                            shimmerProgress = shimmerOffset
-                        ) {
-                            Column {
-                                // Smart Lighting & Flash Alerts
-                                if (matchesQuery("Reels Edge Glow")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        title = "Reels Edge Glow",
-                                        subtitle = "Neon cyan & magenta border on Reels, calls & chats",
-                                        checked = prefs.reelsEdgeGlowEnabled,
-                                        accent = NeonCyan,
-                                        testTag = "settings_reels_edge_glow",
-                                        onCheckedChange = { viewModel.setReelsEdgeGlowEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Beat-Reactive Edge Glow")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.GraphicEq,
-                                        title = "Beat-Reactive Edge Glow",
-                                        subtitle = "Sync neon screen border pulse to Reels & music beats",
-                                        checked = prefs.beatReactiveEdgeGlowEnabled,
-                                        accent = ElectricViolet,
-                                        testTag = "settings_beat_reactive_edge_glow",
-                                        onCheckedChange = { viewModel.setBeatReactiveEdgeGlowEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Call Flash Alert")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.FlashOn,
-                                        title = "Call Flash Alert",
-                                        subtitle = "Blink rear LED flash during incoming calls",
-                                        checked = prefs.callFlashAlertEnabled,
-                                        accent = NeonMagenta,
-                                        testTag = "settings_call_flash_alert",
-                                        onCheckedChange = { viewModel.setCallFlashAlertEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Message Flash Alert")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.NotificationsActive,
-                                        title = "Message Flash Alert",
-                                        subtitle = "Quick 3-flash rear LED burst on new messages",
-                                        checked = prefs.messageFlashAlertEnabled,
-                                        accent = NeonMint,
-                                        testTag = "settings_message_flash_alert",
-                                        onCheckedChange = { viewModel.setMessageFlashAlertEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("VIP Friend Light & Vibe")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Vibration,
-                                        title = "VIP Friend Light & Vibe",
-                                        subtitle = "${prefs.contactAlertStyles.size} custom friend alerts",
-                                        accent = NeonMagenta,
-                                        testTag = "settings_vip_friend_alerts",
-                                        onClick = onOpenVipAlerts
-                                    )
-                                    CapsuleDivider()
-                                }
-
-                                // Themes & Wallpaper
-                                val activeTheme = XfloxAppTheme.fromId(prefs.appThemeId)
-                                if (matchesQuery("Dark Neon Themes", "AMOLED Cyberpunk Matrix Crimson Midnight")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        title = "Dark Neon Themes (6 Modes)",
-                                        subtitle = "${activeTheme.label} • ${activeTheme.description}",
-                                        accent = activeTheme.primaryAccent,
-                                        testTag = "settings_app_theme",
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.APPEARANCE_THEME) }
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        XfloxAppTheme.entries.forEach { mode ->
-                                            val isSelected = activeTheme == mode
+                                    // 3 overlapping circular profile avatars
+                                    Box(modifier = Modifier.width(68.dp).height(30.dp)) {
+                                        for (slot in 0 until 3) {
+                                            val item = avatarStack.getOrNull(slot)
                                             Box(
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { viewModel.setAppTheme(mode.id) }
-                                                    .testTag("settings_quick_theme_${mode.id}"),
+                                                    .offset(x = (slot * 18).dp)
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF1D1F2A))
+                                                    .border(1.3.dp, Color(0xFF0E0F15), CircleShape),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .background(mode.bgTop)
-                                                        .border(
-                                                            width = if (isSelected) 2.2.dp else 1.dp,
-                                                            brush = Brush.linearGradient(
-                                                                if (isSelected) listOf(mode.primaryAccent, mode.secondaryAccent)
-                                                                else listOf(GlassBorderLight, GlassBorderLight)
-                                                            ),
-                                                            shape = CircleShape
-                                                        )
-                                                        .padding(3.5.dp)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                Brush.linearGradient(
-                                                                    listOf(mode.primaryAccent, mode.secondaryAccent)
-                                                                )
-                                                            )
+                                                if (item != null && item.first.isNotBlank()) {
+                                                    UserAvatar(
+                                                        photoUrl = item.first,
+                                                        displayName = item.second,
+                                                        size = 26.dp
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Person,
+                                                        contentDescription = null,
+                                                        tint = OrigamiObsidianPalette.TextSilver.copy(alpha = 0.78f),
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Set Custom Chat/App Wallpaper", "background photo blur dim")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.PhotoLibrary,
-                                        title = "Set Custom Chat/App Wallpaper",
-                                        subtitle = if (prefs.customWallpaperPath.isNotBlank()) {
-                                            "Photo active • ${prefs.wallpaperBlurDp.toInt()}dp blur"
-                                        } else {
-                                            "Pick gallery photo, blur/dimness or reset"
-                                        },
-                                        accent = activeTheme.secondaryAccent,
-                                        testTag = "settings_custom_wallpaper",
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.CUSTOM_WALLPAPER) }
-                                    )
-                                    CapsuleDivider()
-                                }
-
-                                // Air Gestures & Call Effects
-                                if (matchesQuery("Touchless Air Gestures", "palm wave fist thumbs up")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        title = "Master Air Gestures",
-                                        subtitle = if (prefs.touchlessAirGesturesEnabled) "Hands-free front camera active" else "Control chats hands-free",
-                                        checked = prefs.touchlessAirGesturesEnabled,
-                                        accent = NeonCyan,
-                                        testTag = "settings_air_gestures_master",
-                                        onCheckedChange = { viewModel.setTouchlessAirGesturesEnabled(it) }
-                                    )
-                                    if (prefs.touchlessAirGesturesEnabled) {
-                                        CapsuleDivider()
-                                        LiquidGlassSwitchRow(
-                                            icon = Icons.Rounded.SwipeRight,
-                                            title = "Open Palm Wave",
-                                            subtitle = "Wave to switch chat",
-                                            checked = prefs.airGesturePalmWaveEnabled,
-                                            accent = NeonCyan,
-                                            testTag = "settings_air_gesture_palm_wave",
-                                            onCheckedChange = { viewModel.setAirGesturePalmWaveEnabled(it) }
-                                        )
-                                        CapsuleDivider()
-                                        LiquidGlassSwitchRow(
-                                            icon = Icons.Rounded.Mic,
-                                            title = "Closed Fist Voice Note",
-                                            subtitle = "Hold to record • Open to send",
-                                            checked = prefs.airGestureClosedFistEnabled,
-                                            accent = NeonMagenta,
-                                            testTag = "settings_air_gesture_closed_fist",
-                                            onCheckedChange = { viewModel.setAirGestureClosedFistEnabled(it) }
-                                        )
-                                        CapsuleDivider()
-                                        LiquidGlassSwitchRow(
-                                            icon = Icons.Rounded.ThumbUp,
-                                            title = "Thumbs Up Like",
-                                            subtitle = "Send Like reaction",
-                                            checked = prefs.airGestureThumbsUpEnabled,
-                                            accent = NeonMint,
-                                            testTag = "settings_air_gesture_thumbs_up",
-                                            onCheckedChange = { viewModel.setAirGestureThumbsUpEnabled(it) }
-                                        )
-                                    }
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("In-Call Voice Changer", "bass robot chipmunk")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.GraphicEq,
-                                        title = "In-Call Voice Changer",
-                                        subtitle = "Normal • Bass • Robot • Chipmunk",
-                                        checked = prefs.callVoiceChangerEnabled,
-                                        accent = ElectricViolet,
-                                        testTag = "settings_call_voice_changer",
-                                        onCheckedChange = { viewModel.setCallVoiceChangerEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Watch Together / Screen Share")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.Videocam,
-                                        title = "Watch Together / Screen Share",
-                                        subtitle = "In-call screen share",
-                                        checked = prefs.callWatchTogetherEnabled,
-                                        accent = NeonCyan,
-                                        testTag = "settings_call_watch_together",
-                                        onCheckedChange = { viewModel.setCallWatchTogetherEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-
-                                // Smart Battery & Encrypted Backup
-                                if (matchesQuery("Smart Battery & Data Saver Mode", "performance battery 20%")) {
-                                    val batteryStatus = LocalDeviceBatteryStatus.current
-                                    val powerSaveNow = LocalSmartPowerSaveActive.current
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.BatterySaver,
-                                        title = "Smart Battery & Data Saver Mode",
-                                        subtitle = if (powerSaveNow) {
-                                            "ACTIVE NOW (${batteryStatus.levelPercent}%)"
-                                        } else {
-                                            "Battery: ${batteryStatus.levelPercent}% • Auto below 20%"
-                                        },
-                                        checked = prefs.smartBatterySaverEnabled,
-                                        accent = if (powerSaveNow) NeonOrange else NeonMint,
-                                        testTag = "settings_smart_battery_saver",
-                                        onCheckedChange = { viewModel.setSmartBatterySaverEnabled(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Encrypted Local Chat Backup", "export restore backup")) {
-                                    val lastBackupSummary = remember(prefs.lastBackupTimestampMs, prefs.lastBackupMessageCount, backupStatusNote) {
-                                        backupStatusNote ?: if (prefs.lastBackupTimestampMs > 0L) {
-                                            val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-                                            "Last: ${fmt.format(Date(prefs.lastBackupTimestampMs))} • ${prefs.lastBackupMessageCount} msgs"
-                                        } else {
-                                            "AES-256-GCM local backup (.xfloxbak)"
-                                        }
-                                    }
-                                    Column(
+                                    // "+ Add" pill
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Cyber3DNeonBadge(icon = Icons.Rounded.Backup, accent = NeonCyan)
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Encrypted Local Chat Backup",
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = TextPrimary
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        OrigamiObsidianPalette.WarmGoldLight,
+                                                        OrigamiObsidianPalette.WarmGold
+                                                    )
                                                 )
-                                                Text(
-                                                    text = lastBackupSummary,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (backupStatusNote != null) NeonMint else TextSecondary
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = onExportBackup,
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = NeonCyan.copy(alpha = 0.16f),
-                                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("settings_export_backup_button")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text("Export", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = onRestoreBackup,
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = NeonMint.copy(alpha = 0.14f),
-                                                border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.6f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("settings_restore_backup_button")
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Icon(Icons.Rounded.CloudDownload, null, tint = NeonMint, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Restore", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    CapsuleDivider()
-                                }
-
-                                // Interactions & App Media
-                                if (matchesQuery("Hidden Words", "filtered words")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.FilterList,
-                                        title = "Hidden Words",
-                                        subtitle = "${prefs.hiddenWords.size} filtered terms",
-                                        accent = NeonCyan,
-                                        testTag = "settings_hidden_words",
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.HIDDEN_WORDS) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Follow & Invite Friends")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Share,
-                                        title = "Follow & Invite Friends",
-                                        subtitle = "Share X Flox invite link",
-                                        accent = NeonMagenta,
-                                        testTag = "settings_invite_friends",
-                                        onClick = {
-                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(
-                                                    Intent.EXTRA_TEXT,
-                                                    "Join me on X Flox (${profile.handle.ifBlank { profile.shortCode }}) for mutual-follow encrypted chats, 24h Stories & HD calls!"
-                                                )
-                                            }
-                                            context.startActivity(Intent.createChooser(sendIntent, "Invite Friends to X Flox"))
-                                        }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Favorites")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.StarBorder,
-                                        title = "Favorites",
-                                        subtitle = "${prefs.favoritesUids.size} creators prioritized",
-                                        accent = NeonGold,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.FAVORITES) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Muted Accounts")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.AutoMirrored.Rounded.VolumeOff,
-                                        title = "Muted Accounts",
-                                        subtitle = "${prefs.mutedUids.size} muted profiles",
-                                        accent = NeonOrange,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.MUTED_ACCOUNTS) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Content Preferences")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Tune,
-                                        title = "Content Preferences",
-                                        subtitle = prefs.contentPreferenceMode,
-                                        accent = NeonCyan,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.CONTENT_PREFERENCES) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Like & Share Counts")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.FavoriteBorder,
-                                        title = "Like & Share Counts",
-                                        subtitle = "Show like counts on Reels",
-                                        checked = prefs.showLikeShareCounts,
-                                        accent = NeonMagenta,
-                                        testTag = "toggle_like_counts",
-                                        onCheckedChange = { viewModel.setShowLikeShareCounts(it) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Device Permissions")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.PermDeviceInformation,
-                                        title = "Device Permissions",
-                                        subtitle = "Android system app permissions",
-                                        accent = NeonMint,
-                                        testTag = "settings_device_permissions",
-                                        onClick = {
-                                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                data = Uri.fromParts("package", context.packageName, null)
-                                            }
-                                            context.startActivity(intent)
-                                        }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Archiving & Downloading")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Archive,
-                                        title = "Archiving & Downloading",
-                                        subtitle = if (prefs.allowDownloads) "Downloads enabled" else "Downloads off",
-                                        accent = NeonCyan,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.ARCHIVING_DOWNLOADS) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Accessibility")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.AccessibilityNew,
-                                        title = "Accessibility",
-                                        subtitle = if (prefs.highContrastCaptions) "High-contrast captions on" else "Standard captions",
-                                        accent = NeonMint,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.ACCESSIBILITY) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Language & Translations")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.Language,
-                                        title = "Language & Translations",
-                                        subtitle = prefs.languageLabel,
-                                        accent = NeonCyan,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.LANGUAGE) }
-                                    )
-                                    CapsuleDivider()
-                                }
-                                if (matchesQuery("Data Usage & Media Quality", "data saver video reels quality 480p 1080p auto")) {
-                                    LiquidGlassSwitchRow(
-                                        icon = Icons.Rounded.DataUsage,
-                                        title = "Data Usage & Media Quality",
-                                        subtitle = if (prefs.dataSaverEnabled) "Data Saver ON" else "Adaptive streaming",
-                                        checked = prefs.dataSaverEnabled,
-                                        accent = NeonOrange,
-                                        testTag = "toggle_data_saver",
-                                        onCheckedChange = { viewModel.setDataSaver(it) }
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            )
+                                            .padding(horizontal = 11.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = "Video & Reels Quality",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = TextPrimary
+                                            text = "+ Add",
+                                            color = Color(0xFF191204),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            listOf(
-                                                "AUTO" to "Auto",
-                                                "DATA_SAVER_480P" to "Data Saver 480p",
-                                                "HIGH_1080P" to "High Quality 1080p"
-                                            ).forEach { (key, label) ->
-                                                val selected = prefs.videoReelsQuality.equals(key, ignoreCase = true)
-                                                Surface(
-                                                    onClick = { viewModel.setVideoReelsQuality(key) },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = if (selected) NeonCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
-                                                    border = BorderStroke(
-                                                        1.dp,
-                                                        if (selected) NeonCyan else GlassBorderLight.copy(alpha = 0.4f)
-                                                    ),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("reels_quality_${key.lowercase()}")
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            text = label,
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                                fontSize = 10.5.sp
-                                                            ),
-                                                            color = if (selected) Color.White else TextSecondary,
-                                                            textAlign = TextAlign.Center,
-                                                            maxLines = 2
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
-                                    CapsuleDivider()
                                 }
-                                if (matchesQuery("Reels Voice & Hand Gesture")) {
-                                    val voiceLabel = if (prefs.reelsVoiceControlEnabled) "Voice ON" else "Voice OFF"
-                                    val gestureLabel = if (prefs.reelsHandGestureEnabled) "Gesture ON" else "Gesture OFF"
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.RecordVoiceOver,
-                                        title = "Reels Voice & Hand Gesture",
-                                        subtitle = "$voiceLabel • $gestureLabel",
-                                        accent = NeonCyan,
-                                        testTag = "settings_reels_hands_free",
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.REELS_HANDS_FREE) }
+                                Text(
+                                    text = "Password, security, personal details",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = OrigamiObsidianPalette.TextSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (matchesQuery("PASSWORD & SECURITY", "2FA Active Where you're logged in devices")) {
+                    item(key = "ribbon_password_security") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.RIGHT,
+                            title = "PASSWORD & SECURITY",
+                            accentEdge = OrigamiObsidianPalette.NeonViolet,
+                            testTag = "settings_active_devices",
+                            onClick = onOpenActiveDevices,
+                            modifier = Modifier.offset(y = (-8).dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .drawBehind {
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.0f to OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.48f),
+                                                    1.0f to Color.Transparent
+                                                ),
+                                                radius = size.minDimension * 0.78f
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fingerprint,
+                                        contentDescription = "2FA Security",
+                                        tint = OrigamiObsidianPalette.VioletLight,
+                                        modifier = Modifier.size(34.dp)
                                     )
-                                    CapsuleDivider()
                                 }
-                                if (matchesQuery("Supervision for Teen Accounts")) {
-                                    LiquidGlassActionRow(
-                                        icon = Icons.Rounded.FamilyRestroom,
-                                        title = "Supervision for Teen Accounts",
-                                        subtitle = if (prefs.teenSupervisionEnabled) "Teen Safety Guard active" else "Family safety",
-                                        accent = NeonMint,
-                                        onClick = { onOpenActiveSheet(ActiveSettingsSheet.TEEN_SUPERVISION) }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (securityShieldState.isAccountFrozen) "Account Frozen" else "2FA Active",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.5.sp
+                                        ),
+                                        color = OrigamiObsidianPalette.TextWhite,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Where you're logged in",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = OrigamiObsidianPalette.TextSilver,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1392,142 +450,598 @@ internal fun SettingsSplitPaneContent(
                     }
                 }
 
-                // 5. APPS, INSIGHTS & AI (Electric Violet)
-                if (showAppsSection) {
-                    item(key = "section_apps") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            HolographicLiquidGlassCapsule(
-                                title = "APPS, XAI & INSIGHTS",
-                                accent = ElectricViolet,
-                                shimmerProgress = shimmerOffset
+                if (matchesQuery("NOTIFICATIONS", "Push Email SMS On alerts")) {
+                    item(key = "ribbon_notifications") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.LEFT,
+                            title = "NOTIFICATIONS",
+                            accentEdge = OrigamiObsidianPalette.WarmGold,
+                            testTag = "settings_notifications",
+                            onClick = {
+                                viewModel.setPushEmailSmsNotificationsEnabled(!prefs.pushEmailSmsNotificationsEnabled)
+                            },
+                            modifier = Modifier.offset(y = (-12).dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OrigamiGlowingWaveBellGraphic()
+                                Text(
+                                    text = "Push, Email & SMS: ${if (prefs.pushEmailSmsNotificationsEnabled) "On" else "Off"}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = OrigamiObsidianPalette.TextSilver,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (matchesQuery("TIME SPENT & INSIGHTS", "Daily Avg 1h 45m dashboard visitors")) {
+                    item(key = "ribbon_time_spent") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.RIGHT,
+                            title = "TIME SPENT & INSIGHTS",
+                            accentEdge = OrigamiObsidianPalette.WarmGold,
+                            testTag = "settings_time_spent",
+                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.YOUR_DASHBOARD) },
+                            modifier = Modifier.offset(y = (-16).dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OrigamiGlowingChartEyeGraphic()
+                                Text(
+                                    text = "$visitorsCount Profile View${if (visitorsCount == 1) "" else "s"} • Live",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = OrigamiObsidianPalette.TextSilver,
+                                    maxLines = 1,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (matchesQuery("STORY, LIVE & CLOSE FRIENDS", "Hide story Close Friends ring")) {
+                    item(key = "ribbon_story_privacy") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.LEFT,
+                            title = "STORY, LIVE & CLOSE FRIENDS",
+                            accentEdge = OrigamiObsidianPalette.WarmGold,
+                            testTag = "settings_story_privacy",
+                            onClick = onOpenStoryPrivacy,
+                            modifier = Modifier.offset(y = (-20).dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .drawBehind {
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        0.0f to Color.White.copy(alpha = 0.20f),
+                                                        1.0f to Color.Transparent
+                                                    ),
+                                                    radius = size.minDimension * 0.72f
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VisibilityOff,
+                                            contentDescription = "Hide story",
+                                            tint = OrigamiObsidianPalette.TextWhite,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .drawBehind {
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        0.0f to OrigamiObsidianPalette.WarmGold.copy(alpha = 0.42f),
+                                                        1.0f to Color.Transparent
+                                                    ),
+                                                    radius = size.minDimension * 0.74f
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.StarBorder,
+                                            contentDescription = "Close Friends",
+                                            tint = OrigamiObsidianPalette.WarmGoldLight,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Hide story • Close Friends",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = OrigamiObsidianPalette.TextSilver,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (matchesQuery("MESSAGES & STORY REPLIES", "Vanish mode Replies")) {
+                    item(key = "ribbon_messages_replies") {
+                        OrigamiWaveRibbonCard(
+                            side = OrigamiRibbonSide.RIGHT,
+                            title = "MESSAGES & STORY REPLIES",
+                            accentEdge = OrigamiObsidianPalette.WarmGold,
+                            testTag = "settings_messages_replies",
+                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.PRIVACY_CENTER) },
+                            modifier = Modifier.offset(y = (-24).dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column {
-                                    if (matchesQuery("Your Dashboard")) {
-                                        val dashFollowersText = formatCompactCount(
-                                            viewModel.totalFollowersFor(profile, realFollowersOverride = followersCount)
+                                OrigamiGhostVanishGraphic()
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .drawBehind {
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.0f to OrigamiObsidianPalette.WarmGold.copy(alpha = 0.65f),
+                                                    1.0f to Color.Transparent
+                                                ),
+                                                radius = size.minDimension * 1.3f
+                                            )
+                                        }
+                                        .clip(CircleShape)
+                                        .background(OrigamiObsidianPalette.WarmGoldLight)
+                                )
+                                Text(
+                                    text = "Vanish mode • Replies",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = OrigamiObsidianPalette.TextSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. CONTINUATION BELOW THE 6 CORE WAVE RIBBONS (All Xflox Owner, Vault, Theme & Account Controls)
+                if ((isOwnerProfile || isAdminUser) &&
+                    matchesQuery("Owner Founder Core Ghost Stealth Mode Admin Dashboard Control Center")
+                ) {
+                    item(key = "origami_owner_controls") {
+                        OrigamiUtilityGlassSection(
+                            title = "FOUNDER CORE • OWNER CONTROLS",
+                            accent = OrigamiObsidianPalette.WarmGold
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = OrigamiObsidianPalette.WarmGoldLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Ghost / Stealth Mode",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = OrigamiObsidianPalette.TextWhite
                                         )
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Analytics,
-                                            title = "Your Dashboard",
-                                            subtitle = "$dashFollowersText followers • ${formatCompactCount(followingCount)} following",
-                                            accent = NeonOrange,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.YOUR_DASHBOARD) }
+                                        Text(
+                                            text = if (prefs.ownerGhostModeEnabled) "Active • Online hidden" else "Live presence active",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OrigamiObsidianPalette.TextMuted
                                         )
-                                        CapsuleDivider()
                                     }
-                                    if (matchesQuery("Account Type & Tools")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Badge,
-                                            title = "Account Type & Tools",
-                                            subtitle = "${prefs.accountType} Account",
-                                            accent = NeonMagenta,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.ACCOUNT_TYPE) }
+                                }
+                                OrigamiPillToggle(
+                                    checked = prefs.ownerGhostModeEnabled,
+                                    onCheckedChange = { viewModel.setOwnerGhostModeEnabled(it) },
+                                    activeGlowColor = OrigamiObsidianPalette.WarmGold,
+                                    activeThumbLight = OrigamiObsidianPalette.WarmGoldLight,
+                                    testTag = "settings_owner_ghost_mode"
+                                )
+                            }
+                            if (isAdminUser) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = onOpenAdminPanel,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_control_center_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .background(ObsidianGoldPalette.GoldLinearBrush, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AdminPanelSettings,
+                                            contentDescription = "Admin Dashboard",
+                                            tint = Color(0xFF1A1200),
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("Orders & Payments")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Payment,
-                                            title = "Orders & Payments",
-                                            subtitle = "Creator payouts & billing",
-                                            accent = NeonGold,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.ORDERS_PAYMENTS) }
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("Help & Support")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                                            title = "Help & Support",
-                                            subtitle = "Tickets & Live Support Chat",
-                                            accent = NeonMint,
-                                            testTag = "settings_help_support",
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.HELP_SUPPORT) }
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("XAI Support Assistant", "Gemini AI")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.AutoAwesome,
-                                            title = "XAI Support Assistant",
-                                            subtitle = "Smart AI Assistant",
-                                            accent = NeonCyan,
-                                            testTag = "xai_assistant_button",
-                                            onClick = onOpenXai
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("AI Voice Calculator", "calculator hisaab mic math")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Calculate,
-                                            title = "AI Voice Calculator",
-                                            subtitle = "Speak or type math • Speaks answer",
-                                            accent = NeonMint,
-                                            testTag = "settings_ai_calculator",
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.CALCULATOR) }
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("My Apps • App Store", "creator apps apk")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Storefront,
-                                            title = "My Apps • App Store",
-                                            subtitle = if (myApps.isEmpty()) "Browse & install creator apps" else "${myApps.size} creator app${if (myApps.size == 1) "" else "s"} ready",
-                                            accent = NeonMagenta,
-                                            testTag = "settings_my_apps_button",
-                                            onClick = onOpenMyApps
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("Privacy Center")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.PrivacyTip,
-                                            title = "Privacy Center",
-                                            subtitle = "Encryption & timers",
-                                            accent = NeonCyan,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.PRIVACY_CENTER) }
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("Account Status")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.VerifiedUser,
-                                            title = "Account Status",
-                                            subtitle = if (profile.isSuspended) "Suspended" else "In good standing",
-                                            accent = NeonMint,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.ACCOUNT_STATUS) }
-                                        )
-                                        CapsuleDivider()
-                                    }
-                                    if (matchesQuery("About X Flox")) {
-                                        LiquidGlassActionRow(
-                                            icon = Icons.Rounded.Info,
-                                            title = "About X Flox",
-                                            subtitle = "Version 1.0",
-                                            accent = ElectricViolet,
-                                            onClick = { onOpenActiveSheet(ActiveSettingsSheet.ABOUT_XFLOX) }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Launch Admin Dashboard",
+                                            color = Color(0xFF1A1200),
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
 
-                            OutlinedButton(
-                                onClick = onSignOut,
+                if (matchesQuery("Security Shield Vault Lock Secret Media Profile Visitors App Disguise Panic Shake")) {
+                    item(key = "origami_security_vault_controls") {
+                        OrigamiUtilityGlassSection(
+                            title = "VAULT LOCK & SECURITY SHIELD",
+                            accent = OrigamiObsidianPalette.NeonViolet
+                        ) {
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Security,
+                                title = "Security Shield (Anti-Hack)",
+                                subtitle = "${securityShieldState.trustedDevices.size} trusted devices • Audit & Panic Lock",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_security_shield",
+                                onClick = onOpenSecurityShield
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Shield,
+                                title = "Chat Lock & Vault Security",
+                                subtitle = if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                    "Active • ${vaultState.lockedPeerUids.size} locked chats"
+                                } else {
+                                    "Fingerprint, PIN & Intruder Selfie"
+                                },
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_chat_lock_vault",
+                                onClick = onOpenVaultSettings
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Lock,
+                                title = "Secret Media Vault",
+                                subtitle = "${if (secretMediaVaultState.hasPassword) "Locked" else "Tap to protect"} • ${secretMediaVaultState.items.size} saved",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_secret_media_vault",
+                                onClick = onOpenSecretMediaVault
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Visibility,
+                                title = "Profile Visitors",
+                                subtitle = "$visitorsCount visit${if (visitorsCount == 1) "" else "s"} • Who opened your profile",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_profile_visitors",
+                                onClick = onOpenProfileVisitors
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Vibration,
+                                title = "App Disguise & Panic Shake",
+                                subtitle = AppDisguiseMode.fromId(prefs.appDisguiseModeId).label,
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_app_disguise",
+                                onClick = onOpenAppDisguise
+                            )
+                        }
+                    }
+                }
+
+                if (matchesQuery("Themes Wallpaper Data Saver Battery Backup XAI My Apps Help Support Log Out")) {
+                    item(key = "origami_apps_tools_controls") {
+                        val activeTheme = XfloxAppTheme.fromId(prefs.appThemeId)
+                        val batteryStatus = LocalDeviceBatteryStatus.current
+                        val powerSaveNow = LocalSmartPowerSaveActive.current
+                        val lastBackupSummary = remember(prefs.lastBackupTimestampMs, prefs.lastBackupMessageCount, backupStatusNote) {
+                            backupStatusNote ?: if (prefs.lastBackupTimestampMs > 0L) {
+                                val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                                "Last: ${fmt.format(Date(prefs.lastBackupTimestampMs))} • ${prefs.lastBackupMessageCount} msgs"
+                            } else {
+                                "AES-256-GCM encrypted backup"
+                            }
+                        }
+                        OrigamiUtilityGlassSection(
+                            title = "THEMES, DATA SAVER, XAI & APPS",
+                            accent = OrigamiObsidianPalette.WarmGold
+                        ) {
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "Dark Neon Themes",
+                                subtitle = activeTheme.label,
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_app_theme",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.APPEARANCE_THEME) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.PhotoLibrary,
+                                title = "Chat & Settings Wallpaper",
+                                subtitle = if (prefs.customWallpaperPath.isNotBlank()) "Active in Chats & Settings only" else "Gallery background & blur (Chats & Settings)",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_custom_wallpaper",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.CUSTOM_WALLPAPER) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.DataUsage,
+                                title = "Data Usage & Media Quality",
+                                subtitle = if (prefs.dataSaverEnabled) "Data Saver ON (${prefs.videoReelsQuality})" else "Quality: ${prefs.videoReelsQuality}",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "toggle_data_saver",
+                                onClick = { viewModel.setDataSaver(!prefs.dataSaverEnabled) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.BatterySaver,
+                                title = "Smart Battery Saver",
+                                subtitle = if (powerSaveNow) "Active (${batteryStatus.levelPercent}%)" else "Battery: ${batteryStatus.levelPercent}%",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_smart_battery_saver",
+                                onClick = { viewModel.setSmartBatterySaverEnabled(!prefs.smartBatterySaverEnabled) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Backup,
+                                title = "Encrypted Chat Backup",
+                                subtitle = lastBackupSummary,
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_export_backup_button",
+                                onClick = onExportBackup
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "XAI Support Assistant",
+                                subtitle = "Smart AI Assistant",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "xai_assistant_button",
+                                onClick = onOpenXai
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Calculate,
+                                title = "AI Voice Calculator",
+                                subtitle = "Speak or type math",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_ai_calculator",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.CALCULATOR) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Storefront,
+                                title = "My Apps • App Store",
+                                subtitle = if (myApps.isEmpty()) "Browse creator apps" else "${myApps.size} creator apps ready",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_my_apps_button",
+                                onClick = onOpenMyApps
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                                title = "Help & Support",
+                                subtitle = "Tickets & Live Support Chat",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_help_support",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.HELP_SUPPORT) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Info,
+                                title = "About & Permissions",
+                                subtitle = "$floxersCount floxers • $floxingCount floxing",
+                                accent = OrigamiObsidianPalette.TextSilver,
+                                onClick = {
+                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", context.packageName, null)
+                                    }
+                                    context.startActivity(intent)
+                                }
+                            )
+                        }
+                    }
+
+                    item(key = "origami_sign_out") {
+                        var showDisconnectConfirm by remember { mutableStateOf(false) }
+
+                        Surface(
+                            onClick = { showDisconnectConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .heightIn(min = 66.dp)
+                                .testTag("sign_out_button"),
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0xEC160C14),
+                            border = BorderStroke(
+                                1.2.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFFFF3B6B).copy(alpha = 0.85f),
+                                        OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.65f),
+                                        OrigamiObsidianPalette.WarmGold.copy(alpha = 0.55f)
+                                    )
+                                )
+                            )
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .testTag("sign_out_button"),
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.55f))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0x33FF2E63),
+                                                Color(0x1FA855F7),
+                                                Color(0x140A0A0F)
+                                            )
+                                        )
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = NeonDanger)
-                                Spacer(modifier = Modifier.size(10.dp))
-                                Text(
-                                    text = com.arshfaris.xflox.model.tr("Log Out"),
-                                    color = NeonDanger,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            Brush.radialGradient(
+                                                listOf(Color(0xFFFF3B6B).copy(alpha = 0.38f), Color(0xFF280D1B))
+                                            )
+                                        )
+                                        .border(1.dp, Color(0xFFFF6B93).copy(alpha = 0.72f), RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PowerSettingsNew,
+                                        contentDescription = "Terminate X Flox Session",
+                                        tint = Color(0xFFFF88A8),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "DISCONNECT NODE",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.2.sp
+                                        ),
+                                        color = Color(0xFFFF9DB6)
+                                    )
+                                    Text(
+                                        text = "Terminate active X FLOX session on this device",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                        color = OrigamiObsidianPalette.TextSilver,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x3DFF2E63))
+                                        .border(0.8.dp, Color(0xFFFF4D7D).copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFB3C6),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "LOGOUT",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 0.8.sp
+                                            ),
+                                            color = Color(0xFFFFD6E0)
+                                        )
+                                    }
+                                }
                             }
+                        }
+
+                        if (showDisconnectConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showDisconnectConfirm = false },
+                                containerColor = Color(0xFF14131E),
+                                icon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x33FF2E63))
+                                            .border(1.dp, Color(0xFFFF4D7D).copy(alpha = 0.7f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PowerSettingsNew,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFF88A8)
+                                        )
+                                    }
+                                },
+                                title = {
+                                    Text(
+                                        text = "Disconnect X FLOX Node?",
+                                        color = OrigamiObsidianPalette.TextWhite,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "Your active session ($resolvedHandle) will be securely locked and signed out from this device. Encrypted local backups stay preserved.",
+                                        color = OrigamiObsidianPalette.TextSilver
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            showDisconnectConfirm = false
+                                            onSignOut()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("confirm_disconnect_logout_button")
+                                    ) {
+                                        Text("Confirm Disconnect", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = { showDisconnectConfirm = false },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Stay Connected", color = OrigamiObsidianPalette.WarmGoldLight)
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -1537,85 +1051,45 @@ internal fun SettingsSplitPaneContent(
 }
 
 @Composable
-private fun HolographicLiquidGlassCapsule(
+private fun OrigamiUtilityGlassSection(
     title: String,
     accent: Color,
-    shimmerProgress: Float,
     content: @Composable () -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(22.dp),
-                ambientColor = accent.copy(alpha = 0.16f),
-                spotColor = accent.copy(alpha = 0.20f)
-            ),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xD90B1020),
+        color = Color(0xE8161720),
         border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.linearGradient(
+            1.dp,
+            Brush.linearGradient(
                 listOf(
-                    accent.copy(alpha = 0.65f),
+                    accent.copy(alpha = 0.55f),
                     Color.White.copy(alpha = 0.14f),
-                    accent.copy(alpha = 0.28f)
+                    OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.36f)
                 )
             )
         )
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    val x = size.width * shimmerProgress
-                    drawLine(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.06f),
-                                accent.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            start = Offset(x - 120f, 0f),
-                            end = Offset(x + 120f, size.height)
-                        ),
-                        start = Offset(x, 0f),
-                        end = Offset(x + 80f, size.height),
-                        strokeWidth = 110f
-                    )
-                }
-        ) {
-            Column(modifier = Modifier.padding(vertical = 12.dp)) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 3.5.dp, height = 13.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(accent)
-                    )
-                    Text(
-                        text = com.arshfaris.xflox.model.tr(title),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = accent
-                    )
-                }
-                content()
-            }
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                ),
+                color = accent,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            content()
         }
     }
 }
 
 @Composable
-private fun LiquidGlassActionRow(
+private fun OrigamiUtilityActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -1626,24 +1100,42 @@ private fun LiquidGlassActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 52.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Cyber3DNeonBadge(icon = icon, accent = accent)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.14f))
+                .border(1.dp, accent.copy(alpha = 0.42f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = com.arshfaris.xflox.model.tr(title),
+                text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary
+                color = OrigamiObsidianPalette.TextWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = com.arshfaris.xflox.model.tr(subtitle),
+                text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary.copy(alpha = 0.88f)
+                color = OrigamiObsidianPalette.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Icon(
@@ -1656,51 +1148,9 @@ private fun LiquidGlassActionRow(
 }
 
 @Composable
-private fun LiquidGlassSwitchRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    accent: Color,
-    testTag: String,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Cyber3DNeonBadge(icon = icon, accent = if (checked) accent else TextSecondary)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = com.arshfaris.xflox.model.tr(title),
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary
-            )
-            Text(
-                text = com.arshfaris.xflox.model.tr(subtitle),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary.copy(alpha = 0.88f)
-            )
-        }
-        CyberGlassPillToggle(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            accentStart = accent,
-            accentEnd = NeonGold,
-            testTag = testTag
-        )
-    }
-}
-
-@Composable
-private fun CapsuleDivider() {
+private fun OrigamiUtilityDivider() {
     HorizontalDivider(
         color = Color.White.copy(alpha = 0.07f),
-        thickness = 0.75.dp,
-        modifier = Modifier.padding(horizontal = 14.dp)
+        thickness = 0.75.dp
     )
 }

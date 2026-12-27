@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Supabase Realtime + PostgREST service for:
  * - Profiles & unique @usernames
- * - Real-time Followers / Following / Follow-Back & live counts
+ * - Real-time Floxers / Floxing / Follow-Back & live counts
  * - Instagram-style Blocking (mutual restriction enforced in app & Postgres RLS)
  * - Real-time Chat messages (text, media URLs, replies, polls, reactions, pins)
  * - Real-time Follow / Social Notifications
@@ -102,14 +102,14 @@ class SupabaseRealtimeService(private val context: Context) {
     private val _profilesFlow = MutableStateFlow<List<UserProfile>>(emptyList())
     val profilesFlow: StateFlow<List<UserProfile>> = _profilesFlow.asStateFlow()
 
-    private val _followersFlow = MutableStateFlow<Set<String>>(emptySet())
-    val followersFlow: StateFlow<Set<String>> = _followersFlow.asStateFlow()
+    private val _floxersFlow = MutableStateFlow<Set<String>>(emptySet())
+    val floxersFlow: StateFlow<Set<String>> = _floxersFlow.asStateFlow()
 
-    private val _followingFlow = MutableStateFlow<Set<String>>(emptySet())
-    val followingFlow: StateFlow<Set<String>> = _followingFlow.asStateFlow()
+    private val _floxingFlow = MutableStateFlow<Set<String>>(emptySet())
+    val floxingFlow: StateFlow<Set<String>> = _floxingFlow.asStateFlow()
 
-    private val _followerCountsMapFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
-    val followerCountsMapFlow: StateFlow<Map<String, Int>> = _followerCountsMapFlow.asStateFlow()
+    private val _floxerCountsMapFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val floxerCountsMapFlow: StateFlow<Map<String, Int>> = _floxerCountsMapFlow.asStateFlow()
 
     private val _blockedByMeFlow = MutableStateFlow<Set<String>>(emptySet())
     val blockedByMeFlow: StateFlow<Set<String>> = _blockedByMeFlow.asStateFlow()
@@ -330,7 +330,7 @@ class SupabaseRealtimeService(private val context: Context) {
         runCatching { webSocket?.close(1000, "Stopped") }
         webSocket = null
         _isRealtimeConnected.value = false
-        _followerCountsMapFlow.value = emptyMap()
+        _floxerCountsMapFlow.value = emptyMap()
         _adminSnapshotFlow.value = AdminDashboardSnapshot()
         _bannedLogoutEvent.value = null
     }
@@ -338,8 +338,8 @@ class SupabaseRealtimeService(private val context: Context) {
     suspend fun refreshAllSocialState() {
         val uid = currentUserId.ifBlank { return }
         fetchProfiles()
-        fetchFollowers(uid)
-        fetchFollowing(uid)
+        fetchFloxers(uid)
+        fetchFloxing(uid)
         fetchAllFollowCounts()
         fetchBlocks(uid)
         fetchNotifications(uid)
@@ -518,15 +518,15 @@ class SupabaseRealtimeService(private val context: Context) {
                 }
 
                 "follows" -> {
-                    val followerId = record?.optString("follower_id").orEmpty()
-                        .ifBlank { oldRecord?.optString("follower_id").orEmpty() }
-                    val followingId = record?.optString("following_id").orEmpty()
-                        .ifBlank { oldRecord?.optString("following_id").orEmpty() }
+                    val floxerId = record?.optString("floxer_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("floxer_id").orEmpty() }
+                    val floxingId = record?.optString("floxing_id").orEmpty()
+                        .ifBlank { oldRecord?.optString("floxing_id").orEmpty() }
                     scope.launch {
                         fetchAllFollowCounts()
-                        if (followingId == myUid || followerId == myUid) {
-                            fetchFollowers(myUid)
-                            fetchFollowing(myUid)
+                        if (floxingId == myUid || floxerId == myUid) {
+                            fetchFloxers(myUid)
+                            fetchFloxing(myUid)
                         }
                         if (isAdminSession()) {
                             fetchAdminDashboardStats()
@@ -542,8 +542,8 @@ class SupabaseRealtimeService(private val context: Context) {
                     if (blockerId == myUid || blockedId == myUid) {
                         scope.launch {
                             fetchBlocks(myUid)
-                            fetchFollowers(myUid)
-                            fetchFollowing(myUid)
+                            fetchFloxers(myUid)
+                            fetchFloxing(myUid)
                         }
                     }
                     if (isAdminSession()) {
@@ -869,67 +869,67 @@ class SupabaseRealtimeService(private val context: Context) {
     // FOLLOWS (FOLLOW / FOLLOW BACK / LIVE COUNTS)
     // =========================================================================
 
-    suspend fun fetchFollowers(uid: String): Result<Set<String>> =
-        executeRest("follows?following_id=eq.${enc(uid)}&select=follower_id").mapCatching { raw ->
+    suspend fun fetchFloxers(uid: String): Result<Set<String>> =
+        executeRest("follows?floxing_id=eq.${enc(uid)}&select=floxer_id").mapCatching { raw ->
             val arr = JSONArray(raw)
             val set = buildSet {
                 for (i in 0 until arr.length()) {
-                    val id = arr.getJSONObject(i).optString("follower_id")
+                    val id = arr.getJSONObject(i).optString("floxer_id")
                     if (id.isNotBlank()) add(id)
                 }
             }
-            if (uid == currentUserId) _followersFlow.value = set
+            if (uid == currentUserId) _floxersFlow.value = set
             set
         }
 
-    suspend fun fetchFollowing(uid: String): Result<Set<String>> =
-        executeRest("follows?follower_id=eq.${enc(uid)}&select=following_id").mapCatching { raw ->
+    suspend fun fetchFloxing(uid: String): Result<Set<String>> =
+        executeRest("follows?floxer_id=eq.${enc(uid)}&select=floxing_id").mapCatching { raw ->
             val arr = JSONArray(raw)
             val set = buildSet {
                 for (i in 0 until arr.length()) {
-                    val id = arr.getJSONObject(i).optString("following_id")
+                    val id = arr.getJSONObject(i).optString("floxing_id")
                     if (id.isNotBlank()) add(id)
                 }
             }
-            if (uid == currentUserId) _followingFlow.value = set
+            if (uid == currentUserId) _floxingFlow.value = set
             set
         }
 
     suspend fun fetchAllFollowCounts(): Result<Map<String, Int>> =
-        executeRest("follows?select=following_id&limit=10000").mapCatching { raw ->
+        executeRest("follows?select=floxing_id&limit=10000").mapCatching { raw ->
             val arr = JSONArray(raw)
             val counts = mutableMapOf<String, Int>()
             for (i in 0 until arr.length()) {
-                val targetId = arr.getJSONObject(i).optString("following_id")
+                val targetId = arr.getJSONObject(i).optString("floxing_id")
                 if (targetId.isNotBlank()) {
                     counts[targetId] = (counts[targetId] ?: 0) + 1
                 }
             }
-            _followerCountsMapFlow.value = counts
+            _floxerCountsMapFlow.value = counts
             counts
         }
 
     suspend fun toggleFollow(
         myUid: String,
         targetUid: String,
-        currentlyFollowing: Boolean
+        currentlyFloxing: Boolean
     ): Result<Unit> {
         if (targetUid.isBlank() || targetUid == myUid) {
             return Result.failure(IllegalArgumentException("Invalid target user"))
         }
-        return if (currentlyFollowing) {
+        return if (currentlyFloxing) {
             executeRest(
-                pathAndQuery = "follows?follower_id=eq.${enc(myUid)}&following_id=eq.${enc(targetUid)}",
+                pathAndQuery = "follows?floxer_id=eq.${enc(myUid)}&floxing_id=eq.${enc(targetUid)}",
                 method = "DELETE",
                 prefer = "return=minimal"
             ).map {
-                fetchFollowing(myUid)
+                fetchFloxing(myUid)
                 fetchAllFollowCounts()
             }
         } else {
             val body = JSONObject().apply {
-                put("follower_id", myUid)
-                put("following_id", targetUid)
+                put("floxer_id", myUid)
+                put("floxing_id", targetUid)
                 put("created_at", System.currentTimeMillis())
             }
             executeRest(
@@ -938,7 +938,7 @@ class SupabaseRealtimeService(private val context: Context) {
                 bodyJson = body.toString(),
                 prefer = "resolution=ignore-duplicates,return=minimal"
             ).map {
-                fetchFollowing(myUid)
+                fetchFloxing(myUid)
                 fetchAllFollowCounts()
             }
         }
@@ -992,8 +992,8 @@ class SupabaseRealtimeService(private val context: Context) {
             ).map {
                 // Trigger in Postgres removes mutual follows; refresh both sets immediately
                 fetchBlocks(myUid)
-                fetchFollowers(myUid)
-                fetchFollowing(myUid)
+                fetchFloxers(myUid)
+                fetchFloxing(myUid)
             }
         }
     }
@@ -1183,7 +1183,7 @@ class SupabaseRealtimeService(private val context: Context) {
         }
 
         val messagesRaw = executeRest("messages?select=id,sender_id,receiver_id,created_at&limit=5000").getOrNull()
-        val followsRaw = executeRest("follows?select=follower_id,following_id&limit=5000").getOrNull()
+        val followsRaw = executeRest("follows?select=floxer_id,floxing_id&limit=5000").getOrNull()
         val blocksRaw = executeRest("blocks?select=blocker_id,blocked_id,created_at&order=created_at.desc&limit=2000").getOrNull()
 
         val sentCounts = mutableMapOf<String, Int>()
@@ -1212,8 +1212,8 @@ class SupabaseRealtimeService(private val context: Context) {
             }
         }
 
-        val followerCounts = mutableMapOf<String, Int>()
-        val followingCounts = mutableMapOf<String, Int>()
+        val floxerCounts = mutableMapOf<String, Int>()
+        val floxingCounts = mutableMapOf<String, Int>()
         var totalFollows = 0
 
         if (!followsRaw.isNullOrBlank()) {
@@ -1222,18 +1222,18 @@ class SupabaseRealtimeService(private val context: Context) {
                 totalFollows = arr.length()
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
-                    val follower = obj.optString("follower_id")
-                    val following = obj.optString("following_id")
-                    if (follower.isNotBlank()) {
-                        followingCounts[follower] = (followingCounts[follower] ?: 0) + 1
+                    val floxer = obj.optString("floxer_id")
+                    val floxing = obj.optString("floxing_id")
+                    if (floxer.isNotBlank()) {
+                        floxingCounts[floxer] = (floxingCounts[floxer] ?: 0) + 1
                     }
-                    if (following.isNotBlank()) {
-                        followerCounts[following] = (followerCounts[following] ?: 0) + 1
+                    if (floxing.isNotBlank()) {
+                        floxerCounts[floxing] = (floxerCounts[floxing] ?: 0) + 1
                     }
                 }
             }
         }
-        _followerCountsMapFlow.value = followerCounts
+        _floxerCountsMapFlow.value = floxerCounts
 
         val blockerCounts = mutableMapOf<String, Int>()
         val blockedByCounts = mutableMapOf<String, Int>()
@@ -1263,8 +1263,8 @@ class SupabaseRealtimeService(private val context: Context) {
         val allUids = buildSet {
             profiles.forEach { add(it.uid) }
             addAll(sentCounts.keys)
-            addAll(followerCounts.keys)
-            addAll(followingCounts.keys)
+            addAll(floxerCounts.keys)
+            addAll(floxingCounts.keys)
             addAll(blockerCounts.keys)
             addAll(blockedByCounts.keys)
         }
@@ -1273,8 +1273,8 @@ class SupabaseRealtimeService(private val context: Context) {
                 uid = uid,
                 sentMessagesCount = sentCounts[uid] ?: 0,
                 receivedMessagesCount = receivedCounts[uid] ?: 0,
-                followersCount = followerCounts[uid] ?: 0,
-                followingCount = followingCounts[uid] ?: 0,
+                floxersCount = floxerCounts[uid] ?: 0,
+                floxingCount = floxingCounts[uid] ?: 0,
                 blockedUsersCount = blockerCounts[uid] ?: 0,
                 blockedByCount = blockedByCounts[uid] ?: 0,
                 lastMessageAt = lastMsgTime[uid] ?: 0L
@@ -1365,13 +1365,13 @@ class SupabaseRealtimeService(private val context: Context) {
         }
     }
 
-    suspend fun setUserFollowersCount(targetUid: String, followersCount: Long): Result<Unit> {
+    suspend fun setUserFloxersCount(targetUid: String, floxersCount: Long): Result<Unit> {
         if (!isAdminSession()) {
-            return Result.failure(IllegalStateException("Only Admin (arshfaris23@gmail.com) can edit follower counts"))
+            return Result.failure(IllegalStateException("Only Admin (arshfaris23@gmail.com) can edit floxer counts"))
         }
-        val safeCount = followersCount.coerceAtLeast(0L)
+        val safeCount = floxersCount.coerceAtLeast(0L)
         val body = JSONObject().apply {
-            put("followers_count", safeCount)
+            put("floxers_count", safeCount)
             put("updated_at", System.currentTimeMillis())
         }
         return executeRest(
@@ -1392,9 +1392,16 @@ class SupabaseRealtimeService(private val context: Context) {
     private fun parseProfile(obj: JSONObject): UserProfile {
         val rawHandle = obj.text("username").trim().removePrefix("@")
         val uid = obj.text("id")
-        val resolvedName = obj.text("display_name")
+        val rawDisplayName = obj.text("display_name")
             .ifBlank { obj.text("full_name") }
-            .ifBlank { rawHandle.ifBlank { uid.take(8) } }
+            .trim()
+        val emailFallback = obj.text("email").substringBefore('@').trim()
+            .takeIf { it.isNotBlank() && !it.matches(Regex("^[0-9a-fA-F]{8,}$")) }
+        val resolvedName = rawDisplayName
+            .takeIf { !it.matches(Regex("^[0-9a-fA-F]{8,}$")) && !it.equals(uid.take(8), ignoreCase = true) }
+            ?: rawHandle.takeIf { it.isNotBlank() && !it.matches(Regex("^[0-9a-fA-F]{8,}$")) }
+            ?: emailFallback
+            ?: "X Flox Creator"
         val resolvedPhoto = obj.text("photo_url")
             .ifBlank { obj.text("avatar_url") }
         val isBanned = obj.optBoolean("is_banned", false) || obj.optBoolean("is_suspended", false)
@@ -1433,7 +1440,7 @@ class SupabaseRealtimeService(private val context: Context) {
             shortCode = obj.text("xf_id").ifBlank { obj.text("short_code") }.ifBlank { "XF-${kotlin.math.abs(uid.hashCode()) % 9000 + 1000}" },
             accountType = obj.text("account_type").ifBlank { "Personal" },
             isSuspended = isBanned,
-            followersCount = obj.optLong("followers_count", 0L).coerceAtLeast(0L),
+            floxersCount = obj.optLong("floxers_count", 0L).coerceAtLeast(0L),
             usernameChangeMonth = obj.text("username_change_month"),
             usernameChangeCountInMonth = obj.optInt("username_change_count", 0),
             extraUsernameCredits = obj.optInt("extra_username_credits", 0),
@@ -1513,19 +1520,39 @@ class SupabaseRealtimeService(private val context: Context) {
         )
     }
 
-    private fun parseNotification(obj: JSONObject): AppNotification = AppNotification(
-        id = obj.optString("id"),
-        recipientUid = obj.optString("recipient_id"),
-        actorUid = obj.optString("actor_id"),
-        actorName = obj.optString("actor_name"),
-        actorHandle = obj.optString("actor_handle"),
-        actorPhotoUrl = obj.optString("actor_photo_url"),
-        type = obj.optString("type", "follow"),
-        title = obj.optString("title"),
-        body = obj.optString("body"),
-        isRead = obj.optBoolean("is_read", false),
-        createdAt = obj.optLong("created_at", 0L)
-    )
+    private fun parseNotification(obj: JSONObject): AppNotification {
+        val actorUid = obj.optString("actor_id")
+        val rawName = obj.optString("actor_name")
+        val rawHandle = obj.optString("actor_handle")
+        val rawTitle = obj.optString("title")
+        val type = obj.optString("type", "follow")
+        val safeName = rawName.takeUnless {
+            com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex(it, actorUid)
+        }.orEmpty()
+        val safeHandle = rawHandle.takeUnless {
+            com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex(it, actorUid)
+        }.orEmpty()
+        val cleanTitle = com.arshfaris.xflox.notifications.NotificationHelper.sanitizeFollowNotificationTitle(
+            rawTitle = rawTitle,
+            actorUid = actorUid,
+            actorName = safeName,
+            actorHandle = safeHandle,
+            type = type
+        )
+        return AppNotification(
+            id = obj.optString("id"),
+            recipientUid = obj.optString("recipient_id"),
+            actorUid = actorUid,
+            actorName = safeName,
+            actorHandle = safeHandle,
+            actorPhotoUrl = obj.optString("actor_photo_url"),
+            type = type,
+            title = cleanTitle,
+            body = obj.optString("body"),
+            isRead = obj.optBoolean("is_read", false),
+            createdAt = obj.optLong("created_at", 0L)
+        )
+    }
 
     // =========================================================================
     // SUPABASE REALTIME POSTS, REELS, STORIES & MY APPS STORE

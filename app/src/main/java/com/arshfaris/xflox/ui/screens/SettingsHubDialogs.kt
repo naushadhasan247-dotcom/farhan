@@ -672,8 +672,8 @@ private fun TeenSupervisionDialog(viewModel: XfloxViewModel, onDismiss: () -> Un
 
 @Composable
 private fun DashboardDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit) {
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val reels by viewModel.reels.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
@@ -681,7 +681,7 @@ private fun DashboardDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit) {
     val myReels = reels.filter { it.authorUid == viewModel.currentUserId }
     val totalLikes = myReels.sumOf { it.likes.size }
     val myStories = stories.count { it.authorUid == viewModel.currentUserId }
-    val mutualCount = followers.intersect(following).size
+    val mutualCount = floxers.intersect(floxing).size
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -694,9 +694,9 @@ private fun DashboardDialog(viewModel: XfloxViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.labelLarge,
                     color = NeonGold
                 )
-                val totalFollowers = viewModel.totalFollowersFor(profile, realFollowersOverride = followers.size)
-                DashboardStatRow("Followers", com.arshfaris.xflox.model.formatCompactCount(totalFollowers), NeonOrange)
-                DashboardStatRow("Following", com.arshfaris.xflox.model.formatCompactCount(following.size), NeonMagenta)
+                val totalFloxers = viewModel.totalFloxersFor(profile, realFloxersOverride = floxers.size)
+                DashboardStatRow("Floxers", com.arshfaris.xflox.model.formatCompactCount(totalFloxers), NeonOrange)
+                DashboardStatRow("Floxing", com.arshfaris.xflox.model.formatCompactCount(floxing.size), NeonMagenta)
                 DashboardStatRow("Mutual Unlocked Chats", mutualCount.toString(), NeonMint)
                 DashboardStatRow("Reels Published", myReels.size.toString(), NeonCyan)
                 DashboardStatRow("Total Reel Likes", totalLikes.toString(), NeonGold)
@@ -1097,7 +1097,7 @@ private fun CustomWallpaperDialog(viewModel: XfloxViewModel, onDismiss: () -> Un
         containerColor = palette.surfaceElevated,
         title = {
             Text(
-                text = "Set Custom Chat/App Wallpaper",
+                text = "Chat & Settings Wallpaper",
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
@@ -1108,7 +1108,7 @@ private fun CustomWallpaperDialog(viewModel: XfloxViewModel, onDismiss: () -> Un
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Pick a photo background.",
+                    text = "Applies only to Chat threads, Chat Home, and Settings. Home & Reels stay clean.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

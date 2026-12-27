@@ -89,7 +89,7 @@ fun NeonHeartStoryFrame(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val heartPath = buildHeartPath(size.width, size.height)
 
-            // Soft outer neon aura following heart silhouette (GPU-accelerated)
+            // Soft outer neon aura floxing heart silhouette (GPU-accelerated)
             val auraBrush = Brush.linearGradient(
                 0.0f to first,
                 1.0f to last,

@@ -63,14 +63,195 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
+enum class AnimatedEmojiCategory(val label: String) {
+    ISLAMIC_URDU("Islamic & Urdu"),
+    STICKERS_3D("3D Stickers"),
+    MUSICAL_BURST("Music & FX")
+}
+
 enum class AnimatedChatEmojiKind(
     val emoji: String,
     val label: String,
     val accent: Color,
     val burstEmojis: List<String>,
     val soundKey: String,
-    val hapticPattern: LongArray
+    val hapticPattern: LongArray,
+    val category: AnimatedEmojiCategory = AnimatedEmojiCategory.MUSICAL_BURST,
+    val isTextSticker: Boolean = false
 ) {
+    // --- Islamic & Urdu Emojis + Greeting Stickers ---
+    KAABA(
+        emoji = "🕋",
+        label = "Makka",
+        accent = NeonGold,
+        burstEmojis = listOf("🕋", "🕌", "✨", "🤲"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 40, 50, 40),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    MASJID(
+        emoji = "🕌",
+        label = "Madina",
+        accent = NeonMint,
+        burstEmojis = listOf("🕌", "🌙", "☪️", "✨"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    DUA_HANDS(
+        emoji = "🤲",
+        label = "Ameen",
+        accent = Color(0xFF38BDF8),
+        burstEmojis = listOf("🤲", "🌙", "✨", "🕋"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    TASBIH(
+        emoji = "📿",
+        label = "Tasbih",
+        accent = NeonMint,
+        burstEmojis = listOf("📿", "☪️", "✨", "💚"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 25, 35, 25),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    QURAN(
+        emoji = "📖",
+        label = "Quran",
+        accent = NeonGold,
+        burstEmojis = listOf("📖", "✨", "🌙", "💚"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    CRESCENT_STAR(
+        emoji = "☪️",
+        label = "Hilal",
+        accent = NeonCyan,
+        burstEmojis = listOf("☪️", "🌙", "⭐", "✨"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 30, 40, 30),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU
+    ),
+    URDU_SALAM(
+        emoji = "السلام علیکم 🕌",
+        label = "Salam",
+        accent = NeonMint,
+        burstEmojis = listOf("🕌", "🤲", "✨", "🌹"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 40, 50, 40),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+    URDU_MASHAALLAH(
+        emoji = "ماشاءاللہ ✨",
+        label = "MashaAllah",
+        accent = NeonGold,
+        burstEmojis = listOf("✨", "🌙", "💖", "🌹"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+    URDU_INSHAALLAH(
+        emoji = "ان شاء اللہ 🤲",
+        label = "InshaAllah",
+        accent = NeonCyan,
+        burstEmojis = listOf("🤲", "🌙", "✨", "💚"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+    URDU_SUBHANALLAH(
+        emoji = "سبحان اللہ 🕋",
+        label = "SubhanAllah",
+        accent = NeonGold,
+        burstEmojis = listOf("🕋", "✨", "🌙", "💎"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 40, 50, 40),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+    URDU_ALHAMDULILLAH(
+        emoji = "الحمدللہ 💚",
+        label = "Alhamdulillah",
+        accent = NeonMint,
+        burstEmojis = listOf("🤲", "💚", "✨", "🌸"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 35, 45, 35),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+    URDU_JUMMA(
+        emoji = "جمعہ مبارک 🌙",
+        label = "Jumma",
+        accent = NeonMagenta,
+        burstEmojis = listOf("🕌", "🌙", "🌹", "✨"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 45, 55, 45),
+        category = AnimatedEmojiCategory.ISLAMIC_URDU,
+        isTextSticker = true
+    ),
+
+    // --- 3D Animated Motion Stickers ---
+    STICKER_3D_HEART(
+        emoji = "💖",
+        label = "3D Love",
+        accent = Color(0xFFFF4D8D),
+        burstEmojis = listOf("💖", "💘", "✨", "❤️"),
+        soundKey = "heartbeat",
+        hapticPattern = longArrayOf(0, 45, 70, 55),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+    STICKER_3D_CROWN(
+        emoji = "👑",
+        label = "3D Crown",
+        accent = NeonGold,
+        burstEmojis = listOf("👑", "✨", "💛", "💎"),
+        soundKey = "sparkle",
+        hapticPattern = longArrayOf(0, 40, 50, 40),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+    STICKER_3D_NOOR(
+        emoji = "🌙",
+        label = "3D Noor",
+        accent = NeonCyan,
+        burstEmojis = listOf("🌙", "🕋", "🕌", "✨"),
+        soundKey = "chime",
+        hapticPattern = longArrayOf(0, 40, 50, 40),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+    STICKER_3D_FIRE(
+        emoji = "🔥",
+        label = "3D Blaze",
+        accent = NeonOrange,
+        burstEmojis = listOf("🔥", "⚡", "💥", "🧡"),
+        soundKey = "fire",
+        hapticPattern = longArrayOf(0, 55, 35, 45),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+    STICKER_3D_ROCKET(
+        emoji = "🚀",
+        label = "3D Boost",
+        accent = Color(0xFF38BDF8),
+        burstEmojis = listOf("🚀", "⚡", "🌌", "✨"),
+        soundKey = "synth",
+        hapticPattern = longArrayOf(0, 35, 45, 55),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+    STICKER_3D_LAUGH(
+        emoji = "🤣",
+        label = "3D Haha",
+        accent = NeonGold,
+        burstEmojis = listOf("🤣", "😂", "✨", "🎉"),
+        soundKey = "drum",
+        hapticPattern = longArrayOf(0, 30, 30, 45),
+        category = AnimatedEmojiCategory.STICKERS_3D
+    ),
+
+    // --- Classic Musical & Burst ---
     BEATING_HEART(
         emoji = "❤️",
         label = "Heart",
@@ -304,7 +485,7 @@ object ChatEmojiSoundEngine {
 }
 
 /**
- * Interactive Animated & Musical Emoji Tray displayed cleanly above the chat composer bar.
+ * Interactive Animated, Islamic/Urdu & 3D Stickers Emoji Tray displayed cleanly above the chat composer bar.
  */
 @Composable
 fun ChatAnimatedEmojiTray(
@@ -312,6 +493,10 @@ fun ChatAnimatedEmojiTray(
     onEmojiTap: (AnimatedChatEmojiKind) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedCategory = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(AnimatedEmojiCategory.ISLAMIC_URDU)
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(180)),
@@ -328,6 +513,28 @@ fun ChatAnimatedEmojiTray(
             ),
             label = "heart_pulse"
         )
+        val sticker3DFlip by pulseTransition.animateFloat(
+            initialValue = -16f,
+            targetValue = 16f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(920, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sticker_3d_flip"
+        )
+        val sticker3DBounce by pulseTransition.animateFloat(
+            initialValue = -3f,
+            targetValue = 3f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(680, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sticker_3d_bounce"
+        )
+
+        val visibleItems = androidx.compose.runtime.remember(selectedCategory.value) {
+            AnimatedChatEmojiKind.entries.filter { it.category == selectedCategory.value }
+        }
 
         Surface(
             modifier = Modifier
@@ -344,19 +551,46 @@ fun ChatAnimatedEmojiTray(
         ) {
             Column(
                 modifier = Modifier.padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "Animated & Musical Emojis",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = NeonCyan,
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(AnimatedEmojiCategory.entries) { category ->
+                        val isSelected = selectedCategory.value == category
+                        Surface(
+                            onClick = { selectedCategory.value = category },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) NeonCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) NeonCyan else Color.White.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("emoji_tab_${category.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = category.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) NeonCyan else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(AnimatedChatEmojiKind.entries) { kind ->
+                    items(visibleItems) { kind ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -366,25 +600,61 @@ fun ChatAnimatedEmojiTray(
                                 .heightIn(min = 48.dp)
                                 .testTag("animated_emoji_${kind.name.lowercase()}")
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = kind.accent.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, kind.accent.copy(alpha = 0.55f)),
-                                modifier = Modifier.size(46.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = kind.emoji,
-                                        fontSize = 22.sp,
-                                        modifier = Modifier.graphicsLayer {
-                                            if (kind == AnimatedChatEmojiKind.BEATING_HEART ||
-                                                kind == AnimatedChatEmojiKind.SPARKLING_HEART
-                                            ) {
-                                                scaleX = heartPulse
-                                                scaleY = heartPulse
+                            if (kind.isTextSticker) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = kind.accent.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, kind.accent.copy(alpha = 0.65f)),
+                                    modifier = Modifier.heightIn(min = 46.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = kind.emoji,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                val is3D = kind.category == AnimatedEmojiCategory.STICKERS_3D
+                                Surface(
+                                    shape = CircleShape,
+                                    color = kind.accent.copy(alpha = if (is3D) 0.24f else 0.16f),
+                                    border = BorderStroke(
+                                        width = if (is3D) 1.5.dp else 1.dp,
+                                        color = kind.accent.copy(alpha = if (is3D) 0.85f else 0.55f)
+                                    ),
+                                    shadowElevation = if (is3D) 8.dp else 0.dp,
+                                    modifier = Modifier
+                                        .size(if (is3D) 52.dp else 46.dp)
+                                        .graphicsLayer {
+                                            if (is3D) {
+                                                rotationY = sticker3DFlip
+                                                translationY = sticker3DBounce
+                                                cameraDistance = 12f * density
                                             }
                                         }
-                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = kind.emoji,
+                                            fontSize = if (is3D) 26.sp else 22.sp,
+                                            modifier = Modifier.graphicsLayer {
+                                                if (kind == AnimatedChatEmojiKind.BEATING_HEART ||
+                                                    kind == AnimatedChatEmojiKind.SPARKLING_HEART ||
+                                                    is3D
+                                                ) {
+                                                    scaleX = heartPulse
+                                                    scaleY = heartPulse
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                             Text(

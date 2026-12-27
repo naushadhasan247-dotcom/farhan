@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.media.ImageCompressionUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.storage.StorageMetadata
@@ -16,10 +17,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
+import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -39,16 +39,46 @@ class SupabaseStorageService(private val context: Context) {
         fallbackMimeType: String = "image/jpeg",
         extension: String = "jpg"
     ): Result<String> = withContext(Dispatchers.IO) {
+        var tempCompressedFile: File? = null
         try {
+            val detectedMime = context.contentResolver.getType(uri) ?: fallbackMimeType
+            val extLower = extension.trim().lowercase()
+            val isVideoOrAudio = detectedMime.startsWith("video/") ||
+                detectedMime.startsWith("audio/") ||
+                extLower in setOf("mp4", "m4a", "aac", "mp3", "mov", "webm")
+            val isAnimatedOrAlreadyWebp = extLower == "gif" ||
+                extLower == "webp" ||
+                detectedMime.equals("image/gif", ignoreCase = true) ||
+                detectedMime.equals("image/webp", ignoreCase = true)
+
+            var effectiveUri = uri
+            var effectiveMime = fallbackMimeType
+            var effectiveExt = extension
+
+            if (!isVideoOrAudio && !isAnimatedOrAlreadyWebp) {
+                val webpUri = ImageCompressionUtils.compressImageToTempWebpFile(
+                    context = context,
+                    uri = uri,
+                    maxDimPx = 1080,
+                    quality = 78
+                ).getOrNull()
+                if (webpUri != null) {
+                    effectiveUri = webpUri
+                    effectiveMime = "image/webp"
+                    effectiveExt = "webp"
+                    tempCompressedFile = webpUri.path?.let { File(it) }
+                }
+            }
+
             var lastError: Throwable? = null
 
             // 1. Primary: Cloudinary for all user reels, vlogs, feed posts, stories & profile photos
             if (AppConfig.isCloudinaryConfigured()) {
                 val cloudinaryResult = uploadToCloudinary(
-                    uri = uri,
+                    uri = effectiveUri,
                     folder = folder,
-                    fallbackMimeType = fallbackMimeType,
-                    extension = extension
+                    fallbackMimeType = effectiveMime,
+                    extension = effectiveExt
                 )
                 if (cloudinaryResult.isSuccess) {
                     return@withContext cloudinaryResult
@@ -63,10 +93,10 @@ class SupabaseStorageService(private val context: Context) {
             // 2. Secondary fallback: Supabase Storage bucket
             if (AppConfig.isSupabaseConfigured()) {
                 val supabaseResult = uploadToSupabase(
-                    uri = uri,
+                    uri = effectiveUri,
                     folder = folder,
-                    fallbackMimeType = fallbackMimeType,
-                    extension = extension
+                    fallbackMimeType = effectiveMime,
+                    extension = effectiveExt
                 )
                 if (supabaseResult.isSuccess) {
                     return@withContext supabaseResult
@@ -81,10 +111,10 @@ class SupabaseStorageService(private val context: Context) {
             // 3. Last-resort fallback: Firebase Storage (attempted without requiring Google Sign-In)
             val fbResult = runCatching {
                 uploadToFirebaseStorage(
-                    uri = uri,
+                    uri = effectiveUri,
                     folder = folder,
-                    fallbackMimeType = fallbackMimeType,
-                    extension = extension
+                    fallbackMimeType = effectiveMime,
+                    extension = effectiveExt
                 )
             }.getOrNull()
             if (fbResult != null && fbResult.isSuccess) {
@@ -101,6 +131,8 @@ class SupabaseStorageService(private val context: Context) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            runCatching { tempCompressedFile?.delete() }
         }
     }
 
@@ -223,55 +255,52 @@ class SupabaseStorageService(private val context: Context) {
         val safeFolder = "xflox/${folder.trim('/')}"
         val uploadUrl = "https://api.cloudinary.com/v1_1/$cloudName/$resourceType/upload"
 
-        val mediaBody = object : RequestBody() {
-            override fun contentType() = mimeType.toMediaType()
+        val tempFile = File.createTempFile("xflox_cld_", ".$extension", context.cacheDir)
+        return try {
+            val copied = resolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return Result.failure(IllegalStateException("Unable to read selected file"))
 
-            override fun writeTo(sink: BufferedSink) {
-                val inputStream = resolver.openInputStream(uri)
-                    ?: throw IllegalStateException("Unable to read selected file")
-                inputStream.use { stream ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read == -1) break
-                        sink.write(buffer, 0, read)
-                    }
+            if (copied <= 0L || tempFile.length() <= 0L) {
+                return Result.failure(IllegalStateException("Selected media file is empty"))
+            }
+
+            val mediaBody = tempFile.asRequestBody(mimeType.toMediaType())
+
+            // Unsigned upload_preset requests MUST NOT include api_key without signature & timestamp,
+            // otherwise Cloudinary rejects the upload with 400/401 signature error.
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("file", fileName, mediaBody)
+                .addFormDataPart("upload_preset", uploadPreset)
+                .addFormDataPart("folder", safeFolder)
+
+            val request = Request.Builder()
+                .url(uploadUrl)
+                .post(multipart.build())
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val errorMessage = runCatching {
+                        JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrNull().orEmpty().ifBlank { "Cloudinary upload failed (${response.code})" }
+                    return Result.failure(IllegalStateException(errorMessage))
                 }
+
+                val json = JSONObject(rawBody)
+                val secureUrl = json.optString("secure_url")
+                    .ifBlank { json.optString("url").replaceFirst("http://", "https://") }
+                if (secureUrl.isBlank()) {
+                    return Result.failure(IllegalStateException("Upload completed without a media link"))
+                }
+                Result.success(secureUrl)
             }
-        }
-
-        val multipart = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("file", fileName, mediaBody)
-            .addFormDataPart("upload_preset", uploadPreset)
-            .addFormDataPart("folder", safeFolder)
-
-        val apiKey = AppConfig.CLOUDINARY_API_KEY
-        if (apiKey.isNotBlank() && !apiKey.endsWith("_DEFAULT_VALUE", ignoreCase = true)) {
-            multipart.addFormDataPart("api_key", apiKey)
-        }
-
-        val request = Request.Builder()
-            .url(uploadUrl)
-            .post(multipart.build())
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val errorMessage = runCatching {
-                    JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
-                }.getOrNull().orEmpty().ifBlank { "Upload failed (${response.code})" }
-                return Result.failure(IllegalStateException(errorMessage))
-            }
-
-            val json = JSONObject(rawBody)
-            val secureUrl = json.optString("secure_url")
-                .ifBlank { json.optString("url").replaceFirst("http://", "https://") }
-            if (secureUrl.isBlank()) {
-                return Result.failure(IllegalStateException("Upload completed without a media link"))
-            }
-            return Result.success(secureUrl)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { tempFile.delete() }
         }
     }
 

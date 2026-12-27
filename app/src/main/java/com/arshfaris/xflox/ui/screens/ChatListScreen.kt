@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -120,6 +122,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -127,6 +130,7 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.security.observeTouchesNonConsuming
@@ -168,8 +172,8 @@ fun ChatListScreen(
     val context = LocalContext.current
     val users by viewModel.chatPeers.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUserProfile.collectAsStateWithLifecycle()
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
@@ -389,7 +393,7 @@ fun ChatListScreen(
         viewModel.refreshUserSearch(searchQuery)
     }
 
-    val basePeers = remember(users, followers, following, showMutualOnly, searchQuery, viewModel.currentUserId) {
+    val basePeers = remember(users, floxers, floxing, showMutualOnly, searchQuery, viewModel.currentUserId) {
         users
             .filter { it.uid != viewModel.currentUserId && !it.isSuspended }
             .filter { user ->
@@ -401,13 +405,13 @@ fun ChatListScreen(
             }
             .filter { user ->
                 if (!showMutualOnly) true
-                else (user.uid in following && user.uid in followers)
+                else (user.uid in floxing && user.uid in floxers)
             }
             .sortedWith(
                 compareByDescending<UserProfile> {
                     searchQuery.isNotBlank() && com.arshfaris.xflox.ui.components.isFounderAdminProfile(it)
                 }.thenByDescending {
-                    it.uid in following && it.uid in followers
+                    it.uid in floxing && it.uid in floxers
                 }
             )
     }
@@ -422,7 +426,7 @@ fun ChatListScreen(
         basePeers.filter { it.uid !in vaultState.lockedPeerUids }
     }
 
-    CosmicBackdrop(modifier = Modifier.fillMaxSize()) {
+    CosmicBackdrop(modifier = Modifier.fillMaxSize(), allowCustomWallpaper = true) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -899,10 +903,10 @@ fun ChatListScreen(
                                 isActive = true
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Videocam,
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Open chat",
                                     tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -982,7 +986,8 @@ fun ChatListScreen(
                                         onOpen = {
                                             viewModel.unlockVaultFromStealthOwnerCheck()
                                             onOpenChat(lockedPeer.uid)
-                                        }
+                                        },
+                                        onUnhide = { viewModel.setChatLocked(lockedPeer.uid, false) }
                                     )
                                 }
                             }
@@ -998,9 +1003,28 @@ fun ChatListScreen(
                             .clip(RoundedCornerShape(22.dp))
                             .clickable {
                                 if (!anyVaultOpen) {
-                                    if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                    val hostActivity = context as? FragmentActivity
+                                    if (hostActivity != null && VaultBiometricHelper.canAuthenticateOwner(context)) {
+                                        VaultBiometricHelper.authenticateOwner(
+                                            activity = hostActivity,
+                                            title = "Hidden Chats",
+                                            subtitle = "Verify with Fingerprint or Face ID to unlock hidden chats",
+                                            onAuthenticated = { viewModel.unlockWithBiometric() },
+                                            onFailureOrError = { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                                if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                                    showVaultGate = true
+                                                }
+                                            }
+                                        )
+                                    } else if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
                                         showVaultGate = true
                                     } else {
+                                        Toast.makeText(
+                                            context,
+                                            "Enroll device Fingerprint/Face ID or set a Vault PIN to open Hidden Chats",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                         showVaultSettings = true
                                     }
                                 }
@@ -1028,21 +1052,21 @@ fun ChatListScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (anyVaultOpen) Icons.Rounded.LockOpen else Icons.Rounded.Security,
-                                        contentDescription = "Locked Chats Vault",
+                                        contentDescription = "Hidden & Locked Chats",
                                         tint = if (anyVaultOpen) NeonMint else ChatCyberCyan
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Locked Chats ($displayedVaultCount)",
+                                        text = "Hidden Chats ($displayedVaultCount)",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = TextPrimary
                                     )
                                     Text(
                                         text = if (anyVaultOpen) {
-                                            "Vault unlocked • Tap a chat to enter"
+                                            "Biometric verified • Tap to open or Unhide"
                                         } else {
-                                            "Tap to unlock with Fingerprint, Voice or PIN"
+                                            "Tap to verify Fingerprint or Face ID"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (anyVaultOpen) NeonMint else ChatCyberCyan
@@ -1070,7 +1094,8 @@ fun ChatListScreen(
                                 lockedPeers.forEach { lockedPeer ->
                                     LockedPeerRow(
                                         peer = lockedPeer,
-                                        onOpen = { onOpenChat(lockedPeer.uid) }
+                                        onOpen = { onOpenChat(lockedPeer.uid) },
+                                        onUnhide = { viewModel.setChatLocked(lockedPeer.uid, false) }
                                     )
                                 }
                             }
@@ -1103,9 +1128,9 @@ fun ChatListScreen(
             } else {
                 items(peers, key = { it.uid }) { peer ->
                     val status = when {
-                        peer.uid in following && peer.uid in followers -> FollowStatus.MUTUAL
-                        peer.uid in following -> FollowStatus.FOLLOWING
-                        peer.uid in followers -> FollowStatus.FOLLOW_BACK
+                        peer.uid in floxing && peer.uid in floxers -> FollowStatus.MUTUAL
+                        peer.uid in floxing -> FollowStatus.FOLLOWING
+                        peer.uid in floxers -> FollowStatus.FOLLOW_BACK
                         else -> FollowStatus.NONE
                     }
                     val isBlocked = peer.uid in blockedUsers
@@ -1284,16 +1309,32 @@ fun ChatListScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = { activeSharedMediaPeer = peer },
-                                    modifier = Modifier.testTag("chat_shared_media_${peer.uid}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhotoLibrary,
-                                        contentDescription = "Shared Media",
-                                        tint = ChatCyberCyan,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { activeSharedMediaPeer = peer },
+                                        modifier = Modifier.testTag("chat_shared_media_${peer.uid}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PhotoLibrary,
+                                            contentDescription = "Shared Media",
+                                            tint = ChatCyberCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.setChatLocked(peer.uid, true)
+                                            viewModel.lockVaultSession()
+                                        },
+                                        modifier = Modifier.testTag("chat_hide_peer_${peer.uid}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VisibilityOff,
+                                            contentDescription = "Hide chat",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
 
                                 if (!isMutual && !isBlocked) {
@@ -1802,7 +1843,8 @@ internal fun LocalCallPreviewOverlay(
 @Composable
 private fun LockedPeerRow(
     peer: UserProfile,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onUnhide: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -1834,12 +1876,21 @@ private fun LockedPeerRow(
                 color = ChatCyberCyan
             )
         }
-        Icon(
-            imageVector = Icons.Rounded.LockOpen,
-            contentDescription = "Open unlocked chat",
-            tint = NeonMint,
-            modifier = Modifier.size(18.dp)
-        )
+        OutlinedButton(
+            onClick = onUnhide,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.6f)),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("unhide_chat_${peer.uid}")
+        ) {
+            Text(
+                text = "Unhide",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = NeonMint
+            )
+        }
     }
 }
 

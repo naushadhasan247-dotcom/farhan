@@ -77,6 +77,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,8 +91,11 @@ import com.arshfaris.xflox.camera.TrackedFaceState
 import com.arshfaris.xflox.model.ArFaceFilter
 import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.FilterCategory
+import com.arshfaris.xflox.model.SnapseedAdjustments
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class StudioEffectDeckMode(val label: String) {
@@ -642,7 +649,7 @@ fun FilterCarouselRow(
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = if (preset == CameraFilterPreset.PARIS || preset == CameraFilterPreset.OSLO) 0.85f else 0.42f),
+                                            Color.White.copy(alpha = if (preset == CameraFilterPreset.PORCELAIN_BEAUTY || preset == CameraFilterPreset.OSLO) 0.85f else 0.42f),
                                             preset.previewSwatchTop,
                                             preset.previewSwatchBottom
                                         ),
@@ -728,6 +735,7 @@ fun ArLensCarouselRow(
                 ArFaceFilter.ANGEL_HALO -> Icons.Rounded.Flare
                 ArFaceFilter.GLOWING_EYES -> Icons.Rounded.RemoveRedEye
                 ArFaceFilter.PARTICLE_AURA -> Icons.Rounded.BlurOn
+                ArFaceFilter.GOLD_BEAUTY_24K -> Icons.Rounded.AutoAwesome
             }
             Column(
                 modifier = Modifier
@@ -814,7 +822,8 @@ fun ArLensCarouselRow(
                                 ArFaceFilter.BUTTERFLY_CROWN,
                                 ArFaceFilter.CUTE_CAT,
                                 ArFaceFilter.BUNNY_EARS,
-                                ArFaceFilter.ANGEL_HALO -> Color(0xFF1F160D)
+                                ArFaceFilter.ANGEL_HALO,
+                                ArFaceFilter.GOLD_BEAUTY_24K -> Color(0xFF1F160D)
                                 else -> Color.White
                             },
                             modifier = Modifier.size(26.dp)
@@ -834,3 +843,205 @@ fun ArLensCarouselRow(
         }
     }
 }
+
+/**
+ * Live Compose Vignette / Highlight overlay paired with [SnapseedAdjustments.vignette].
+ */
+@Composable
+fun SnapseedVignetteOverlay(
+    vignette: Float,
+    modifier: Modifier = Modifier
+) {
+    val v = vignette.coerceIn(-1f, 1f)
+    if (abs(v) < 0.02f) return
+    val edgeColor = if (v >= 0f) {
+        Color.Black.copy(alpha = (v * 0.72f).coerceIn(0f, 0.78f))
+    } else {
+        Color(0xFFFFFAEE).copy(alpha = (abs(v) * 0.48f).coerceIn(0f, 0.52f))
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Transparent,
+                        edgeColor
+                    )
+                )
+            )
+    )
+}
+
+/**
+ * Compact Snapseed-grade Pro Tune slider panel for live viewfinder and review editing
+ * (Photo & Video): Brightness, Contrast, Saturation, Structure, Warmth, Vignette.
+ */
+@Composable
+fun SnapseedTuneSlidersPanel(
+    adjustments: SnapseedAdjustments,
+    onAdjustmentsChange: (SnapseedAdjustments) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val goldAccent = Color(0xFFF5D06F)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xCC0D1017))
+            .border(1.dp, goldAccent.copy(alpha = 0.42f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "Snapseed Tune",
+                    tint = goldAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Pro Tune (Photo & Video)",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { onAdjustmentsChange(SnapseedAdjustments()) },
+                    modifier = Modifier.testTag("snapseed_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = "Reset Pro Tune adjustments",
+                        tint = if (adjustments.isDefault) Color.White.copy(alpha = 0.42f) else goldAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("snapseed_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close Pro Tune",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        SnapseedSingleSliderRow(
+            label = "Brightness",
+            value = adjustments.brightness,
+            accent = goldAccent,
+            testTag = "snapseed_slider_brightness",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(brightness = it)) }
+        )
+        SnapseedSingleSliderRow(
+            label = "Contrast",
+            value = adjustments.contrast,
+            accent = goldAccent,
+            testTag = "snapseed_slider_contrast",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(contrast = it)) }
+        )
+        SnapseedSingleSliderRow(
+            label = "Saturation",
+            value = adjustments.saturation,
+            accent = goldAccent,
+            testTag = "snapseed_slider_saturation",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(saturation = it)) }
+        )
+        SnapseedSingleSliderRow(
+            label = "Structure",
+            value = adjustments.structure,
+            accent = NeonCyan,
+            testTag = "snapseed_slider_structure",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(structure = it)) }
+        )
+        SnapseedSingleSliderRow(
+            label = "Warmth",
+            value = adjustments.warmth,
+            accent = goldAccent,
+            testTag = "snapseed_slider_warmth",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(warmth = it)) }
+        )
+        SnapseedSingleSliderRow(
+            label = "Vignette",
+            value = adjustments.vignette,
+            accent = goldAccent,
+            testTag = "snapseed_slider_vignette",
+            onValueChange = { onAdjustmentsChange(adjustments.copy(vignette = it)) }
+        )
+    }
+}
+
+@Composable
+private fun SnapseedSingleSliderRow(
+    label: String,
+    value: Float,
+    accent: Color,
+    testTag: String,
+    onValueChange: (Float) -> Unit
+) {
+    val pct = (value.coerceIn(-1f, 1f) * 100f).roundToInt()
+    val signText = if (pct > 0) "+$pct" else "$pct"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = Color(0xFFD5DCE9),
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp
+            ),
+            modifier = Modifier.width(68.dp),
+            maxLines = 1
+        )
+        Slider(
+            value = value.coerceIn(-1f, 1f),
+            onValueChange = { onValueChange(it.coerceIn(-1f, 1f)) },
+            valueRange = -1f..1f,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+            )
+        )
+        Text(
+            text = signText,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = if (pct == 0) Color.White.copy(alpha = 0.56f) else accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            ),
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(34.dp),
+            maxLines = 1
+        )
+    }
+}
+

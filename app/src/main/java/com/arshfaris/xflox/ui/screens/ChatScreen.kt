@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Flag
@@ -284,8 +285,8 @@ fun ChatScreen(
     }
 
     val users by viewModel.users.collectAsStateWithLifecycle()
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
     val blockedByPeer by viewModel.blockedByActivePeer.collectAsStateWithLifecycle()
     val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
@@ -434,9 +435,9 @@ fun ChatScreen(
 
     val followStatus = when {
         isSelfChat -> FollowStatus.MUTUAL
-        peerUid in following && peerUid in followers -> FollowStatus.MUTUAL
-        peerUid in following -> FollowStatus.FOLLOWING
-        peerUid in followers -> FollowStatus.FOLLOW_BACK
+        peerUid in floxing && peerUid in floxers -> FollowStatus.MUTUAL
+        peerUid in floxing -> FollowStatus.FOLLOWING
+        peerUid in floxers -> FollowStatus.FOLLOW_BACK
         else -> FollowStatus.NONE
     }
     val isBlockedByMe = !isSelfChat && peerUid in blockedUsers
@@ -1423,7 +1424,7 @@ fun ChatScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (isThisChatLocked) "Unlock Chat (Remove from Vault)" else "Lock Chat",
+                                        text = if (isThisChatLocked) "Unhide Chat (Remove from Hidden)" else "Hide Chat",
                                         color = if (isThisChatLocked) NeonMint else NeonCyan
                                     )
                                 },
@@ -1439,12 +1440,10 @@ fun ChatScreen(
                                     menuExpanded = false
                                     if (isThisChatLocked) {
                                         viewModel.setChatLocked(peerUid, false)
-                                    } else if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                    } else {
                                         viewModel.setChatLocked(peerUid, true)
                                         viewModel.lockVaultSession()
                                         onBack()
-                                    } else {
-                                        showVaultSetupForChat = true
                                     }
                                 }
                             )
@@ -2714,8 +2713,12 @@ fun ChatScreen(
                     viewModel.toggleMessagePinned(peerUid, menuTarget)
                     selectedMessage = null
                 },
-                onUnsend = {
-                    viewModel.unsendMessage(peerUid, menuTarget.id)
+                onDeleteForMe = {
+                    viewModel.deleteMessageForMe(menuTarget.id)
+                    selectedMessage = null
+                },
+                onDeleteForEveryone = {
+                    viewModel.deleteMessageForEveryone(peerUid, menuTarget.id)
                     selectedMessage = null
                 },
                 onShare = {
@@ -2736,7 +2739,7 @@ fun ChatScreen(
     // Forward Message Dialog (Real targets: Personal Notes + Mutual friends)
     val toForward = forwardTargetMessage
     if (toForward != null) {
-        val mutualTargets = remember(users, following, followers, viewModel.currentUserId, currentUserProfile) {
+        val mutualTargets = remember(users, floxing, floxers, viewModel.currentUserId, currentUserProfile) {
             buildList {
                 val selfId = currentUserProfile.uid.ifBlank { viewModel.currentUserId }
                 if (selfId.isNotBlank()) {
@@ -2744,7 +2747,7 @@ fun ChatScreen(
                 }
                 addAll(
                     users.filter {
-                        it.uid != viewModel.currentUserId && !it.isSuspended && it.uid in following && it.uid in followers
+                        it.uid != viewModel.currentUserId && !it.isSuspended && it.uid in floxing && it.uid in floxers
                     }
                 )
             }
@@ -3832,15 +3835,16 @@ private fun MessageLongPressActionOverlay(
     onCopy: () -> Unit,
     onTranslate: () -> Unit,
     onTogglePin: () -> Unit,
-    onUnsend: () -> Unit,
+    onDeleteForMe: () -> Unit,
+    onDeleteForEveryone: () -> Unit,
     onShare: () -> Unit
 ) {
     val primaryEmojis = if (isCurrentUserFounder) {
-        listOf(FOUNDER_CROWN_REACTION, "❤️", "😂", "😮", "😢", "👍")
+        listOf(FOUNDER_CROWN_REACTION, "❤️", "😂", "🕋", "🕌", "🤲")
     } else {
-        listOf("❤️", "😂", "😮", "😢", "😡", "👍")
+        listOf("❤️", "😂", "😮", "🕋", "🕌", "🤲")
     }
-    val extraEmojis = listOf("🔥", "✨", "🙏", "💯", "🥺", "🎉")
+    val extraEmojis = listOf("🔥", "✨", "☪️", "📿", "💯", "🎉")
     var showExtraEmojis by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }
     val myCurrentReaction = message.reactions[myUid]
@@ -4016,12 +4020,18 @@ private fun MessageLongPressActionOverlay(
                         label = if (message.pinned) "Unpin" else "Pin",
                         onClick = onTogglePin
                     )
-                    if (isMine) {
+                    MessageContextActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "Delete for Me",
+                        tint = Color(0xFFFCA5A5),
+                        onClick = onDeleteForMe
+                    )
+                    if (isMine || isCurrentUserFounder) {
                         MessageContextActionRow(
                             icon = Icons.AutoMirrored.Rounded.Undo,
-                            label = "Unsend",
+                            label = "Delete for Everyone",
                             tint = Color(0xFFFF5C72),
-                            onClick = onUnsend
+                            onClick = onDeleteForEveryone
                         )
                     }
                     HorizontalDivider(

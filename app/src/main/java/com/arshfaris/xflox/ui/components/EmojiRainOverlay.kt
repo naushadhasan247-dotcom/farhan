@@ -39,7 +39,7 @@ data class EmojiRainBurst(
 )
 
 val DEFAULT_REACTION_EMOJIS = listOf("🔥", "❤️", "😂")
-val REACTION_PICKER_EMOJIS = listOf("🔥", "❤️", "😂", "😍", "👏")
+val REACTION_PICKER_EMOJIS = listOf("🔥", "❤️", "😂", "🕋", "🕌", "🤲")
 
 private data class EmojiRainParticle(
     val emoji: String,

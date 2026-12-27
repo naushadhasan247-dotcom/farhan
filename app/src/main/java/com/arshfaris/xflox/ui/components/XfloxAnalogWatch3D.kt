@@ -11,9 +11,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -28,9 +31,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Luxury 3D Animated Analog Watch with crisp 1–12 dial numerals,
- * metallic/neon bezel depth, sapphire glass specular reflection, and
- * real-time Hour, Minute, and Second hands synced to the device clock.
+ * Luxury 3D Animated Analog Watch with brushed titanium lugs, knurled 3 o'clock crown,
+ * 60-tick precision minute track, crisp 1–12 dial numerals, faceted sword hands,
+ * sapphire crystal glare, and smooth real-time sweep synced to the device clock.
  */
 @Composable
 fun XfloxAnalogWatch3D(
@@ -43,8 +46,7 @@ fun XfloxAnalogWatch3D(
     LaunchedEffect(Unit) {
         while (true) {
             nowMillis = System.currentTimeMillis()
-            // Sync smoothly to quarter-second intervals for mechanical sweep with ultra-low CPU
-            delay(250L)
+            delay(100L)
         }
     }
 
@@ -97,8 +99,36 @@ fun XfloxAnalogWatch3D(
             center = center
         )
 
+        // 1b. Brushed titanium top & bottom strap lugs + 3 o'clock winding crown
+        val lugWidth = radius * 0.46f
+        val lugHeight = radius * 0.24f
+        val lugBrush = Brush.horizontalGradient(
+            listOf(Color(0xFF1C2436), Color(0xFFBBD0EE), Color(0xFF33415C))
+        )
+        drawRoundRect(
+            brush = lugBrush,
+            topLeft = Offset(cx - lugWidth / 2f, cy - radius * 0.99f),
+            size = Size(lugWidth, lugHeight),
+            cornerRadius = CornerRadius(radius * 0.08f, radius * 0.08f)
+        )
+        drawRoundRect(
+            brush = lugBrush,
+            topLeft = Offset(cx - lugWidth / 2f, cy + radius * 0.99f - lugHeight),
+            size = Size(lugWidth, lugHeight),
+            cornerRadius = CornerRadius(radius * 0.08f, radius * 0.08f)
+        )
+        // 3 o'clock knurled crown
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                listOf(Color(0xFFE6F1FF), Color(0xFF64748B), Color(0xFF0F172A))
+            ),
+            topLeft = Offset(cx + radius * 0.86f, cy - radius * 0.13f),
+            size = Size(radius * 0.13f, radius * 0.26f),
+            cornerRadius = CornerRadius(radius * 0.05f, radius * 0.05f)
+        )
+
         // 2. 3D Outer Metallic/Neon Bezel
-        val bezelRadius = radius * 0.96f
+        val bezelRadius = radius * 0.90f
         drawCircle(
             brush = Brush.linearGradient(
                 colors = listOf(
@@ -115,8 +145,8 @@ fun XfloxAnalogWatch3D(
             center = center
         )
 
-        // 3. Recessed gunmetal inner bezel ring
-        val innerBezelRadius = radius * 0.87f
+        // 3. Recessed gunmetal inner bezel chapter ring
+        val innerBezelRadius = radius * 0.82f
         drawCircle(
             brush = Brush.linearGradient(
                 colors = listOf(Color(0xFF080D1B), Color(0xFF28344E), Color(0xFF090E1C)),
@@ -128,11 +158,11 @@ fun XfloxAnalogWatch3D(
         )
 
         // 4. Deep sapphire watch face with radial depth
-        val dialRadius = radius * 0.81f
+        val dialRadius = radius * 0.76f
         drawCircle(
             brush = Brush.radialGradient(
-                0.0f to Color(0xFF1A2744),
-                0.58f to Color(0xFF0C1427),
+                0.0f to Color(0xFF1D2C4D),
+                0.55f to Color(0xFF0C1427),
                 1.0f to Color(0xFF04070F),
                 center = Offset(cx - dialRadius * 0.18f, cy - dialRadius * 0.22f),
                 radius = dialRadius * 1.25f
@@ -155,35 +185,46 @@ fun XfloxAnalogWatch3D(
             ),
             radius = dialRadius,
             center = center,
-            style = Stroke(width = (radius * 0.032f).coerceAtLeast(1f))
+            style = Stroke(width = (radius * 0.030f).coerceAtLeast(1f))
         )
 
-        // 5. Precision minute/hour ticks
+        // 5. All 60 precision minute & hour ticks
         for (i in 0 until 60) {
             val isHourTick = i % 5 == 0
-            if (isHourTick) {
-                val ang = (i * 6f - 90f) * (PI / 180.0)
-                val rStart = dialRadius * 0.89f
-                val rEnd = dialRadius * 0.96f
-                drawLine(
-                    color = if (i % 15 == 0) Color(0xFF00F0FF) else Color(0xCCFFFFFF),
-                    start = Offset(
-                        cx + (cos(ang) * rStart).toFloat(),
-                        cy + (sin(ang) * rStart).toFloat()
-                    ),
-                    end = Offset(
-                        cx + (cos(ang) * rEnd).toFloat(),
-                        cy + (sin(ang) * rEnd).toFloat()
-                    ),
-                    strokeWidth = if (i % 15 == 0) (radius * 0.045f).coerceAtLeast(1.4f) else (radius * 0.028f).coerceAtLeast(0.9f),
-                    cap = StrokeCap.Round
-                )
+            val isQuarterTick = i % 15 == 0
+            val ang = (i * 6f - 90f) * (PI / 180.0)
+            val rStart = when {
+                isQuarterTick -> dialRadius * 0.84f
+                isHourTick -> dialRadius * 0.87f
+                else -> dialRadius * 0.92f
             }
+            val rEnd = dialRadius * 0.96f
+            drawLine(
+                color = when {
+                    isQuarterTick -> Color(0xFF00F0FF)
+                    isHourTick -> Color(0xE6FFFFFF)
+                    else -> Color(0x55A5B4FC)
+                },
+                start = Offset(
+                    cx + (cos(ang) * rStart).toFloat(),
+                    cy + (sin(ang) * rStart).toFloat()
+                ),
+                end = Offset(
+                    cx + (cos(ang) * rEnd).toFloat(),
+                    cy + (sin(ang) * rEnd).toFloat()
+                ),
+                strokeWidth = when {
+                    isQuarterTick -> (radius * 0.044f).coerceAtLeast(1.4f)
+                    isHourTick -> (radius * 0.028f).coerceAtLeast(0.95f)
+                    else -> (radius * 0.014f).coerceAtLeast(0.55f)
+                },
+                cap = StrokeCap.Round
+            )
         }
 
         // 6. Crisp 1–12 Dial Numerals
-        val numRadius = dialRadius * 0.68f
-        val textSizePx = (radius * 0.255f).coerceAtLeast(8.5f)
+        val numRadius = dialRadius * 0.66f
+        val textSizePx = (radius * 0.24f).coerceAtLeast(8.2f)
         dialNumberPaint.textSize = textSizePx
         val metrics = dialNumberPaint.fontMetrics
         val textCenterOffset = -(metrics.ascent + metrics.descent) / 2f
@@ -201,61 +242,78 @@ fun XfloxAnalogWatch3D(
             native.drawText(n.toString(), nx, ny, dialNumberPaint)
         }
 
-        // 7. Helper to draw a 3D shadowed watch hand
-        fun drawHand(
+        // 7. Helper to draw a 3D faceted sword watch hand with drop shadow
+        fun drawSwordHand(
             degreesFromTop: Float,
             lengthFactor: Float,
             tailFactor: Float,
-            strokePx: Float,
-            color: Color
+            halfWidthPx: Float,
+            brushColors: List<Color>
         ) {
             val rad = (degreesFromTop - 90f) * (PI / 180.0)
             val cosA = cos(rad).toFloat()
             val sinA = sin(rad).toFloat()
+            val perpX = -sinA
+            val perpY = cosA
             val tip = Offset(cx + cosA * (dialRadius * lengthFactor), cy + sinA * (dialRadius * lengthFactor))
             val tail = Offset(cx - cosA * (dialRadius * tailFactor), cy - sinA * (dialRadius * tailFactor))
-            val shadowOffset = Offset(radius * 0.025f, radius * 0.032f)
-            drawLine(
-                color = Color(0x88000000),
-                start = tail + shadowOffset,
-                end = tip + shadowOffset,
-                strokeWidth = strokePx * 1.15f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color,
-                start = tail,
-                end = tip,
-                strokeWidth = strokePx,
-                cap = StrokeCap.Round
+            val midLen = dialRadius * (lengthFactor * 0.24f)
+            val shoulderL = Offset(cx + cosA * midLen + perpX * halfWidthPx, cy + sinA * midLen + perpY * halfWidthPx)
+            val shoulderR = Offset(cx + cosA * midLen - perpX * halfWidthPx, cy + sinA * midLen - perpY * halfWidthPx)
+            val shadowOffset = Offset(radius * 0.024f, radius * 0.032f)
+
+            val shadowPath = Path().apply {
+                moveTo(tail.x + shadowOffset.x, tail.y + shadowOffset.y)
+                lineTo(shoulderL.x + shadowOffset.x, shoulderL.y + shadowOffset.y)
+                lineTo(tip.x + shadowOffset.x, tip.y + shadowOffset.y)
+                lineTo(shoulderR.x + shadowOffset.x, shoulderR.y + shadowOffset.y)
+                close()
+            }
+            drawPath(path = shadowPath, color = Color(0x8A000000))
+
+            val bladePath = Path().apply {
+                moveTo(tail.x, tail.y)
+                lineTo(shoulderL.x, shoulderL.y)
+                lineTo(tip.x, tip.y)
+                lineTo(shoulderR.x, shoulderR.y)
+                close()
+            }
+            drawPath(
+                path = bladePath,
+                brush = Brush.linearGradient(colors = brushColors, start = tail, end = tip)
             )
         }
 
-        // Hour hand (brushed platinum/white)
-        drawHand(
+        // Hour sword hand (brushed platinum + gold tip)
+        drawSwordHand(
             degreesFromTop = hourExact * 30f,
-            lengthFactor = 0.45f,
+            lengthFactor = 0.46f,
             tailFactor = 0.12f,
-            strokePx = (radius * 0.095f).coerceAtLeast(2.2f),
-            color = Color(0xFFF5F8FF)
+            halfWidthPx = (radius * 0.056f).coerceAtLeast(1.4f),
+            brushColors = listOf(Color(0xFF94A3B8), Color(0xFFFFFFFF), Color(0xFFFFE59E))
         )
 
-        // Minute hand (electric cyan-silver)
-        drawHand(
+        // Minute sword hand (electric cyan-platinum)
+        drawSwordHand(
             degreesFromTop = minExact * 6f,
-            lengthFactor = 0.67f,
+            lengthFactor = 0.69f,
             tailFactor = 0.14f,
-            strokePx = (radius * 0.068f).coerceAtLeast(1.7f),
-            color = Color(0xFF7CF4FF)
+            halfWidthPx = (radius * 0.042f).coerceAtLeast(1.1f),
+            brushColors = listOf(Color(0xFF38BDF8), Color(0xFFCCFBFF), Color(0xFF00F0FF))
         )
 
-        // Second hand (glowing neon magenta/crimson)
-        drawHand(
-            degreesFromTop = secExact * 6f,
-            lengthFactor = 0.78f,
-            tailFactor = 0.22f,
-            strokePx = (radius * 0.038f).coerceAtLeast(1.1f),
-            color = Color(0xFFFF2E88)
+        // Second hand (glowing neon magenta sweep needle)
+        val secRad = (secExact * 6f - 90f) * (PI / 180.0)
+        val secCos = cos(secRad).toFloat()
+        val secSin = sin(secRad).toFloat()
+        val secTip = Offset(cx + secCos * (dialRadius * 0.80f), cy + secSin * (dialRadius * 0.80f))
+        val secTail = Offset(cx - secCos * (dialRadius * 0.24f), cy - secSin * (dialRadius * 0.24f))
+        drawLine(
+            color = Color(0xFFFF2E88),
+            start = secTail,
+            end = secTip,
+            strokeWidth = (radius * 0.032f).coerceAtLeast(1.0f),
+            cap = StrokeCap.Round
         )
 
         // 8. 3D Center Crown Cap
@@ -278,8 +336,8 @@ fun XfloxAnalogWatch3D(
         drawCircle(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    Color(0x38FFFFFF),
-                    Color(0x10FFFFFF),
+                    Color(0x3EFFFFFF),
+                    Color(0x12FFFFFF),
                     Color.Transparent
                 ),
                 start = Offset(cx - dialRadius, cy - dialRadius),

@@ -348,7 +348,7 @@ private fun LegacyAdminControlCenterUnused(
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
     val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
     val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
-    val followerCountUpdatingUids by viewModel.followerCountUpdatingUids.collectAsStateWithLifecycle()
+    val floxerCountUpdatingUids by viewModel.floxerCountUpdatingUids.collectAsStateWithLifecycle()
     val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
     val threads by viewModel.allSupportThreads.collectAsStateWithLifecycle()
     val tickets by viewModel.allAdminTickets.collectAsStateWithLifecycle()
@@ -359,7 +359,7 @@ private fun LegacyAdminControlCenterUnused(
     var search by remember { mutableStateOf("") }
     var activeReplyThreadUid by remember { mutableStateOf<String?>(null) }
     var activeReplyTitle by remember { mutableStateOf<String?>(null) }
-    var editingFollowersUser by remember { mutableStateOf<UserProfile?>(null) }
+    var editingFloxersUser by remember { mutableStateOf<UserProfile?>(null) }
     var showPublishAppDialog by remember { mutableStateOf(false) }
     val isStrictStoreAdmin = remember(viewModel) { viewModel.isStrictStoreAdmin() }
 
@@ -388,7 +388,7 @@ private fun LegacyAdminControlCenterUnused(
     val rankedActivityUsers = remember(allUsers, adminSnapshot.userActivity) {
         allUsers.sortedByDescending { u ->
             val act = adminSnapshot.userActivity[u.uid]
-            (act?.sentMessagesCount ?: 0) * 2 + (act?.followersCount ?: 0) + (act?.blockedUsersCount ?: 0)
+            (act?.sentMessagesCount ?: 0) * 2 + (act?.floxersCount ?: 0) + (act?.blockedUsersCount ?: 0)
         }
     }
 
@@ -812,8 +812,8 @@ private fun LegacyAdminControlCenterUnused(
                                             }
                                         }
 
-                                        val realFollowers = activity?.followersCount ?: 0
-                                        val totalFollowers = (user.followersCount + realFollowers).coerceAtLeast(0L)
+                                        val realFloxers = activity?.floxersCount ?: 0
+                                        val totalFloxers = (user.floxersCount + realFloxers).coerceAtLeast(0L)
                                         // Per-user real-time activity summary
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -826,14 +826,14 @@ private fun LegacyAdminControlCenterUnused(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             AdminMiniStatPill(
-                                                label = "Followers",
-                                                value = formatCompactCount(totalFollowers),
+                                                label = "Floxers",
+                                                value = formatCompactCount(totalFloxers),
                                                 accent = NeonCyan,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             AdminMiniStatPill(
-                                                label = "Following",
-                                                value = (activity?.followingCount ?: 0).toString(),
+                                                label = "Floxing",
+                                                value = (activity?.floxingCount ?: 0).toString(),
                                                 accent = NeonGold,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -845,9 +845,9 @@ private fun LegacyAdminControlCenterUnused(
                                             )
                                         }
 
-                                        if (user.followersCount > 0L) {
+                                        if (user.floxersCount > 0L) {
                                             Text(
-                                                text = "Base boost: ${formatCompactCount(user.followersCount)} + $realFollowers real = ${formatCompactCount(totalFollowers)} shown",
+                                                text = "Base boost: ${formatCompactCount(user.floxersCount)} + $realFloxers real = ${formatCompactCount(totalFloxers)} shown",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = NeonGold
                                             )
@@ -912,17 +912,17 @@ private fun LegacyAdminControlCenterUnused(
                                             }
 
                                             OutlinedButton(
-                                                onClick = { editingFollowersUser = user },
+                                                onClick = { editingFloxersUser = user },
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
-                                                    .testTag("admin_edit_followers_${user.uid}"),
+                                                    .testTag("admin_edit_floxers_${user.uid}"),
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.7f))
                                             ) {
                                                 Icon(Icons.Rounded.Edit, contentDescription = null, tint = NeonGold, modifier = Modifier.size(16.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Followers", color = NeonGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Floxers", color = NeonGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
 
                                             OutlinedButton(
@@ -1048,14 +1048,14 @@ private fun LegacyAdminControlCenterUnused(
                                             modifier = Modifier.weight(1f)
                                         )
                                         AdminMiniStatPill(
-                                            label = "Followers",
-                                            value = formatCompactCount((user.followersCount + (act?.followersCount ?: 0)).coerceAtLeast(0L)),
+                                            label = "Floxers",
+                                            value = formatCompactCount((user.floxersCount + (act?.floxersCount ?: 0)).coerceAtLeast(0L)),
                                             accent = NeonMint,
                                             modifier = Modifier.weight(1f)
                                         )
                                         AdminMiniStatPill(
-                                            label = "Following",
-                                            value = (act?.followingCount ?: 0).toString(),
+                                            label = "Floxing",
+                                            value = (act?.floxingCount ?: 0).toString(),
                                             accent = NeonGold,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -1772,22 +1772,22 @@ private fun LegacyAdminControlCenterUnused(
         )
     }
 
-    val editTarget = editingFollowersUser
+    val editTarget = editingFloxersUser
     if (editTarget != null) {
-        val realFollows = adminSnapshot.userActivity[editTarget.uid]?.followersCount ?: 0
-        val isSavingCount = editTarget.uid in followerCountUpdatingUids
-        var countInput by remember(editTarget.uid, editTarget.followersCount) {
-            mutableStateOf(editTarget.followersCount.toString())
+        val realFollows = adminSnapshot.userActivity[editTarget.uid]?.floxersCount ?: 0
+        val isSavingCount = editTarget.uid in floxerCountUpdatingUids
+        var countInput by remember(editTarget.uid, editTarget.floxersCount) {
+            mutableStateOf(editTarget.floxersCount.toString())
         }
         val parsedCount = countInput.trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
         val combinedTotal = (parsedCount + realFollows).coerceAtLeast(0L)
 
         AlertDialog(
-            onDismissRequest = { if (!isSavingCount) editingFollowersUser = null },
+            onDismissRequest = { if (!isSavingCount) editingFloxersUser = null },
             containerColor = GlassSurfaceElevated,
             title = {
                 Text(
-                    text = "Edit Followers Count",
+                    text = "Edit Floxers Count",
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -1800,7 +1800,7 @@ private fun LegacyAdminControlCenterUnused(
                         color = NeonCyan
                     )
                     Text(
-                        text = "Supabase profiles.followers_count + $realFollows real follows = ${formatCompactCount(combinedTotal)} displayed",
+                        text = "Supabase profiles.floxers_count + $realFollows real follows = ${formatCompactCount(combinedTotal)} displayed",
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonGold
                     )
@@ -1809,13 +1809,13 @@ private fun LegacyAdminControlCenterUnused(
                         onValueChange = { raw ->
                             countInput = raw.filter { it.isDigit() }.take(12)
                         },
-                        label = { Text("Base followers_count") },
+                        label = { Text("Base floxers_count") },
                         singleLine = true,
                         enabled = !isSavingCount,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("admin_followers_count_input"),
+                            .testTag("admin_floxers_count_input"),
                         shape = RoundedCornerShape(14.dp),
                         colors = dialogFieldColors()
                     )
@@ -1845,12 +1845,12 @@ private fun LegacyAdminControlCenterUnused(
                 Button(
                     enabled = !isSavingCount,
                     onClick = {
-                        viewModel.adminUpdateFollowersCount(editTarget.uid, parsedCount)
-                        editingFollowersUser = null
+                        viewModel.adminUpdateFloxersCount(editTarget.uid, parsedCount)
+                        editingFloxersUser = null
                     },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("admin_save_followers_count_button"),
+                        .testTag("admin_save_floxers_count_button"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = NeonGold)
                 ) {
@@ -1864,7 +1864,7 @@ private fun LegacyAdminControlCenterUnused(
             dismissButton = {
                 TextButton(
                     enabled = !isSavingCount,
-                    onClick = { editingFollowersUser = null },
+                    onClick = { editingFloxersUser = null },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Cancel", color = TextSecondary)

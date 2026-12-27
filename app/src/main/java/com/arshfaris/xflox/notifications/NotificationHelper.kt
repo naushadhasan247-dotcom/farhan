@@ -368,6 +368,68 @@ object NotificationHelper {
         }
     }
 
+    fun looksLikeRawUidOrHex(raw: String?, actorUid: String = ""): Boolean {
+        val clean = raw?.trim()?.removePrefix("@").orEmpty()
+        if (clean.isBlank()) return true
+        val cleanUid = actorUid.trim()
+        if (cleanUid.isNotBlank() && (
+                clean.equals(cleanUid, ignoreCase = true) ||
+                    (cleanUid.length >= 8 && clean.equals(cleanUid.take(8), ignoreCase = true))
+                )
+        ) {
+            return true
+        }
+        // Standard 8+ char hex IDs (e.g. b31b9ba8), UUIDs, or Firebase-style 28-char tokens
+        if (clean.matches(Regex("^[0-9a-fA-F]{8,}$"))) return true
+        if (clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F-]{8,}$"))) return true
+        if (clean.length >= 24 && clean.none { it == ' ' || it == '.' || it == '_' }) return true
+        if (clean.startsWith("user_", ignoreCase = true) && clean.length >= 11) return true
+        return false
+    }
+
+    fun preferredActorLabel(
+        actorUid: String,
+        actorName: String,
+        actorHandle: String = ""
+    ): String {
+        val cleanHandle = actorHandle.trim().removePrefix("@")
+        if (cleanHandle.isNotBlank() && !looksLikeRawUidOrHex(cleanHandle, actorUid)) {
+            return "@$cleanHandle"
+        }
+        val cleanName = actorName.trim()
+        if (cleanName.isNotBlank() && !looksLikeRawUidOrHex(cleanName, actorUid)) {
+            return cleanName
+        }
+        return "X Flox Creator"
+    }
+
+    fun sanitizeFollowNotificationTitle(
+        rawTitle: String,
+        actorUid: String,
+        actorName: String,
+        actorHandle: String,
+        type: String
+    ): String {
+        val preferred = preferredActorLabel(actorUid, actorName, actorHandle)
+        val trimmed = rawTitle.trim()
+        if (trimmed.isBlank()) {
+            return if (type == "follow_back") "$preferred Floxed you back! ⚡" else "$preferred Floxed you!"
+        }
+        val firstToken = trimmed.substringBefore(" ").removePrefix("@")
+        val uidPrefix = actorUid.trim().take(8)
+        val containsRawId = looksLikeRawUidOrHex(firstToken, actorUid) ||
+            (uidPrefix.length >= 6 && trimmed.contains(uidPrefix, ignoreCase = true))
+        return if (containsRawId) {
+            if (type == "follow_back") "$preferred Floxed you back! ⚡" else "$preferred Floxed you!"
+        } else if (actorHandle.trim().removePrefix("@").let { it.isNotBlank() && !looksLikeRawUidOrHex(it, actorUid) } &&
+            !trimmed.startsWith("@")
+        ) {
+            if (type == "follow_back") "$preferred Floxed you back! ⚡" else "$preferred Floxed you!"
+        } else {
+            trimmed
+        }
+    }
+
     fun showFollowNotification(
         context: Context,
         actorUid: String,
@@ -377,10 +439,10 @@ object NotificationHelper {
     ) {
         ensureChannels(context)
         val redactForOwner = isOwnerNotificationPrivacyActive(context)
-        val displayName = actorName.trim().ifBlank {
-            actorHandle.trim().ifBlank { "Someone" }
-        }
+        val primaryActor = preferredActorLabel(actorUid, actorName, actorHandle)
         val cleanHandle = actorHandle.trim().removePrefix("@")
+            .takeIf { it.isNotBlank() && !looksLikeRawUidOrHex(it, actorUid) }
+            .orEmpty()
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -403,8 +465,8 @@ object NotificationHelper {
 
         val title = when {
             redactForOwner -> "X Flox"
-            isFollowBack -> "$displayName Floxed you back! ⚡"
-            else -> "$displayName Floxed you!"
+            isFollowBack -> "$primaryActor Floxed you back! ⚡"
+            else -> "$primaryActor Floxed you!"
         }
         val body = when {
             redactForOwner -> "New Flox alert • Owner check required"
@@ -445,10 +507,10 @@ object NotificationHelper {
     ) {
         ensureChannels(context)
         val redactForOwner = isOwnerNotificationPrivacyActive(context)
-        val displayName = actorName.trim().ifBlank {
-            actorHandle.trim().ifBlank { "Someone" }
-        }
+        val primaryActor = preferredActorLabel(actorUid, actorName, actorHandle)
         val cleanHandle = actorHandle.trim().removePrefix("@")
+            .takeIf { it.isNotBlank() && !looksLikeRawUidOrHex(it, actorUid) }
+            .orEmpty()
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -466,7 +528,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (redactForOwner) "X Flox" else "$displayName said Hi! 👋"
+        val title = if (redactForOwner) "X Flox" else "$primaryActor said Hi! 👋"
         val body = when {
             redactForOwner -> "New wave alert • Owner check required"
             cleanHandle.isNotBlank() -> "@$cleanHandle waved at you — Flox Back to start chatting!"

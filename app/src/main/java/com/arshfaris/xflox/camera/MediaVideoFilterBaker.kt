@@ -30,6 +30,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import com.arshfaris.xflox.model.ArFaceFilter
 import com.arshfaris.xflox.model.CameraFilterPreset
+import com.arshfaris.xflox.model.SnapseedAdjustments
 import com.arshfaris.xflox.model.drawFilterAtmosphereOnCanvas
 import com.arshfaris.xflox.model.loadOrientedBitmap
 import kotlinx.coroutines.Dispatchers
@@ -61,12 +62,15 @@ object MediaVideoFilterBaker {
         intensity: Float,
         arFilter: ArFaceFilter,
         faceArEngine: FaceArEngine,
-        fallbackFaces: List<TrackedFaceState> = emptyList()
+        fallbackFaces: List<TrackedFaceState> = emptyList(),
+        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments()
     ): Uri = withContext(Dispatchers.Default) {
         val alphaScale = intensity.coerceIn(0f, 1f)
-        val hasColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasPresetColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasSnapseed = !snapseedAdjustments.isDefault
+        val hasColor = hasPresetColor || snapseedAdjustments.hasColorMatrixAdjustments
         val hasAr = arFilter != ArFaceFilter.NONE
-        if (!hasColor && !hasAr) return@withContext sourceUri
+        if (!hasColor && !hasSnapseed && !hasAr) return@withContext sourceUri
 
         val decoded = loadOrientedBitmap(context, sourceUri) ?: return@withContext sourceUri
         val maxDim = 1600
@@ -103,14 +107,29 @@ object MediaVideoFilterBaker {
         val canvas = Canvas(output)
         val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             if (hasColor) {
-                colorFilter = ColorMatrixColorFilter(preset.scaledMatrixValues(alphaScale))
+                colorFilter = ColorMatrixColorFilter(
+                    snapseedAdjustments.combineWithPreset(preset, alphaScale)
+                )
             }
         }
         canvas.drawBitmap(working, 0f, 0f, basePaint)
 
-        // Subtle skin softening / bloom pass for Paris, Sparkle Glam, Butterfly Crown & Anime Face
+        // Snapseed Structure / micro-contrast pass
+        if (abs(snapseedAdjustments.structure) >= 0.03f) {
+            val structured = SnapseedAdjustments.applyStructureToBitmap(
+                source = output,
+                structure = snapseedAdjustments.structure
+            )
+            if (structured !== output) {
+                canvas.drawBitmap(structured, 0f, 0f, null)
+                structured.recycle()
+            }
+        }
+
+        // Subtle skin softening / bloom pass for Paris, Sparkle Glam, Butterfly Crown, 24K Gold & Anime Face
         val softSkinStrength = when {
-            hasColor && preset.isSoftSkin -> alphaScale * 0.20f
+            hasPresetColor && preset.isSoftSkin -> alphaScale * 0.20f
+            arFilter == ArFaceFilter.GOLD_BEAUTY_24K -> 0.16f
             arFilter == ArFaceFilter.SPARKLE_GLAM -> 0.16f
             arFilter == ArFaceFilter.BUTTERFLY_CROWN -> 0.12f
             arFilter == ArFaceFilter.ANIME_FACE -> 0.14f
@@ -133,7 +152,7 @@ object MediaVideoFilterBaker {
             working.recycle()
         }
 
-        // 3. Draw AR overlays (all live Snapchat-style AR lenses including Butterfly Crown, Anime, Devil Horns, Flower Crown, Thug Life)
+        // 3. Draw AR overlays (all live Snapchat-style AR lenses including Butterfly Crown, Anime, Devil Horns, Flower Crown, Thug Life, 24K Gold)
         if (hasAr && faces.isNotEmpty()) {
             ArFaceCanvasRenderer.drawArEffectsOnCanvas(
                 canvas = canvas,
@@ -147,13 +166,23 @@ object MediaVideoFilterBaker {
         }
 
         // 4. Draw atmospheric grading finish (bloom, light leaks, VHS grain, vignette)
-        if (hasColor) {
+        if (hasPresetColor) {
             drawFilterAtmosphereOnCanvas(
                 canvas = canvas,
                 width = targetW,
                 height = targetH,
                 preset = preset,
                 intensity = alphaScale
+            )
+        }
+
+        // 5. Snapseed Vignette pass
+        if (abs(snapseedAdjustments.vignette) >= 0.02f) {
+            SnapseedAdjustments.drawVignetteAndStructureOverlay(
+                canvas = canvas,
+                width = targetW,
+                height = targetH,
+                adjustments = snapseedAdjustments
             )
         }
 
@@ -182,12 +211,15 @@ object MediaVideoFilterBaker {
         intensity: Float,
         arFilter: ArFaceFilter,
         faceArEngine: FaceArEngine,
-        fallbackFaces: List<TrackedFaceState> = emptyList()
+        fallbackFaces: List<TrackedFaceState> = emptyList(),
+        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments()
     ): Pair<Uri, Boolean> {
         val alphaScale = intensity.coerceIn(0f, 1f)
-        val hasColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasPresetColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasColor = hasPresetColor || snapseedAdjustments.hasColorMatrixAdjustments
+        val hasSnapseedVignette = abs(snapseedAdjustments.vignette) >= 0.02f
         val hasAr = arFilter != ArFaceFilter.NONE
-        if (!hasColor && !hasAr) return sourceUri to false
+        if (!hasColor && !hasSnapseedVignette && !hasAr) return sourceUri to false
 
         val timelineData = withContext(Dispatchers.Default) {
             probeVideoDimensionsAndFaces(
@@ -204,10 +236,10 @@ object MediaVideoFilterBaker {
 
         val effects = buildList<Effect> {
             if (hasColor) {
-                val glMatrix = preset.toOpenGl4x4Matrix(alphaScale)
+                val glMatrix = snapseedAdjustments.toOpenGl4x4Matrix(preset, alphaScale)
                 add(RgbMatrix { _, _ -> glMatrix })
             }
-            val needsOverlay = hasAr || (hasColor && (
+            val needsOverlay = hasAr || hasSnapseedVignette || (hasPresetColor && (
                 preset.overlayAlpha > 0f ||
                     preset.bloomAlpha > 0f ||
                     preset.leakAlpha > 0f ||
@@ -228,10 +260,11 @@ object MediaVideoFilterBaker {
                     height = overlayH,
                     preset = preset,
                     intensity = alphaScale,
-                    hasColor = hasColor,
+                    hasColor = hasPresetColor,
                     arFilter = arFilter,
                     faceSnapshots = faceTrack,
-                    fallbackFaces = fallbackFaces
+                    fallbackFaces = fallbackFaces,
+                    snapseedAdjustments = snapseedAdjustments
                 )
                 add(OverlayEffect(listOf(dynamicOverlay)))
             }
@@ -360,7 +393,8 @@ object MediaVideoFilterBaker {
         private val hasColor: Boolean,
         private val arFilter: ArFaceFilter,
         private val faceSnapshots: List<TimedFaceSnapshot>,
-        private val fallbackFaces: List<TrackedFaceState>
+        private val fallbackFaces: List<TrackedFaceState>,
+        private val snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments()
     ) : BitmapOverlay() {
 
         private val overlayBitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -398,6 +432,15 @@ object MediaVideoFilterBaker {
                     preset = preset,
                     intensity = intensity,
                     seed = ((presentationTimeUs / 33_333L) and 0xFFFFL).toInt()
+                )
+            }
+
+            if (abs(snapseedAdjustments.vignette) >= 0.02f) {
+                SnapseedAdjustments.drawVignetteAndStructureOverlay(
+                    canvas = overlayCanvas,
+                    width = width,
+                    height = height,
+                    adjustments = snapseedAdjustments
                 )
             }
             return overlayBitmap

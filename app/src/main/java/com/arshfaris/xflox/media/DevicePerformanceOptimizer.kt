@@ -48,12 +48,15 @@ object DevicePerformanceOptimizer {
 
     /**
      * Number of reels allowed to preload ahead of the active page.
-     * Kept tight on budget devices or metered 4G/slow networks to prevent OOM and frame drops.
+     * Enforces zero ahead-preloading when Data Saver is enabled to prevent background MB waste;
+     * otherwise stays tight on budget devices or metered 4G/slow networks.
      */
     fun maxPreloadReels(
         deviceTier: DevicePerformanceTier,
-        networkTier: NetworkGenerationTier
+        networkTier: NetworkGenerationTier,
+        manualDataSaver: Boolean = false
     ): Int = when {
+        manualDataSaver -> 0
         deviceTier == DevicePerformanceTier.LOW_BUDGET -> 1
         networkTier == NetworkGenerationTier.OFFLINE -> 1
         networkTier == NetworkGenerationTier.SLOW_CELLULAR -> 1

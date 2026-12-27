@@ -31,7 +31,8 @@ enum class CaptureDestination(val label: String) {
 
 enum class FilterCategory(val label: String) {
     ALL("All"),
-    INSTAGRAM("Instagram"),
+    BEAUTY_GLOW("Beauty & Glow"),
+    NEON_AR("Cyber & AR"),
     CINEMATIC_FX("FX & Viral"),
     AESTHETIC("Aesthetic"),
     VIBRANT("Vibrant"),
@@ -39,7 +40,7 @@ enum class FilterCategory(val label: String) {
 }
 
 /**
- * Curated 25+ Instagram-style aesthetic color LUTs & Pro Cinematic/Viral Reels FX presets
+ * Curated 29 Pro Beauty, Smooth Skin, Cyberpunk Neon, AR Glow, and Cinema LUT presets
  * with real-time intensity (0%..100%), soft skin-glow bloom, light leaks, film grain,
  * VHS 90s scanlines/date stamp, anamorphic lens flare, and beat-reactive glitch RGB split.
  */
@@ -82,151 +83,165 @@ enum class CameraFilterPreset(
     ),
 
     // -------------------------------------------------------------------------
-    // 10 Popular Instagram-Style Filters (Real-Time Color Grading & Beauty)
+    // Pro Beauty, Smooth Skin, Cyberpunk Neon & AR Glow Studio Presets
     // -------------------------------------------------------------------------
 
-    PARIS(
-        displayName = "Paris Glow",
-        category = FilterCategory.INSTAGRAM,
-        // Soft skin retouch + warm pastel rose-cream tone
+    PORCELAIN_BEAUTY(
+        displayName = "Porcelain Beauty",
+        category = FilterCategory.BEAUTY_GLOW,
+        // Airbrushed radiant complexion + luminous rose-pearl highlights
         matrixValues = floatArrayOf(
-            1.14f, 0.06f, 0.03f, 0f, 18f,
-            0.03f, 1.11f, 0.04f, 0f, 16f,
-            0.04f, 0.05f, 1.16f, 0f, 22f,
+            1.14f, 0.06f, 0.04f, 0f, 18f,
+            0.04f, 1.12f, 0.04f, 0f, 16f,
+            0.04f, 0.05f, 1.15f, 0f, 20f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFFFFE4EF),
-        overlayAlpha = 0.10f,
+        overlayAlpha = 0.09f,
         glowAccent = Color(0xFFF9A8D4),
         vignetteAlpha = 0.05f,
-        bloomColor = Color(0xFFFFF1F6),
-        bloomAlpha = 0.26f,
+        bloomColor = Color(0xFFFFF5F8),
+        bloomAlpha = 0.30f,
         isSoftSkin = true,
         previewSwatchTop = Color(0xFFFFF1F6),
         previewSwatchBottom = Color(0xFFF472B6)
     ),
 
-    CLARENDON(
-        displayName = "Clarendon",
-        category = FilterCategory.INSTAGRAM,
-        // Vibrant contrast + crisp cool highlights
+    SILK_SKIN_GLOW(
+        displayName = "Silk Skin",
+        category = FilterCategory.BEAUTY_GLOW,
+        // Warm champagne skin smoothing with studio beauty keylight bloom
         matrixValues = floatArrayOf(
-            1.24f, -0.08f, -0.04f, 0f, -6f,
-            -0.06f, 1.26f, -0.02f, 0f, -2f,
-            -0.04f, 0.04f, 1.36f, 0f, 6f,
+            1.18f, 0.07f, 0.02f, 0f, 16f,
+            0.04f, 1.10f, 0.03f, 0f, 12f,
+            0.01f, 0.03f, 1.04f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFED7AA),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFFDBA74),
+        vignetteAlpha = 0.06f,
+        bloomColor = Color(0xFFFFFBEB),
+        bloomAlpha = 0.28f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFFEF3C7),
+        previewSwatchBottom = Color(0xFFEA580C)
+    ),
+
+    CYBER_NEON_VIOLET(
+        displayName = "Cyber Violet",
+        category = FilterCategory.NEON_AR,
+        // High-voltage magenta/violet night LUT with electric cyan shadows
+        matrixValues = floatArrayOf(
+            1.20f, -0.06f, 0.26f, 0f, -4f,
+            -0.08f, 1.02f, 0.22f, 0f, -2f,
+            0.24f, 0.14f, 1.46f, 0f, 20f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFA855F7),
+        overlayAlpha = 0.11f,
+        glowAccent = Color(0xFFE879F9),
+        vignetteAlpha = 0.24f,
+        leakColor = Color(0xFF22D3EE),
+        leakAlpha = 0.18f,
+        bloomColor = Color(0xFFD946EF),
+        bloomAlpha = 0.20f,
+        hasScanlines = true,
+        previewSwatchTop = Color(0xFFE879F9),
+        previewSwatchBottom = Color(0xFF3B0764)
+    ),
+
+    DIAMOND_AR_HALO(
+        displayName = "Diamond AR",
+        category = FilterCategory.NEON_AR,
+        // Crisp crystalline sapphire highlights + AR halo bloom
+        matrixValues = floatArrayOf(
+            1.08f, 0.04f, 0.14f, 0f, 12f,
+            0.04f, 1.16f, 0.16f, 0f, 14f,
+            0.12f, 0.16f, 1.38f, 0f, 22f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFF38BDF8),
-        overlayAlpha = 0.05f,
-        glowAccent = Color(0xFF38BDF8),
-        vignetteAlpha = 0.14f,
-        previewSwatchTop = Color(0xFF67E8F9),
-        previewSwatchBottom = Color(0xFF1D4ED8)
-    ),
-
-    JUNO(
-        displayName = "Juno",
-        category = FilterCategory.INSTAGRAM,
-        // Warm vibrant colors + punchy reds & yellows
-        matrixValues = floatArrayOf(
-            1.30f, 0.04f, -0.08f, 0f, -4f,
-            0.02f, 1.20f, -0.06f, 0f, -4f,
-            -0.08f, -0.02f, 1.18f, 0f, -6f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFFFB7185),
-        overlayAlpha = 0.05f,
-        glowAccent = Color(0xFFFF5E7E),
-        vignetteAlpha = 0.15f,
-        leakColor = Color(0xFFF59E0B),
-        leakAlpha = 0.10f,
-        previewSwatchTop = Color(0xFFFF8A65),
-        previewSwatchBottom = Color(0xFFBE185D)
-    ),
-
-    LARK(
-        displayName = "Lark",
-        category = FilterCategory.INSTAGRAM,
-        // Bright, airy, desaturated reds + fresh blues & greens
-        matrixValues = floatArrayOf(
-            0.96f, 0.08f, 0.06f, 0f, 16f,
-            0.02f, 1.14f, 0.08f, 0f, 18f,
-            0.04f, 0.12f, 1.22f, 0f, 20f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFFE0F2FE),
-        overlayAlpha = 0.07f,
-        glowAccent = Color(0xFF38BDF8),
-        vignetteAlpha = 0.04f,
-        bloomColor = Color(0xFFF0F9FF),
-        bloomAlpha = 0.18f,
-        previewSwatchTop = Color(0xFFE0F2FE),
-        previewSwatchBottom = Color(0xFF0EA5E9)
-    ),
-
-    GINGHAM(
-        displayName = "Gingham",
-        category = FilterCategory.INSTAGRAM,
-        // Vintage haze + soft warm creamy highlights
-        matrixValues = floatArrayOf(
-            0.98f, 0.10f, 0.06f, 0f, 22f,
-            0.06f, 0.96f, 0.08f, 0f, 20f,
-            0.04f, 0.08f, 0.90f, 0f, 22f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFFFDE68A),
-        overlayAlpha = 0.09f,
-        glowAccent = Color(0xFFFCD34D),
-        vignetteAlpha = 0.12f,
-        bloomColor = Color(0xFFFFFBEB),
-        bloomAlpha = 0.22f,
-        previewSwatchTop = Color(0xFFFEF3C7),
-        previewSwatchBottom = Color(0xFF92400E)
-    ),
-
-    VALENCIA(
-        displayName = "Valencia",
-        category = FilterCategory.INSTAGRAM,
-        // Warm antique exposure + golden tint
-        matrixValues = floatArrayOf(
-            1.18f, 0.08f, 0.02f, 0f, 18f,
-            0.04f, 1.08f, 0.04f, 0f, 12f,
-            -0.02f, 0.04f, 0.88f, 0f, 4f,
-            0f, 0f, 0f, 1f, 0f
-        ),
-        overlayTint = Color(0xFFF59E0B),
         overlayAlpha = 0.08f,
-        glowAccent = Color(0xFFFBBF24),
-        vignetteAlpha = 0.14f,
-        leakColor = Color(0xFFFDE047),
-        leakAlpha = 0.12f,
-        previewSwatchTop = Color(0xFFFDE68A),
-        previewSwatchBottom = Color(0xFFB45309)
+        glowAccent = Color(0xFF7DD3FC),
+        vignetteAlpha = 0.08f,
+        bloomColor = Color(0xFFE0F2FE),
+        bloomAlpha = 0.26f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFE0F2FE),
+        previewSwatchBottom = Color(0xFF0284C7)
     ),
 
-    MOON(
-        displayName = "Moon",
-        category = FilterCategory.INSTAGRAM,
-        // High-contrast artistic monochrome with lifted midtones
+    BLADE_RUNNER_2099(
+        displayName = "Blade 2099",
+        category = FilterCategory.NEON_AR,
+        // Rain-slicked neon amber highlights + deep cyber cyan shadows
         matrixValues = floatArrayOf(
-            0.34f, 0.62f, 0.14f, 0f, 4f,
-            0.34f, 0.62f, 0.14f, 0f, 4f,
-            0.34f, 0.62f, 0.14f, 0f, 6f,
+            1.28f, -0.04f, -0.08f, 0f, 8f,
+            0.04f, 1.06f, 0.10f, 0f, -2f,
+            -0.08f, 0.14f, 1.34f, 0f, 14f,
             0f, 0f, 0f, 1f, 0f
         ),
-        overlayTint = Color(0xFFCBD5E1),
-        overlayAlpha = 0.04f,
-        glowAccent = Color(0xFFE2E8F0),
-        vignetteAlpha = 0.24f,
-        bloomColor = Color(0xFFF8FAFC),
-        bloomAlpha = 0.12f,
-        previewSwatchTop = Color(0xFFE2E8F0),
-        previewSwatchBottom = Color(0xFF0F172A)
+        overlayTint = Color(0xFF0891B2),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFF00F5FF),
+        vignetteAlpha = 0.28f,
+        leakColor = Color(0xFFFF7A18),
+        leakAlpha = 0.22f,
+        hasScanlines = true,
+        hasAnamorphicFlare = true,
+        previewSwatchTop = Color(0xFF00F5FF),
+        previewSwatchBottom = Color(0xFF9A3412)
+    ),
+
+    HOLOGRAM_PRISM(
+        displayName = "Prism AR",
+        category = FilterCategory.NEON_AR,
+        // Holographic chromatic edge split + iridescent AR glow
+        matrixValues = floatArrayOf(
+            1.16f, 0.02f, 0.12f, 0f, 6f,
+            0.02f, 1.18f, 0.10f, 0f, 8f,
+            0.14f, 0.12f, 1.34f, 0f, 16f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF67E8F9),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFF472B6),
+        vignetteAlpha = 0.14f,
+        leakColor = Color(0xFFC084FC),
+        leakAlpha = 0.18f,
+        bloomColor = Color(0xFF38BDF8),
+        bloomAlpha = 0.20f,
+        hasChromaticSplit = true,
+        previewSwatchTop = Color(0xFF67E8F9),
+        previewSwatchBottom = Color(0xFFA855F7)
+    ),
+
+    AURORA_GLOW(
+        displayName = "Aurora Glow",
+        category = FilterCategory.VIBRANT,
+        // Northern-lights emerald + neon violet luminescence
+        matrixValues = floatArrayOf(
+            0.98f, 0.04f, 0.10f, 0f, 4f,
+            0.06f, 1.26f, 0.10f, 0f, 10f,
+            0.10f, 0.14f, 1.28f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF10B981),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFF34D399),
+        vignetteAlpha = 0.10f,
+        leakColor = Color(0xFF8B5CF6),
+        leakAlpha = 0.16f,
+        bloomColor = Color(0xFFA7F3D0),
+        bloomAlpha = 0.18f,
+        previewSwatchTop = Color(0xFF34D399),
+        previewSwatchBottom = Color(0xFF4C1D95)
     ),
 
     AESTHETIC_MOODY(
         displayName = "Aesthetic Moody",
-        category = FilterCategory.INSTAGRAM,
+        category = FilterCategory.AESTHETIC,
         // Dark teal shadows & warm flattering skin tones for Reels
         matrixValues = floatArrayOf(
             1.14f, -0.02f, -0.06f, 0f, -6f,
@@ -247,7 +262,7 @@ enum class CameraFilterPreset(
 
     SOFT_PEACH(
         displayName = "Soft Peach",
-        category = FilterCategory.INSTAGRAM,
+        category = FilterCategory.BEAUTY_GLOW,
         // Dreamy pink/peach beauty glow with smooth skin softening
         matrixValues = floatArrayOf(
             1.18f, 0.08f, 0.02f, 0f, 18f,
@@ -268,7 +283,7 @@ enum class CameraFilterPreset(
 
     RIO_DE_JANEIRO(
         displayName = "Rio de Janeiro",
-        category = FilterCategory.INSTAGRAM,
+        category = FilterCategory.VIBRANT,
         // Tropical saturation + sunny radiant glow
         matrixValues = floatArrayOf(
             1.28f, 0.04f, -0.04f, 0f, 10f,
@@ -618,7 +633,7 @@ enum class CameraFilterPreset(
 
     VELVET_PORTRAIT(
         displayName = "Velvet Portrait",
-        category = FilterCategory.INSTAGRAM,
+        category = FilterCategory.BEAUTY_GLOW,
         matrixValues = floatArrayOf(
             1.14f, 0.06f, 0.02f, 0f, 14f,
             0.03f, 1.07f, 0.03f, 0f, 10f,
@@ -705,7 +720,13 @@ enum class CameraFilterPreset(
             if (clean.isEmpty() || clean.startsWith(BAKED_PREFIX, ignoreCase = true)) {
                 return ORIGINAL
             }
-            if (clean.equals("Paris", ignoreCase = true) || clean.equals("Paris Glow Beauty", ignoreCase = true)) return PARIS
+            if (clean.equals("Paris", ignoreCase = true) || clean.equals("Paris Glow", ignoreCase = true) || clean.equals("Paris Glow Beauty", ignoreCase = true)) return PORCELAIN_BEAUTY
+            if (clean.equals("Clarendon", ignoreCase = true)) return TEAL_ORANGE_CINEMA
+            if (clean.equals("Juno", ignoreCase = true)) return SOLAR_POP
+            if (clean.equals("Lark", ignoreCase = true)) return OSLO
+            if (clean.equals("Gingham", ignoreCase = true)) return VINTAGE_1998
+            if (clean.equals("Valencia", ignoreCase = true)) return GOLDEN_HOUR
+            if (clean.equals("Moon", ignoreCase = true)) return NOIR_PRO
             if (clean.equals("VHS 90s Camcorder", ignoreCase = true) || clean.equals("Vintage 1998 Film", ignoreCase = true)) return VHS_90S_CAMCORDER
             if (clean.equals("Neon Cyberpunk Night", ignoreCase = true) || clean.equals("Cyberpunk Neon 2077", ignoreCase = true)) return NEON_CYBERPUNK_NIGHT
             if (clean.equals("Golden Sunset Cinematic", ignoreCase = true) || clean.equals("Golden Hour Pro", ignoreCase = true)) return GOLDEN_SUNSET_CINEMATIC

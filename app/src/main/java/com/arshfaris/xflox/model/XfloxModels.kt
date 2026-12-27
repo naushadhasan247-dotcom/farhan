@@ -45,7 +45,7 @@ data class UserProfile(
     val accountType: String = "Personal",
     val isSuspended: Boolean = false,
     val isAdmin: Boolean = false,
-    val followersCount: Long = 0L,
+    val floxersCount: Long = 0L,
     val usernameChangeMonth: String = "",
     val usernameChangeCountInMonth: Int = 0,
     val extraUsernameCredits: Int = 0,
@@ -701,7 +701,9 @@ data class UserAppPreferences(
     val wristFlickPrivateRevealEnabled: Boolean = true,
     val ownerGhostModeEnabled: Boolean = false,
     val ownerAdShieldMode: String = "TEST_ADS_ONLY",
-    val ownerCrownLayout: String = "DIAMOND_GOLD"
+    val ownerCrownLayout: String = "DIAMOND_GOLD",
+    val privateAccountEnabled: Boolean = true,
+    val pushEmailSmsNotificationsEnabled: Boolean = true
 )
 
 enum class FollowStatus {
@@ -944,8 +946,8 @@ data class AdminUserActivity(
     val uid: String = "",
     val sentMessagesCount: Int = 0,
     val receivedMessagesCount: Int = 0,
-    val followersCount: Int = 0,
-    val followingCount: Int = 0,
+    val floxersCount: Int = 0,
+    val floxingCount: Int = 0,
     val blockedUsersCount: Int = 0,
     val blockedByCount: Int = 0,
     val lastMessageAt: Long = 0L
@@ -968,9 +970,9 @@ data class UserReport(
 
 enum class XaiModelOption(val displayName: String, val modelId: String, val shortLabel: String) {
     AUTO("Auto (Smart Select)", "auto", "Auto"),
-    HELIUM("Gemini Helium", "gemini-helium", "Helium"),
-    FLASH_3_LIGHTEST("Gemini Flash 3 Lightest", "gemini-2.5-flash-lite", "Flash 3 Lite"),
-    PRO_CORE("Gemini Pro Core", "gemini-2.5-pro", "Pro Core")
+    FLASH_FAST("Gemini 2.5 Flash", "gemini-2.5-flash", "2.5 Flash"),
+    FLASH_2_0("Gemini 2.0 Flash", "gemini-2.0-flash", "2.0 Flash"),
+    PRO_CORE("Gemini 2.5 Pro", "gemini-2.5-pro", "2.5 Pro")
 }
 
 @Keep

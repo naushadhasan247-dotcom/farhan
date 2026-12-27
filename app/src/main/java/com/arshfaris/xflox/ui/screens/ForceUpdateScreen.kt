@@ -282,205 +282,70 @@ fun ForceUpdateGateScreen(
         ) {
             BackHandler(enabled = config.forceUpdate) { }
 
-            val borderBrush = remember {
-                Brush.linearGradient(
-                    colors = listOf(NeonCyan, Color(0xFFA855F7), NeonMagenta, NeonCyan)
-                )
-            }
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.78f))
-                    .safeDrawingPadding()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 380.dp)
+                        .widthIn(max = 340.dp)
                         .testTag("force_update_gate_card"),
-                    cornerRadius = 28.dp,
-                    borderBrush = borderBrush
+                    cornerRadius = 24.dp
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF0A0F1F).copy(alpha = 0.96f),
-                                        Color(0xFF070B14).copy(alpha = 0.98f)
-                                    )
-                                )
-                            )
-                            .padding(horizontal = 28.dp, vertical = 34.dp),
+                            .background(Color(0xFF0D1220))
+                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        // Xflox app icon
-                        Box(
-                            modifier = Modifier
-                                .size(84.dp)
-                                .shadow(
-                                    elevation = 18.dp,
-                                    shape = RoundedCornerShape(22.dp),
-                                    ambientColor = NeonCyan,
-                                    spotColor = NeonMagenta
-                                )
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color(0xFF0D1426)),
-                            contentAlignment = Alignment.Center
+                        Text(
+                            text = "New Version Available",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("force_update_title")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.mipmap.ic_launcher),
-                                contentDescription = "Xflox",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        // Exact minimal title & version label
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "New Update Available",
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 0.2.sp
-                                ),
-                                color = TextPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.testTag("force_update_title")
-                            )
-                            Text(
-                                text = "New Version: v$cleanVersion",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = NeonCyan,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.testTag("force_update_version")
-                            )
-                        }
-
-                        // Download progress bar
-                        val activeDownload = downloadState
-                        AnimatedVisibility(visible = activeDownload is ApkDownloadState.Downloading) {
-                            if (activeDownload is ApkDownloadState.Downloading) {
-                                val pct = if (activeDownload.totalBytes > 0L) {
-                                    (activeDownload.progress * 100f).toInt().coerceIn(0, 100)
-                                } else {
-                                    null
-                                }
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (activeDownload.totalBytes > 0L) {
-                                        LinearProgressIndicator(
-                                            progress = { activeDownload.progress },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(10.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .testTag("force_update_progress_bar"),
-                                            color = NeonCyan,
-                                            trackColor = Color.White.copy(alpha = 0.14f)
-                                        )
-                                    } else {
-                                        LinearProgressIndicator(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(10.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .testTag("force_update_progress_bar"),
-                                            color = NeonCyan,
-                                            trackColor = Color.White.copy(alpha = 0.14f)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = pct?.let { "$it%" } ?: "",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = NeonCyan
-                                        )
-                                        Text(
-                                            text = if (activeDownload.totalBytes > 0L) {
-                                                "${formatMegabytes(activeDownload.downloadedBytes)} / ${formatMegabytes(activeDownload.totalBytes)}"
-                                            } else {
-                                                formatMegabytes(activeDownload.downloadedBytes)
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (activeDownload is ApkDownloadState.Error) {
-                            Text(
-                                text = activeDownload.message,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NeonMagenta,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        val isDownloading = downloadState is ApkDownloadState.Downloading
-
-                        // Single primary CTA button
-                        Button(
-                            enabled = !isCheckingPlayUpdate && !isDownloading,
-                            onClick = { startUpdateNow() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .testTag("force_update_now_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Row(
+                            Button(
+                                onClick = { startUpdateNow() },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("update_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
                             ) {
-                                if (isCheckingPlayUpdate || isDownloading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = when (downloadState) {
-                                            is ApkDownloadState.ReadyToInstall,
-                                            is ApkDownloadState.NeedsInstallPermission -> Icons.Rounded.InstallMobile
-                                            else -> Icons.Rounded.Download
-                                        },
-                                        contentDescription = null,
-                                        tint = Color.White
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Update Now",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp
-                                )
+                                Text("Update", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    val readyFile = pendingApkFile?.takeIf { it.exists() }
+                                    if (readyFile != null) {
+                                        AutoUpdateManager.launchApkInstaller(context, readyFile)
+                                    } else {
+                                        startUpdateNow()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("install_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta)
+                            ) {
+                                Text("Install", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

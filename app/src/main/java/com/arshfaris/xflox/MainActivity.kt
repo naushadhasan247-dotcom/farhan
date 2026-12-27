@@ -396,6 +396,7 @@ fun XfloxAppRoot(
     val supabaseSessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
     val rootPrefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     var supabaseSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var isRestoringSession by remember { mutableStateOf(true) }
     var savedAccounts by remember { mutableStateOf<List<SavedAccountEntry>>(emptyList()) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var isAddingExtraAccount by remember { mutableStateOf(false) }
@@ -497,26 +498,36 @@ fun XfloxAppRoot(
         }
     }
 
-    // Restore persisted encrypted Supabase session & saved accounts on cold start, refresh if near expiry, and enforce ban lockout
+    // Restore persisted encrypted Supabase session immediately on cold start so reopening app enters Home directly,
+    // then refresh expired tokens and enforce ban checks asynchronously without flashing AuthScreen.
     LaunchedEffect(Unit) {
-        try {
+        val restored = try {
             savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
-            val restored = supabaseSessionStore.loadSession() ?: return@LaunchedEffect
+            val local = runCatching { supabaseSessionStore.loadSession() }.getOrNull()
+            if (local != null) {
+                supabaseSession = local
+            }
+            local
+        } finally {
+            isRestoringSession = false
+        } ?: return@LaunchedEffect
+
+        try {
             val authService = SupabaseAuthService()
             val resolved = if (restored.isExpiredOrNearExpiry() && restored.refreshToken.isNotBlank()) {
-                try {
+                runCatching {
                     authService.refreshSession(restored.refreshToken).getOrElse { restored }
-                } catch (_: Throwable) {
-                    restored
-                }
+                }.getOrElse { restored }
             } else {
                 restored
             }
-            val banned = authService.isUserBanned(
-                userId = resolved.userId,
-                accessToken = resolved.accessToken,
-                email = resolved.email
-            )
+            val banned = runCatching {
+                authService.isUserBanned(
+                    userId = resolved.userId,
+                    accessToken = resolved.accessToken,
+                    email = resolved.email
+                )
+            }.getOrDefault(false)
             if (banned) {
                 runCatching { supabaseSessionStore.removeSavedAccount(resolved.userId) }
                 runCatching { authService.signOut(resolved.accessToken) }
@@ -527,13 +538,12 @@ fun XfloxAppRoot(
             }
             if (resolved != restored) {
                 runCatching { supabaseSessionStore.saveSession(resolved) }
+                supabaseSession = resolved
             }
             if (!resolved.hasExplicitUsername) {
                 finalizeSignedInRootSession(resolved, requireOnboardingCheck = true)
-            } else {
-                supabaseSession = resolved
             }
-            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
+            savedAccounts = runCatching { supabaseSessionStore.loadSavedAccounts() }.getOrDefault(savedAccounts)
         } catch (_: Throwable) {
         }
     }
@@ -551,7 +561,9 @@ fun XfloxAppRoot(
     var showSplash by remember { mutableStateOf(true) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (mustForceUpdate && sbSession == null) {
+        if (isRestoringSession) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (mustForceUpdate && sbSession == null) {
             // Render Login screen underneath the non-dismissible Force Update popup
             AuthScreen(
                 onGoogleAuthSuccess = { },
@@ -832,7 +844,7 @@ fun XfloxAppRoot(
         }
 
         AnimatedVisibility(
-            visible = showSplash,
+            visible = showSplash || isRestoringSession,
             enter = fadeIn(animationSpec = tween(180)),
             exit = fadeOut(animationSpec = tween(420))
         ) {

@@ -163,13 +163,13 @@ fun HomeScreen(
     val context = LocalContext.current
     val currentUser by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val allUsers by viewModel.users.collectAsStateWithLifecycle()
-    val followers by viewModel.followers.collectAsStateWithLifecycle()
-    val following by viewModel.following.collectAsStateWithLifecycle()
+    val floxers by viewModel.floxers.collectAsStateWithLifecycle()
+    val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val missedCalls by viewModel.missedCalls.collectAsStateWithLifecycle()
     val socialNotifications by viewModel.socialNotifications.collectAsStateWithLifecycle()
-    val followerCountsMap by viewModel.userFollowerCounts.collectAsStateWithLifecycle()
+    val floxerCountsMap by viewModel.userFloxerCounts.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
     val savedItems by viewModel.savedItems.collectAsStateWithLifecycle()
@@ -247,7 +247,7 @@ fun HomeScreen(
     val unreadFollowNotifs = remember(socialNotifications) { socialNotifications.count { !it.isRead } }
     val notificationBadgeCount = missedCalls.size + unreadFollowNotifs
     val connectedCount = allUsers.count { !it.isSuspended }.coerceAtLeast(if (currentUser.uid.isNotBlank()) 1 else 0)
-    val mutualCount = remember(followers, following) { followers.intersect(following).size }
+    val mutualCount = remember(floxers, floxing) { floxers.intersect(floxing).size }
 
     Box(
         modifier = Modifier
@@ -293,25 +293,23 @@ fun HomeScreen(
             )
         }
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .widthIn(max = 600.dp)
-                .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .align(Alignment.TopCenter)
         ) {
-            // 1. HEADER: Electric Neon "XFlox" Logo | Search, Notifications & Online-Ring Avatar
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // 1. FIXED PINNED HEADER: Electric Neon "X FLOX" Logo + Live 3D Watch | Music, Search, Notifications & Avatar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("home_fixed_header"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                     Row(
                         modifier = Modifier.padding(start = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -509,11 +507,17 @@ fun HomeScreen(
                                 )
                             }
                         }
-                    }
                 }
             }
 
-            // Subtle Founder Online Pulse Pill
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 128.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Subtle Founder Online Pulse Pill
             val activeFounder = founderProfile
             if (activeFounder != null && activeFounder.isOnline && activeFounder.uid != currentUser.uid) {
                 item(key = "home_founder_online_pill") {
@@ -949,19 +953,19 @@ fun HomeScreen(
                 }
                 items(otherUsers, key = { it.uid }) { user ->
                     val status = when {
-                        user.uid in following && user.uid in followers -> FollowStatus.MUTUAL
-                        user.uid in following -> FollowStatus.FOLLOWING
-                        user.uid in followers -> FollowStatus.FOLLOW_BACK
+                        user.uid in floxing && user.uid in floxers -> FollowStatus.MUTUAL
+                        user.uid in floxing -> FollowStatus.FOLLOWING
+                        user.uid in floxers -> FollowStatus.FOLLOW_BACK
                         else -> FollowStatus.NONE
                     }
-                    val totalFollowers = viewModel.totalFollowersFor(
+                    val totalFloxers = viewModel.totalFloxersFor(
                         user = user,
-                        followerCountsMap = followerCountsMap
+                        floxerCountsMap = floxerCountsMap
                     )
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         UserConnectionCard(
                             user = user,
-                            totalFollowers = totalFollowers,
+                            totalFloxers = totalFloxers,
                             followStatus = status,
                             onFollowToggle = {
                                 if (status == FollowStatus.FOLLOWING || status == FollowStatus.MUTUAL) {
@@ -975,6 +979,7 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -1039,7 +1044,7 @@ fun HomeScreen(
             title = { Text("Notifications", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (missedCalls.isEmpty() && socialNotifications.isEmpty() && followers.isEmpty()) {
+                    if (missedCalls.isEmpty() && socialNotifications.isEmpty() && floxers.isEmpty()) {
                         Text(
                             text = "No new alerts",
                             color = TextSecondary,
@@ -1048,8 +1053,26 @@ fun HomeScreen(
                     } else {
                         // Real-time Follow & Follow-Back notifications from Supabase
                         socialNotifications.take(8).forEach { notif ->
-                            val isFollowingActor = notif.actorUid in following
-                            val isMutual = isFollowingActor && notif.actorUid in followers
+                            val isFloxingActor = notif.actorUid in floxing
+                            val isMutual = isFloxingActor && notif.actorUid in floxers
+                            val actorProfile = allUsers.firstOrNull {
+                                it.uid == notif.actorUid || it.supabaseUserId == notif.actorUid
+                            }
+                            val resolvedName = notif.actorName.ifBlank { actorProfile?.displayName.orEmpty() }
+                            val resolvedHandle = notif.actorHandle.ifBlank { actorProfile?.handle.orEmpty() }
+                            val resolvedPhoto = notif.actorPhotoUrl.ifBlank { actorProfile?.photoUrl.orEmpty() }
+                            val preferredActor = com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
+                                actorUid = notif.actorUid,
+                                actorName = resolvedName,
+                                actorHandle = resolvedHandle
+                            )
+                            val displayTitle = com.arshfaris.xflox.notifications.NotificationHelper.sanitizeFollowNotificationTitle(
+                                rawTitle = notif.title,
+                                actorUid = notif.actorUid,
+                                actorName = resolvedName,
+                                actorHandle = resolvedHandle,
+                                type = notif.type
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1067,20 +1090,23 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 UserAvatar(
-                                    photoUrl = notif.actorPhotoUrl,
-                                    displayName = notif.actorName.ifBlank { "User" },
+                                    photoUrl = resolvedPhoto,
+                                    displayName = preferredActor.removePrefix("@"),
                                     size = 36.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = notif.title.ifBlank { "${notif.actorName} followed you" },
+                                        text = displayTitle,
                                         color = TextPrimary,
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 2
                                     )
-                                    if (notif.body.isNotBlank()) {
+                                    val subBody = notif.body.takeUnless {
+                                        com.arshfaris.xflox.notifications.NotificationHelper.looksLikeRawUidOrHex(it, notif.actorUid)
+                                    }.orEmpty()
+                                    if (subBody.isNotBlank()) {
                                         Text(
-                                            text = notif.body,
+                                            text = subBody,
                                             color = if (notif.type == "follow_back") CyberCyan else TextSecondary,
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1
@@ -1101,10 +1127,10 @@ fun HomeScreen(
                                         Text(
                                             text = when {
                                                 isMutual -> "Chat"
-                                                isFollowingActor -> "Following"
+                                                isFloxingActor -> "Floxing"
                                                 else -> "Follow Back"
                                             },
-                                            color = if (isFollowingActor) TextSecondary else CyberCyan,
+                                            color = if (isFloxingActor) TextSecondary else CyberCyan,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1112,11 +1138,16 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        // Fallback list of recent followers if notifications table hasn't synced yet
-                        if (socialNotifications.isEmpty() && followers.isNotEmpty()) {
-                            followers.take(5).forEach { fUid ->
-                                val fUser = allUsers.firstOrNull { it.uid == fUid } ?: return@forEach
-                                val isMutual = fUid in following
+                        // Fallback list of recent floxers if notifications table hasn't synced yet
+                        if (socialNotifications.isEmpty() && floxers.isNotEmpty()) {
+                            floxers.take(5).forEach { fUid ->
+                                val fUser = allUsers.firstOrNull { it.uid == fUid || it.supabaseUserId == fUid } ?: return@forEach
+                                val isMutual = fUid in floxing
+                                val fLabel = com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
+                                    actorUid = fUid,
+                                    actorName = fUser.displayName,
+                                    actorHandle = fUser.handle
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1132,17 +1163,17 @@ fun HomeScreen(
                                 ) {
                                     UserAvatar(
                                         photoUrl = fUser.photoUrl,
-                                        displayName = fUser.displayName,
+                                        displayName = fLabel.removePrefix("@"),
                                         size = 34.dp
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = fUser.displayName.ifBlank { fUser.handle },
+                                            text = fLabel,
                                             color = TextPrimary,
                                             style = MaterialTheme.typography.labelLarge
                                         )
                                         Text(
-                                            text = if (isMutual) "Mutual friend" else "Follows you",
+                                            text = if (isMutual) "Mutual Flox ⚡" else "Floxed you",
                                             color = if (isMutual) CyberCyan else TextSecondary,
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -1168,6 +1199,14 @@ fun HomeScreen(
                             }
                         }
                         missedCalls.take(5).forEach { call ->
+                            val callerProfile = allUsers.firstOrNull {
+                                it.uid == call.callerUid || it.supabaseUserId == call.callerUid
+                            }
+                            val callerLabel = com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
+                                actorUid = call.callerUid,
+                                actorName = call.callerName.ifBlank { callerProfile?.displayName.orEmpty() },
+                                actorHandle = callerProfile?.handle.orEmpty()
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1182,13 +1221,13 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 UserAvatar(
-                                    photoUrl = call.callerPhotoUrl,
-                                    displayName = call.callerName,
+                                    photoUrl = call.callerPhotoUrl.ifBlank { callerProfile?.photoUrl.orEmpty() },
+                                    displayName = callerLabel.removePrefix("@"),
                                     size = 34.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = call.callerName.ifBlank { "X Flox Caller" },
+                                        text = callerLabel,
                                         color = TextPrimary,
                                         style = MaterialTheme.typography.labelLarge
                                     )
@@ -1200,14 +1239,14 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        val myTotalFollowers = viewModel.totalFollowersFor(
+                        val myTotalFloxers = viewModel.totalFloxersFor(
                             user = currentUser,
-                            realFollowersOverride = followers.size,
-                            followerCountsMap = followerCountsMap
+                            realFloxersOverride = floxers.size,
+                            floxerCountsMap = floxerCountsMap
                         )
-                        if (myTotalFollowers > 0L || followers.isNotEmpty()) {
+                        if (myTotalFloxers > 0L || floxers.isNotEmpty()) {
                             Text(
-                                text = "${com.arshfaris.xflox.model.formatCompactCount(myTotalFollowers)} total follower${if (myTotalFollowers > 1L) "s" else ""} • ${following.size} following • $mutualCount mutual",
+                                text = "${com.arshfaris.xflox.model.formatCompactCount(myTotalFloxers)} total floxer${if (myTotalFloxers > 1L) "s" else ""} • ${floxing.size} floxing • $mutualCount mutual",
                                 color = CyberCyan,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -2417,7 +2456,7 @@ private fun LiveMatrixWaveModule(
 @Composable
 private fun UserConnectionCard(
     user: UserProfile,
-    totalFollowers: Long,
+    totalFloxers: Long,
     followStatus: FollowStatus,
     onFollowToggle: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -2448,7 +2487,7 @@ private fun UserConnectionCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${com.arshfaris.xflox.model.formatCompactCount(totalFollowers)} followers",
+                    text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${com.arshfaris.xflox.model.formatCompactCount(totalFloxers)} floxers",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyberCyan,
                     maxLines = 1,

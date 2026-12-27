@@ -182,5 +182,13 @@ enum class ArFaceFilter(
         accentColor = Color(0xFFE879F9),
         badgeTop = Color(0xFFF5D0FE),
         badgeBottom = Color(0xFF7E22CE)
+    ),
+    GOLD_BEAUTY_24K(
+        displayName = "24K Gold Beauty",
+        shortLabel = "24K Gold",
+        description = "3D sculpted metallic gold cheekbone contour, brow highlights & 24K dust",
+        accentColor = Color(0xFFF5D06F),
+        badgeTop = Color(0xFFFFF3B0),
+        badgeBottom = Color(0xFFA67C23)
     )
 }
