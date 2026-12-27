@@ -189,10 +189,79 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
             echo "Decoding release keystore from GitHub Secrets..."
-            echo "Length: $(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | wc -c)"
-            printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > "$KEYSTORE_PATH"
             EFFECTIVE_STORE_PASSWORD="$STORE_PASSWORD"
             EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+            echo "Length: $(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | wc -c)"
+            TMP_B64="${{ github.workspace }}/app/release.keystore.b64"
+            TMP_KS_TEST="${{ github.workspace }}/app/release.keystore.test"
+            KEYSTORE_TMP="$TMP_KS_TEST" B64_OUT="$TMP_B64" EFFECTIVE_STORE_PASS="$EFFECTIVE_STORE_PASSWORD" python3 - <<'PYEOF'
+          import base64, os, re, subprocess, sys
+
+          raw = os.environ.get("KEYSTORE_BASE64", "")
+          cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", raw)
+          test_ks_path = os.environ["KEYSTORE_TMP"]
+          b64_out_path = os.environ["B64_OUT"]
+          store_pass = os.environ["EFFECTIVE_STORE_PASS"]
+
+          def try_verify(data: bytes) -> bool:
+              with open(test_ks_path, "wb") as f:
+                  f.write(data)
+              res = subprocess.run(
+                  ["keytool", "-list", "-keystore", test_ks_path, "-storepass", store_pass],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              )
+              return res.returncode == 0
+
+          selected_b64 = None
+          for m in re.finditer(r"(?=MI[IJ])", cleaned):
+              cand = cleaned[m.start():]
+              if len(cand) < 12 or "=" in cand[:12]:
+                  continue
+              try:
+                  head = base64.b64decode(cand[:12])
+              except Exception:
+                  continue
+              if len(head) >= 6 and head[0] == 0x30 and head[1] == 0x82 and head[4] == 0x02 and head[5] == 0x01:
+                  exact_len = 4 + ((head[2] << 8) | head[3])
+                  q, r = divmod(exact_len, 3)
+                  unpadded_len = q * 4 + (0 if r == 0 else r + 1)
+                  pad = 0 if r == 0 else (3 - r)
+                  if len(cand) < unpadded_len or "=" in cand[:unpadded_len]:
+                      continue
+                  b64_chunk = cand[:unpadded_len] + ("=" * pad)
+                  try:
+                      data = base64.b64decode(b64_chunk, validate=True)
+                  except Exception:
+                      continue
+                  if len(data) == exact_len and try_verify(data):
+                      print(f"Extracted valid PKCS12 keystore at offset {m.start()} ({len(b64_chunk)} base64 chars, {exact_len} bytes).")
+                      selected_b64 = b64_chunk
+                      break
+
+          if selected_b64 is None and cleaned:
+              pad = (-len(cleaned)) % 4
+              fallback_b64 = cleaned + ("=" * pad)
+              try:
+                  data = base64.b64decode(fallback_b64, validate=False)
+                  if try_verify(data):
+                      print(f"Decoded keystore via fallback ({len(fallback_b64)} base64 chars, {len(data)} bytes).")
+                      selected_b64 = fallback_b64
+              except Exception:
+                  pass
+
+          if os.path.exists(test_ks_path):
+              os.remove(test_ks_path)
+
+          if selected_b64 is None:
+              print("ERROR: Could not find a valid PKCS12/JKS keystore inside KEYSTORE_BASE64!", file=sys.stderr)
+              sys.exit(1)
+
+          with open(b64_out_path, "w", encoding="ascii") as f:
+              f.write(selected_b64)
+          PYEOF
+            base64 -d "$TMP_B64" > "$KEYSTORE_PATH"
+            rm -f "$TMP_B64"
             if [ -n "$KEY_ALIAS" ]; then
               EFFECTIVE_ALIAS="$KEY_ALIAS"
               echo "Using Keystore Alias from KEY_ALIAS secret: $EFFECTIVE_ALIAS"
