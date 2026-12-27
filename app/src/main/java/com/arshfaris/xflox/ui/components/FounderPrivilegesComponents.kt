@@ -105,40 +105,87 @@ fun hasFounderCrownReaction(
     return false
 }
 
+enum class OwnerCrownLayout(
+    val key: String,
+    val label: String,
+    val subtitle: String
+) {
+    DIAMOND_GOLD("DIAMOND_GOLD", "Diamond-Gold Crown", "Imperial 24K crown with diamond facets"),
+    SOVEREIGN_CREST("SOVEREIGN_CREST", "Sovereign Crest", "Royal winged shield crest & star jewel"),
+    CYBER_GOLD_HALO("CYBER_GOLD_HALO", "Cyber-Gold Halo", "Floating radiant golden halo ring & sparks");
+
+    companion object {
+        fun fromKey(raw: String?): OwnerCrownLayout =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: DIAMOND_GOLD
+    }
+}
+
+object OwnerCrownLayoutState {
+    private val _current = kotlinx.coroutines.flow.MutableStateFlow(OwnerCrownLayout.DIAMOND_GOLD)
+    val current: kotlinx.coroutines.flow.StateFlow<OwnerCrownLayout> = _current
+
+    fun setLayout(layout: OwnerCrownLayout) {
+        _current.value = layout
+    }
+}
+
 /**
- * Animated rotating golden ring with a crisp golden crown perched above the avatar.
- * Displayed exclusively around arshfaris23@gmail.com's profile picture across the app.
+ * Radiant animated 24K Golden Rotating Halo Ring with selectable luxury Royal Crown Layouts.
+ * Displayed exclusively around arshfaris23@gmail.com (Founder Arsh Faris)'s profile picture across the app.
  */
 @Composable
 fun FounderAnimatedGoldAvatarRing(
     avatarSize: Dp,
     modifier: Modifier = Modifier,
-    ringWidth: Dp = 2.8.dp,
+    ringWidth: Dp = 3.dp,
     showCrownOnTop: Boolean = true,
+    crownLayout: OwnerCrownLayout? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "founder_gold_ring")
+    val activeLayoutState = androidx.compose.runtime.produceState(
+        initialValue = OwnerCrownLayoutState.current.value,
+        key1 = crownLayout
+    ) {
+        if (crownLayout != null) {
+            value = crownLayout
+        } else {
+            OwnerCrownLayoutState.current.collect { value = it }
+        }
+    }
+    val layout = activeLayoutState.value
+
+    val transition = rememberInfiniteTransition(label = "founder_24k_gold_halo")
     val angle by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring_angle"
     )
+    val counterAngle by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "halo_counter_angle"
+    )
     val glowPulse by transition.animateFloat(
-        initialValue = 0.65f,
+        initialValue = 0.68f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "ring_glow"
     )
 
-    val outerSize = avatarSize + (ringWidth * 2) + 5.dp
-    val crownSize = (avatarSize * 0.34f).coerceIn(13.dp, 26.dp)
+    val outerSize = avatarSize + (ringWidth * 2) + 8.dp
+    val innerRingSize = avatarSize + (ringWidth * 2) + 4.dp
+    val crownSize = (avatarSize * 0.36f).coerceIn(14.dp, 29.dp)
 
     Box(
         modifier = modifier
@@ -146,41 +193,85 @@ fun FounderAnimatedGoldAvatarRing(
             .testTag("founder_gold_avatar_ring"),
         contentAlignment = Alignment.Center
     ) {
-        // Subtle ambient golden aura
-        Box(
-            modifier = Modifier
-                .size(outerSize)
-                .alpha(glowPulse)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = CircleShape,
-                    ambientColor = ObsidianGoldPalette.GoldPrimary,
-                    spotColor = ObsidianGoldPalette.GoldBright
-                )
-                .clip(CircleShape)
-                .background(Color.Transparent)
-        )
-        // Rotating metallic gold ring
+        // Radiant 24K gold ambient radial glow
         Canvas(
             modifier = Modifier
                 .size(outerSize)
+                .alpha(glowPulse)
+        ) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x88FFD700),
+                        Color(0x44F5C542),
+                        Color.Transparent
+                    )
+                ),
+                radius = size.minDimension * 0.56f
+            )
+        }
+        // Subtle outer counter-rotating diamond shimmer ring
+        Canvas(
+            modifier = Modifier
+                .size(outerSize)
+                .rotate(counterAngle)
+        ) {
+            val thinStroke = (ringWidth * 0.42f).toPx().coerceAtLeast(1.2f)
+            val accentColor = if (layout == OwnerCrownLayout.CYBER_GOLD_HALO) {
+                Color(0xFF00F0FF)
+            } else {
+                Color(0xFFFFF3B0)
+            }
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    listOf(
+                        Color.Transparent,
+                        Color(0xAAFFE066),
+                        accentColor,
+                        Color.Transparent,
+                        Color(0x88FFD700),
+                        Color.Transparent
+                    )
+                ),
+                style = Stroke(width = thinStroke, cap = StrokeCap.Round),
+                radius = (size.minDimension - thinStroke) / 2f
+            )
+        }
+        // Primary rotating 24K metallic gold halo ring
+        Canvas(
+            modifier = Modifier
+                .size(innerRingSize)
                 .rotate(angle)
         ) {
             val strokePx = ringWidth.toPx()
             drawCircle(
                 brush = Brush.sweepGradient(
                     listOf(
-                        ObsidianGoldPalette.GoldDeep,
-                        ObsidianGoldPalette.GoldPrimary,
-                        ObsidianGoldPalette.GoldBright,
-                        Color.White,
-                        ObsidianGoldPalette.GoldPrimary,
-                        ObsidianGoldPalette.GoldDeep
+                        Color(0xFF8C6200),
+                        Color(0xFFD4AF37),
+                        Color(0xFFFFD700),
+                        Color(0xFFFFFBE6),
+                        Color(0xFFFFFFFF),
+                        Color(0xFFFFD700),
+                        Color(0xFFB8860B),
+                        Color(0xFF8C6200)
                     )
                 ),
                 style = Stroke(width = strokePx, cap = StrokeCap.Round),
                 radius = (size.minDimension - strokePx) / 2f,
                 center = Offset(size.width / 2f, size.height / 2f)
+            )
+            // Twin diamond glint sparkles on ring perimeter
+            val r = (size.minDimension - strokePx) / 2f
+            drawCircle(
+                color = Color.White,
+                radius = (strokePx * 0.72f).coerceAtLeast(2f),
+                center = Offset(size.width / 2f + r, size.height / 2f)
+            )
+            drawCircle(
+                color = Color(0xFFFFF3B0),
+                radius = (strokePx * 0.52f).coerceAtLeast(1.5f),
+                center = Offset(size.width / 2f - r, size.height / 2f)
             )
         }
         // Dark obsidian separator + avatar slot
@@ -200,13 +291,104 @@ fun FounderAnimatedGoldAvatarRing(
             )
         }
         if (showCrownOnTop) {
-            GoldenCrownGlyph(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = -(crownSize * 0.42f))
-                    .size(crownSize)
-            )
+            when (layout) {
+                OwnerCrownLayout.DIAMOND_GOLD -> DiamondGoldCrownGlyph(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = -(crownSize * 0.44f))
+                        .size(crownSize)
+                )
+                OwnerCrownLayout.SOVEREIGN_CREST -> SovereignCrestCrownGlyph(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = -(crownSize * 0.46f))
+                        .size(crownSize)
+                )
+                OwnerCrownLayout.CYBER_GOLD_HALO -> CyberGoldHaloCrownGlyph(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = -(crownSize * 0.40f))
+                        .size(width = crownSize * 1.32f, height = crownSize * 0.78f)
+                )
+            }
         }
+    }
+}
+
+/**
+ * Distinct Diamond-Gold imperial crown with diamond-cut jewels.
+ */
+@Composable
+fun DiamondGoldCrownGlyph(
+    modifier: Modifier = Modifier
+) {
+    GoldenCrownGlyph(modifier = modifier, withDiamondHighlights = true)
+}
+
+/**
+ * Distinct Sovereign Crest winged royal emblem.
+ */
+@Composable
+fun SovereignCrestCrownGlyph(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val crest = Path().apply {
+            moveTo(w * 0.50f, h * 0.08f)
+            lineTo(w * 0.88f, h * 0.28f)
+            lineTo(w * 0.82f, h * 0.72f)
+            lineTo(w * 0.50f, h * 0.94f)
+            lineTo(w * 0.18f, h * 0.72f)
+            lineTo(w * 0.12f, h * 0.28f)
+            close()
+        }
+        drawPath(
+            path = crest,
+            brush = Brush.verticalGradient(
+                listOf(Color(0xFFFFF3B0), Color(0xFFFFD700), Color(0xFF9C6F00))
+            )
+        )
+        drawPath(
+            path = crest,
+            color = ObsidianGoldPalette.ObsidianBg,
+            style = Stroke(width = (w * 0.07f).coerceAtLeast(1.2f))
+        )
+        val star = Path().apply {
+            moveTo(w * 0.50f, h * 0.28f)
+            lineTo(w * 0.62f, h * 0.50f)
+            lineTo(w * 0.50f, h * 0.74f)
+            lineTo(w * 0.38f, h * 0.50f)
+            close()
+        }
+        drawPath(path = star, color = Color(0xFF00F0FF))
+        drawCircle(color = Color.White, radius = (w * 0.07f).coerceAtLeast(1.2f), center = Offset(w * 0.50f, h * 0.48f))
+    }
+}
+
+/**
+ * Distinct Cyber-Gold floating angelic halo ring with radiant spark tips.
+ */
+@Composable
+fun CyberGoldHaloCrownGlyph(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (h * 0.22f).coerceAtLeast(2f)
+        drawOval(
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF00F0FF), Color(0xFFFFD700), Color.White, Color(0xFFFFD700), Color(0xFF00F0FF))
+            ),
+            topLeft = Offset(w * 0.08f, h * 0.26f),
+            size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.52f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawCircle(color = Color.White, radius = stroke * 0.55f, center = Offset(w * 0.50f, h * 0.26f))
+        drawCircle(color = Color(0xFF00F0FF), radius = stroke * 0.35f, center = Offset(w * 0.14f, h * 0.52f))
+        drawCircle(color = Color(0xFFFFE066), radius = stroke * 0.35f, center = Offset(w * 0.86f, h * 0.52f))
     }
 }
 
@@ -215,7 +397,8 @@ fun FounderAnimatedGoldAvatarRing(
  */
 @Composable
 fun GoldenCrownGlyph(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    withDiamondHighlights: Boolean = false
 ) {
     Canvas(modifier = modifier) {
         val w = size.width
@@ -224,7 +407,7 @@ fun GoldenCrownGlyph(
             moveTo(w * 0.12f, h * 0.80f)
             lineTo(w * 0.06f, h * 0.30f)
             lineTo(w * 0.32f, h * 0.56f)
-            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.50f, h * 0.14f)
             lineTo(w * 0.68f, h * 0.56f)
             lineTo(w * 0.94f, h * 0.30f)
             lineTo(w * 0.88f, h * 0.80f)
@@ -234,8 +417,8 @@ fun GoldenCrownGlyph(
             path = crownPath,
             brush = Brush.verticalGradient(
                 listOf(
-                    ObsidianGoldPalette.GoldBright,
-                    ObsidianGoldPalette.GoldPrimary,
+                    Color(0xFFFFF5B8),
+                    Color(0xFFFFD700),
                     ObsidianGoldPalette.GoldDeep
                 )
             )
@@ -246,20 +429,27 @@ fun GoldenCrownGlyph(
             style = Stroke(width = (w * 0.06f).coerceAtLeast(1f))
         )
         drawCircle(
-            color = Color.White,
-            radius = (w * 0.06f).coerceAtLeast(1.2f),
-            center = Offset(w * 0.50f, h * 0.18f)
+            color = if (withDiamondHighlights) Color(0xFFE0F7FA) else Color.White,
+            radius = (w * 0.075f).coerceAtLeast(1.4f),
+            center = Offset(w * 0.50f, h * 0.16f)
         )
         drawCircle(
-            color = ObsidianGoldPalette.GoldBright,
-            radius = (w * 0.05f).coerceAtLeast(1f),
+            color = if (withDiamondHighlights) Color(0xFF00F0FF) else ObsidianGoldPalette.GoldBright,
+            radius = (w * 0.055f).coerceAtLeast(1f),
             center = Offset(w * 0.08f, h * 0.30f)
         )
         drawCircle(
-            color = ObsidianGoldPalette.GoldBright,
-            radius = (w * 0.05f).coerceAtLeast(1f),
+            color = if (withDiamondHighlights) Color(0xFF00F0FF) else ObsidianGoldPalette.GoldBright,
+            radius = (w * 0.055f).coerceAtLeast(1f),
             center = Offset(w * 0.92f, h * 0.30f)
         )
+        if (withDiamondHighlights) {
+            drawCircle(
+                color = Color(0xFF00F0FF),
+                radius = (w * 0.065f).coerceAtLeast(1.2f),
+                center = Offset(w * 0.50f, h * 0.62f)
+            )
+        }
         drawLine(
             color = ObsidianGoldPalette.GoldBright,
             start = Offset(w * 0.16f, h * 0.88f),

@@ -301,19 +301,19 @@ internal fun SettingsSplitPaneContent(
     val dialNodes = remember(showOwnerSection, showAccountsSection, showPrivacySection, showMediaSection, showAppsSection) {
         buildList {
             if (showOwnerSection) {
-                add(DialNodeSpec("owner", "Owner", Icons.Rounded.Star, MoltenGold, "section_owner"))
+                add(DialNodeSpec("owner", "OWNER", Icons.Rounded.Star, MoltenGold, "section_owner"))
             }
             if (showAccountsSection) {
-                add(DialNodeSpec("accounts", "Accounts", Icons.Rounded.Person, NeonCyan, "section_accounts"))
+                add(DialNodeSpec("accounts", "ACCOUNTS", Icons.Rounded.Person, NeonCyan, "section_accounts"))
             }
             if (showPrivacySection) {
-                add(DialNodeSpec("privacy", "Privacy", Icons.Rounded.Shield, NeonCyan, "section_privacy"))
+                add(DialNodeSpec("security", "SECURITY", Icons.Rounded.Lock, NeonCyan, "section_privacy"))
+                add(DialNodeSpec("privacy", "PRIVACY", Icons.Rounded.Shield, NeonMint, "section_privacy"))
             }
             if (showMediaSection) {
-                add(DialNodeSpec("media", "Media", Icons.Rounded.AutoAwesome, ElectricViolet, "section_media"))
-            }
-            if (showAppsSection) {
-                add(DialNodeSpec("apps", "Apps", Icons.Rounded.Storefront, ElectricViolet, "section_apps"))
+                add(DialNodeSpec("chat", "CHAT", Icons.Rounded.AutoAwesome, ElectricViolet, "section_media"))
+            } else if (showAppsSection) {
+                add(DialNodeSpec("chat", "CHAT", Icons.Rounded.Storefront, ElectricViolet, "section_apps"))
             }
         }
     }
@@ -356,11 +356,14 @@ internal fun SettingsSplitPaneContent(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                GradientHeaderTitle(text = "Settings")
+                GradientHeaderTitle(text = "SETTINGS & PRIVACY")
                 Text(
-                    text = "Holographic Command • Privacy & XAI",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    text = "COMMAND INTERFACE // v2.4",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = NeonCyan.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -496,11 +499,13 @@ internal fun SettingsSplitPaneContent(
                         Text(
                             text = node.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
+                                fontSize = 8.5.sp,
+                                letterSpacing = 0.2.sp,
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                             ),
                             color = if (selected) node.accent else TextSecondary,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -521,7 +526,7 @@ internal fun SettingsSplitPaneContent(
                 if (showOwnerSection) {
                     item(key = "section_owner") {
                         HolographicLiquidGlassCapsule(
-                            title = "OWNER CORE HERO",
+                            title = "XFLOX FOUNDER CORE • OWNER EXCLUSIVE",
                             accent = MoltenGold,
                             shimmerProgress = shimmerOffset
                         ) {
@@ -636,7 +641,7 @@ internal fun SettingsSplitPaneContent(
                 if (showAccountsSection) {
                     item(key = "section_accounts") {
                         HolographicLiquidGlassCapsule(
-                            title = "ACCOUNTS & DEVICES",
+                            title = "5-ACCOUNT SWITCHER & DEVICES",
                             accent = NeonCyan,
                             shimmerProgress = shimmerOffset
                         ) {
@@ -722,7 +727,7 @@ internal fun SettingsSplitPaneContent(
                 if (showPrivacySection) {
                     item(key = "section_privacy") {
                         HolographicLiquidGlassCapsule(
-                            title = "PRIVACY & SECURITY",
+                            title = "SECURITY, ONLINE & STORY PRIVACY",
                             accent = NeonCyan,
                             shimmerProgress = shimmerOffset
                         ) {
@@ -869,7 +874,7 @@ internal fun SettingsSplitPaneContent(
                 if (showMediaSection) {
                     item(key = "section_media") {
                         HolographicLiquidGlassCapsule(
-                            title = "CHAT & MEDIA",
+                            title = "VANISH MODE, THEMES & APP CONTROLS",
                             accent = ElectricViolet,
                             shimmerProgress = shimmerOffset
                         ) {
@@ -1295,16 +1300,69 @@ internal fun SettingsSplitPaneContent(
                                     )
                                     CapsuleDivider()
                                 }
-                                if (matchesQuery("Data Usage & Media Quality", "data saver")) {
+                                if (matchesQuery("Data Usage & Media Quality", "data saver video reels quality 480p 1080p auto")) {
                                     LiquidGlassSwitchRow(
                                         icon = Icons.Rounded.DataUsage,
                                         title = "Data Usage & Media Quality",
-                                        subtitle = if (prefs.dataSaverEnabled) "Data Saver ON" else "Full HD Reels streaming",
+                                        subtitle = if (prefs.dataSaverEnabled) "Data Saver ON" else "Adaptive streaming",
                                         checked = prefs.dataSaverEnabled,
                                         accent = NeonOrange,
                                         testTag = "toggle_data_saver",
                                         onCheckedChange = { viewModel.setDataSaver(it) }
                                     )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Video & Reels Quality",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimary
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf(
+                                                "AUTO" to "Auto",
+                                                "DATA_SAVER_480P" to "Data Saver 480p",
+                                                "HIGH_1080P" to "High Quality 1080p"
+                                            ).forEach { (key, label) ->
+                                                val selected = prefs.videoReelsQuality.equals(key, ignoreCase = true)
+                                                Surface(
+                                                    onClick = { viewModel.setVideoReelsQuality(key) },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (selected) NeonCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (selected) NeonCyan else GlassBorderLight.copy(alpha = 0.4f)
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("reels_quality_${key.lowercase()}")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                                fontSize = 10.5.sp
+                                                            ),
+                                                            color = if (selected) Color.White else TextSecondary,
+                                                            textAlign = TextAlign.Center,
+                                                            maxLines = 2
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     CapsuleDivider()
                                 }
                                 if (matchesQuery("Reels Voice & Hand Gesture")) {
@@ -1339,7 +1397,7 @@ internal fun SettingsSplitPaneContent(
                     item(key = "section_apps") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             HolographicLiquidGlassCapsule(
-                                title = "APPS, INSIGHTS & AI",
+                                title = "APPS, XAI & INSIGHTS",
                                 accent = ElectricViolet,
                                 shimmerProgress = shimmerOffset
                             ) {

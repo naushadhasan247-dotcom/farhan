@@ -315,10 +315,54 @@ fun ProfileSettingsScreen(
     var connectionsSheetMode by remember { mutableStateOf<ConnectionsSheetMode?>(null) }
     var inspectedUserUid by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = showAllSettings) {
-        showAllSettings = false
-        showSearchBar = false
-        searchQuery = ""
+    val hasAnyProfileOverlayOpen = showAdminPanel ||
+        showEditDialog ||
+        activeSheet != null ||
+        showSecurityShield ||
+        showActiveDevicesDialog ||
+        showVaultSettings ||
+        showSecretMediaVault ||
+        showAppDisguiseDialog ||
+        showCloseFriendsDialog ||
+        showStoryPrivacyDialog ||
+        showProfileVisitorsDialog ||
+        showVipAlertsSheet ||
+        showXaiAssistant ||
+        showLiveSupportChat ||
+        showMyAppsStore ||
+        showStoryCreator ||
+        activeMediaViewer != null ||
+        connectionsSheetMode != null ||
+        inspectedUserUid != null ||
+        showAllSettings
+
+    BackHandler(enabled = hasAnyProfileOverlayOpen) {
+        when {
+            activeMediaViewer != null -> activeMediaViewer = null
+            showAdminPanel -> showAdminPanel = false
+            showEditDialog -> showEditDialog = false
+            activeSheet != null -> activeSheet = null
+            showSecurityShield -> showSecurityShield = false
+            showActiveDevicesDialog -> showActiveDevicesDialog = false
+            showVaultSettings -> showVaultSettings = false
+            showSecretMediaVault -> showSecretMediaVault = false
+            showAppDisguiseDialog -> showAppDisguiseDialog = false
+            showCloseFriendsDialog -> showCloseFriendsDialog = false
+            showStoryPrivacyDialog -> showStoryPrivacyDialog = false
+            showProfileVisitorsDialog -> showProfileVisitorsDialog = false
+            showVipAlertsSheet -> showVipAlertsSheet = false
+            showXaiAssistant -> showXaiAssistant = false
+            showLiveSupportChat -> showLiveSupportChat = false
+            showMyAppsStore -> showMyAppsStore = false
+            showStoryCreator -> showStoryCreator = false
+            inspectedUserUid != null -> inspectedUserUid = null
+            connectionsSheetMode != null -> connectionsSheetMode = null
+            showAllSettings -> {
+                showAllSettings = false
+                showSearchBar = false
+                searchQuery = ""
+            }
+        }
     }
 
     fun matchesQuery(title: String, subtitle: String = ""): Boolean {
@@ -1476,13 +1520,7 @@ internal fun VipYellowTickCard(
     val remainingMs = (vipUntilMs - nowMs).coerceAtLeast(0L)
     val isActive = remainingMs > 0L
     val remainingLabel = remember(remainingMs) {
-        val totalSec = remainingMs / 1000L
-        val days = totalSec / 86400L
-        val hrs = (totalSec % 86400L) / 3600L
-        val mins = (totalSec % 3600L) / 60L
-        val secs = totalSec % 60L
-        if (days > 0) "${days}d %02dh %02dm %02ds".format(hrs, mins, secs)
-        else "%02dh %02dm %02ds".format(hrs, mins, secs)
+        com.arshfaris.xflox.model.ProgressiveVipTickPolicy.formatActiveTimer(remainingMs)
     }
 
     Surface(
@@ -1537,15 +1575,15 @@ internal fun VipYellowTickCard(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (isActive) "VIP Yellow Tick Active" else "Get VIP Yellow Tick",
+                        text = if (isActive) "Yellow Tick Active: $remainingLabel" else "Unlock Yellow Tick",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = Color(0xFFFFD60A)
                     )
                     Text(
                         text = if (isActive) {
-                            "Remaining: $remainingLabel • Watch ad to extend"
+                            "Watch another real video ad to add +1 day or +2 days"
                         } else {
-                            "1st ad: 24h • 2nd ad: 48h • 3rd+: +24h each"
+                            "1st ad: 24h • 2nd ad: 48h • 3rd+: +1d / +2d each"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isActive) NeonMint else TextSecondary

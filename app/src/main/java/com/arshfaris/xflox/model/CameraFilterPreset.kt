@@ -614,6 +614,46 @@ enum class CameraFilterPreset(
         hasFilmGrain = true,
         previewSwatchTop = Color(0xFFFCD34D),
         previewSwatchBottom = Color(0xFF78350F)
+    ),
+
+    VELVET_PORTRAIT(
+        displayName = "Velvet Portrait",
+        category = FilterCategory.INSTAGRAM,
+        matrixValues = floatArrayOf(
+            1.14f, 0.06f, 0.02f, 0f, 14f,
+            0.03f, 1.07f, 0.03f, 0f, 10f,
+            0.04f, 0.02f, 1.09f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF4B6C2),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFF472B6),
+        vignetteAlpha = 0.16f,
+        bloomColor = Color(0xFFFFEDF3),
+        bloomAlpha = 0.24f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFFBCFE8),
+        previewSwatchBottom = Color(0xFF831843)
+    ),
+
+    TEAL_ORANGE_CINEMA(
+        displayName = "Teal & Orange Cinema",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            1.28f, -0.06f, -0.10f, 0f, 10f,
+            0.02f, 1.04f, 0.04f, 0f, -2f,
+            -0.14f, 0.12f, 1.24f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF0E7490),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFF22D3EE),
+        vignetteAlpha = 0.28f,
+        leakColor = Color(0xFFFF7A18),
+        leakAlpha = 0.16f,
+        hasAnamorphicFlare = true,
+        previewSwatchTop = Color(0xFFFB923C),
+        previewSwatchBottom = Color(0xFF0F766E)
     );
 
     fun scaledMatrixValues(intensity: Float = 1f): FloatArray {
@@ -665,12 +705,13 @@ enum class CameraFilterPreset(
             if (clean.isEmpty() || clean.startsWith(BAKED_PREFIX, ignoreCase = true)) {
                 return ORIGINAL
             }
-            if (clean.equals("Paris", ignoreCase = true)) return PARIS
-            if (clean.equals("VHS 90s Camcorder", ignoreCase = true)) return VHS_90S_CAMCORDER
-            if (clean.equals("Neon Cyberpunk Night", ignoreCase = true)) return NEON_CYBERPUNK_NIGHT
-            if (clean.equals("Golden Sunset Cinematic", ignoreCase = true)) return GOLDEN_SUNSET_CINEMATIC
+            if (clean.equals("Paris", ignoreCase = true) || clean.equals("Paris Glow Beauty", ignoreCase = true)) return PARIS
+            if (clean.equals("VHS 90s Camcorder", ignoreCase = true) || clean.equals("Vintage 1998 Film", ignoreCase = true)) return VHS_90S_CAMCORDER
+            if (clean.equals("Neon Cyberpunk Night", ignoreCase = true) || clean.equals("Cyberpunk Neon 2077", ignoreCase = true)) return NEON_CYBERPUNK_NIGHT
+            if (clean.equals("Golden Sunset Cinematic", ignoreCase = true) || clean.equals("Golden Hour Pro", ignoreCase = true)) return GOLDEN_SUNSET_CINEMATIC
             if (clean.equals("Glitch & RGB Split", ignoreCase = true)) return GLITCH_RGB_SPLIT
             if (clean.equals("Film Grain 35mm", ignoreCase = true)) return FILM_GRAIN_35MM
+            if (clean.equals("Tokyo Night", ignoreCase = true)) return TOKYO
             return entries.firstOrNull {
                 it.displayName.equals(clean, ignoreCase = true) || it.name.equals(clean, ignoreCase = true)
             } ?: ORIGINAL

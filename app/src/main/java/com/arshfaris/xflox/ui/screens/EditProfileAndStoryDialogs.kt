@@ -388,6 +388,74 @@ fun EditProfileDialog(
                     colors = dialogFieldColors()
                 )
 
+                val stylishOptions = remember(displayName, username) {
+                    buildStylishNameOptions(
+                        baseName = displayName.ifBlank { username.ifBlank { "Creator" } },
+                        baseHandle = username.ifBlank { displayName.ifBlank { "creator" } }
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Stylish Name & Handle Generator",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = NeonCyan
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(stylishOptions.displayNames, key = { "style_name_$it" }) { styled ->
+                            Surface(
+                                onClick = { displayName = styled },
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF101B33),
+                                border = BorderStroke(1.dp, NeonGold.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stylish_name_chip")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = styled,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NeonGold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(stylishOptions.handles, key = { "style_handle_$it" }) { handleSuggestion ->
+                            Surface(
+                                onClick = {
+                                    val stripped = handleSuggestion.removePrefix("@")
+                                    username = stripped
+                                    viewModel.checkUsernameAvailability(stripped)
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = NeonCyan.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stylish_handle_chip")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = handleSuggestion,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NeonCyan,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = username,
                     onValueChange = { raw ->
@@ -1456,3 +1524,52 @@ internal fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = TextPrimary,
     unfocusedTextColor = TextPrimary
 )
+
+private data class StylishNameOptions(
+    val displayNames: List<String>,
+    val handles: List<String>
+)
+
+private fun toSmallCaps(input: String): String {
+    val map = mapOf(
+        'a' to 'ᴀ', 'b' to 'ʙ', 'c' to 'ᴄ', 'd' to 'ᴅ', 'e' to 'ᴇ', 'f' to 'ꜰ', 'g' to 'ɢ',
+        'h' to 'ʜ', 'i' to 'ɪ', 'j' to 'ᴊ', 'k' to 'ᴋ', 'l' to 'ʟ', 'm' to 'ᴍ', 'n' to 'ɴ',
+        'o' to 'ᴏ', 'p' to 'ᴘ', 'q' to 'ǫ', 'r' to 'ʀ', 's' to 'ꜱ', 't' to 'ᴛ', 'u' to 'ᴜ',
+        'v' to 'ᴠ', 'w' to 'ᴡ', 'x' to 'x', 'y' to 'ʏ', 'z' to 'ᴢ'
+    )
+    return input.lowercase().map { map[it] ?: it }.joinToString("")
+}
+
+private fun buildStylishNameOptions(baseName: String, baseHandle: String): StylishNameOptions {
+    val cleanDisplay = baseName
+        .replace(Regex("[✦⚡♛★◆◇•]"), "")
+        .trim()
+        .takeIf { it.isNotBlank() && !(it.contains("@") && it.contains(".")) }
+        ?: "Creator"
+    val shortClean = cleanDisplay.substringBefore(" ").ifBlank { cleanDisplay }
+    val smallCaps = toSmallCaps(shortClean)
+    val displayNames = listOf(
+        "✦ $smallCaps ✦",
+        "⚡ $shortClean Official ⚡",
+        "♛ $cleanDisplay ♛",
+        "★ $smallCaps ★",
+        "◆ ${shortClean.uppercase()} ◆"
+    ).distinct()
+
+    val seed = baseHandle
+        .removePrefix("@")
+        .lowercase()
+        .replace(Regex("[^a-z0-9]+"), "_")
+        .trim('_')
+        .take(14)
+        .ifBlank { "xflox_star" }
+    val handles = listOf(
+        "@${seed}_xflox",
+        "@${seed}_official",
+        "@its_${seed}",
+        "@${seed}_vip",
+        "@the_${seed}"
+    ).distinct()
+
+    return StylishNameOptions(displayNames = displayNames, handles = handles)
+}

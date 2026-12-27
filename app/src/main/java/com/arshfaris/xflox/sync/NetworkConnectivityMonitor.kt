@@ -121,7 +121,7 @@ data class StreamingProfile(
                 maxVideoBitrateBps = Int.MAX_VALUE,
                 maxVideoWidth = Int.MAX_VALUE,
                 maxVideoHeight = Int.MAX_VALUE,
-                badgeLabel = "5G • MAX HD",
+                badgeLabel = "",
                 preloadReelCount = 2
             )
             NetworkGenerationTier.WIFI -> StreamingProfile(
@@ -130,7 +130,7 @@ data class StreamingProfile(
                 maxVideoBitrateBps = Int.MAX_VALUE,
                 maxVideoWidth = Int.MAX_VALUE,
                 maxVideoHeight = Int.MAX_VALUE,
-                badgeLabel = "Wi-Fi • MAX HD",
+                badgeLabel = "",
                 preloadReelCount = 2
             )
             NetworkGenerationTier.FOUR_G -> StreamingProfile(
@@ -139,7 +139,7 @@ data class StreamingProfile(
                 maxVideoBitrateBps = 850_000,
                 maxVideoWidth = 540,
                 maxVideoHeight = 960,
-                badgeLabel = "4G • DATA SAVER",
+                badgeLabel = "",
                 preloadReelCount = 1
             )
             NetworkGenerationTier.SLOW_CELLULAR -> StreamingProfile(
@@ -148,7 +148,7 @@ data class StreamingProfile(
                 maxVideoBitrateBps = 450_000,
                 maxVideoWidth = 360,
                 maxVideoHeight = 640,
-                badgeLabel = "3G • ECO",
+                badgeLabel = "",
                 preloadReelCount = 1
             )
             NetworkGenerationTier.OFFLINE -> StreamingProfile(
@@ -157,7 +157,7 @@ data class StreamingProfile(
                 maxVideoBitrateBps = 450_000,
                 maxVideoWidth = 360,
                 maxVideoHeight = 640,
-                badgeLabel = "OFFLINE",
+                badgeLabel = "",
                 preloadReelCount = 1
             )
         }

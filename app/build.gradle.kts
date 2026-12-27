@@ -33,15 +33,23 @@ android {
         envFile.inputStream().use { load(it) }
       }
     }
-    val rawAdMobAppId = (System.getenv("ADMOB_APP_ID") ?: dotEnvProps.getProperty("ADMOB_APP_ID"))
-      ?.trim().orEmpty()
+    val localProps = Properties().apply {
+      val lpFile = rootProject.file("local.properties")
+      if (lpFile.exists()) {
+        lpFile.inputStream().use { load(it) }
+      }
+    }
+    fun readSecret(key: String): String =
+      (System.getenv(key) ?: dotEnvProps.getProperty(key) ?: localProps.getProperty(key))
+        ?.trim().orEmpty()
+
+    val rawAdMobAppId = readSecret("ADMOB_APP_ID")
     val safeAdMobAppId = if (Regex("^ca-app-pub-\\d{16}~\\d{10}$").matches(rawAdMobAppId)) {
       rawAdMobAppId
     } else {
       "ca-app-pub-3940256099942544~3347511713"
     }
-    val rawStartIoAppId = (System.getenv("STARTIO_APP_ID") ?: dotEnvProps.getProperty("STARTIO_APP_ID"))
-      ?.trim().orEmpty()
+    val rawStartIoAppId = readSecret("STARTIO_APP_ID")
     val safeStartIoAppId = if (Regex("^\\d{8,12}$").matches(rawStartIoAppId)) {
       rawStartIoAppId
     } else {
@@ -59,12 +67,12 @@ android {
     fun gsExtract(pattern: String): String =
       Regex(pattern).find(gsText)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
-    val fbProjectId = (System.getenv("FIREBASE_PROJECT_ID") ?: dotEnvProps.getProperty("FIREBASE_PROJECT_ID"))
-      ?.trim().takeUnless { it.isNullOrBlank() }
+    val fbProjectId = readSecret("FIREBASE_PROJECT_ID")
+      .takeUnless { it.isBlank() }
       ?: gsExtract(""""project_id"\s*:\s*"([^"]+)"""")
         .ifBlank { "gen-lang-client-0112873527" }
-    val rawFbDatabaseUrl = (System.getenv("FIREBASE_DATABASE_URL") ?: dotEnvProps.getProperty("FIREBASE_DATABASE_URL"))
-      ?.trim().takeUnless { it.isNullOrBlank() }
+    val rawFbDatabaseUrl = readSecret("FIREBASE_DATABASE_URL")
+      .takeUnless { it.isBlank() }
       ?: gsExtract(""""firebase_url"\s*:\s*"([^"]+)"""")
     val fbDatabaseUrl = if (
       rawFbDatabaseUrl.startsWith("https://") &&
@@ -74,14 +82,14 @@ android {
     } else {
       "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
     }
-    val fbAppId = (System.getenv("FIREBASE_APP_ID") ?: dotEnvProps.getProperty("FIREBASE_APP_ID"))
-      ?.trim().takeUnless { it.isNullOrBlank() }
+    val fbAppId = readSecret("FIREBASE_APP_ID")
+      .takeUnless { it.isBlank() }
       ?: gsExtract(""""mobilesdk_app_id"\s*:\s*"([^"]+)"""")
-    val fbApiKey = (System.getenv("FIREBASE_API_KEY") ?: dotEnvProps.getProperty("FIREBASE_API_KEY"))
-      ?.trim().takeUnless { it.isNullOrBlank() }
+    val fbApiKey = readSecret("FIREBASE_API_KEY")
+      .takeUnless { it.isBlank() }
       ?: gsExtract(""""current_key"\s*:\s*"([^"]+)"""")
-    val fbStorageBucket = (System.getenv("FIREBASE_STORAGE_BUCKET") ?: dotEnvProps.getProperty("FIREBASE_STORAGE_BUCKET"))
-      ?.trim().takeUnless { it.isNullOrBlank() }
+    val fbStorageBucket = readSecret("FIREBASE_STORAGE_BUCKET")
+      .takeUnless { it.isBlank() }
       ?: gsExtract(""""storage_bucket"\s*:\s*"([^"]+)"""")
 
     if (fbAppId.isBlank() || fbApiKey.isBlank()) {
@@ -100,16 +108,21 @@ android {
     fun escapeBuildConfigString(raw: String): String =
       raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "")
 
-    val geminiApiKey = (System.getenv("GEMINI_API_KEY") ?: dotEnvProps.getProperty("GEMINI_API_KEY"))
-      ?.trim().orEmpty()
-    val geminiApiKey2 = (System.getenv("GEMINI_API_KEY_2") ?: dotEnvProps.getProperty("GEMINI_API_KEY_2"))
-      ?.trim().orEmpty()
-    val adminEmails = (System.getenv("ADMIN_EMAILS") ?: dotEnvProps.getProperty("ADMIN_EMAILS"))
-      ?.trim().orEmpty()
-    val zegoAppId = (System.getenv("ZEGO_APP_ID") ?: dotEnvProps.getProperty("ZEGO_APP_ID"))
-      ?.trim().orEmpty()
-    val zegoAppSign = (System.getenv("ZEGO_APP_SIGN") ?: dotEnvProps.getProperty("ZEGO_APP_SIGN"))
-      ?.trim().orEmpty()
+    val geminiApiKey = readSecret("GEMINI_API_KEY")
+    val geminiApiKey2 = readSecret("GEMINI_API_KEY2").ifBlank { readSecret("GEMINI_API_KEY_2") }
+    val adminEmails = readSecret("ADMIN_EMAILS")
+    val admobBannerId = readSecret("ADMOB_BANNER_ID")
+    val admobInterstitialId = readSecret("ADMOB_INTERSTITIAL_ID")
+    val admobRewardedId = readSecret("ADMOB_REWARDED_ID")
+    val unityGameId = readSecret("UNITY_GAME_ID")
+    val agoraAppId = readSecret("AGORA_APP_ID")
+    val zegoAppId = readSecret("ZEGO_APP_ID")
+    val zegoAppSign = readSecret("ZEGO_APP_SIGN")
+    buildConfigField("String", "ADMOB_BANNER_ID", "\"${escapeBuildConfigString(admobBannerId)}\"")
+    buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"${escapeBuildConfigString(admobInterstitialId)}\"")
+    buildConfigField("String", "ADMOB_REWARDED_ID", "\"${escapeBuildConfigString(admobRewardedId)}\"")
+    buildConfigField("String", "UNITY_GAME_ID", "\"${escapeBuildConfigString(unityGameId)}\"")
+    buildConfigField("String", "AGORA_APP_ID", "\"${escapeBuildConfigString(agoraAppId)}\"")
     buildConfigField("String", "GEMINI_API_KEY", "\"${escapeBuildConfigString(geminiApiKey)}\"")
     buildConfigField("String", "GEMINI_API_KEY_2", "\"${escapeBuildConfigString(geminiApiKey2)}\"")
     buildConfigField("String", "ADMIN_EMAILS", "\"${escapeBuildConfigString(adminEmails)}\"")
@@ -182,6 +195,11 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("ADMOB_APP_ID")
+  ignoreList.add("ADMOB_BANNER_ID")
+  ignoreList.add("ADMOB_INTERSTITIAL_ID")
+  ignoreList.add("ADMOB_REWARDED_ID")
+  ignoreList.add("UNITY_GAME_ID")
+  ignoreList.add("AGORA_APP_ID")
   ignoreList.add("STARTIO_APP_ID")
   ignoreList.add("FIREBASE_PROJECT_ID")
   ignoreList.add("FIREBASE_DATABASE_URL")

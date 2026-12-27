@@ -90,12 +90,23 @@ fun CompleteProfileOnboardingDialog(
 
     var displayName by remember(session.userId) {
         mutableStateOf(
-            session.fullName.ifBlank { session.email.substringBefore("@") }
+            session.fullName.trim().takeUnless { it.contains("@") && it.contains(".") }.orEmpty()
+                .ifBlank { "X Flox User" }
         )
     }
     var username by remember(session.userId) {
+        val seed = session.fullName.ifBlank { "user_${session.userId.take(4)}" }
+            .lowercase()
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(16)
+            .ifBlank { "xflox_user" }
         mutableStateOf(
-            if (session.hasExplicitUsername) session.username.removePrefix("@") else ""
+            if (session.hasExplicitUsername) {
+                session.username.removePrefix("@")
+            } else {
+                "${seed}_${session.userId.takeLast(3).lowercase().filter { it.isLetterOrDigit() }.ifBlank { "01" }}"
+            }
         )
     }
     var checkState by remember { mutableStateOf("idle") } // idle, checking, available, taken, invalid
@@ -188,7 +199,7 @@ fun CompleteProfileOnboardingDialog(
                 ) {
                     UserAvatar(
                         photoUrl = session.avatarUrl,
-                        displayName = displayName.ifBlank { session.email },
+                        displayName = displayName.ifBlank { "X Flox User" },
                         size = 58.dp
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

@@ -56,6 +56,7 @@ data class UserProfile(
     val showOnlineStatus: Boolean = true,
     val hiddenStoryUsers: List<String> = emptyList(),
     val vipUntil: Long = 0L,
+    val totalVipAdsWatched: Int = 0,
     val aiImagesUsed: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
@@ -656,6 +657,7 @@ data class UserAppPreferences(
     val mutedUids: Set<String> = emptySet(),
     val showLikeShareCounts: Boolean = true,
     val dataSaverEnabled: Boolean = false,
+    val videoReelsQuality: String = "AUTO",
     val allowDownloads: Boolean = true,
     val highContrastCaptions: Boolean = false,
     val languageLabel: String = "English (Auto-Translate)",
@@ -697,7 +699,9 @@ data class UserAppPreferences(
     val stealthPrivateChatsEnabled: Boolean = true,
     val flatTableAutoHideEnabled: Boolean = true,
     val wristFlickPrivateRevealEnabled: Boolean = true,
-    val ownerGhostModeEnabled: Boolean = false
+    val ownerGhostModeEnabled: Boolean = false,
+    val ownerAdShieldMode: String = "TEST_ADS_ONLY",
+    val ownerCrownLayout: String = "DIAMOND_GOLD"
 )
 
 enum class FollowStatus {
@@ -963,9 +967,79 @@ data class UserReport(
 )
 
 enum class XaiModelOption(val displayName: String, val modelId: String, val shortLabel: String) {
-    PRO_HELIUM("Gemini Pro (Helium)", "gemini-2.5-pro", "Pro (Helium)"),
-    FLASH("Gemini Flash", "gemini-2.5-flash", "Flash"),
-    FLASH_LITE("Gemini Flash-Lite", "gemini-2.5-flash-lite", "Flash-Lite")
+    AUTO("Auto (Smart Select)", "auto", "Auto"),
+    HELIUM("Gemini Helium", "gemini-helium", "Helium"),
+    FLASH_3_LIGHTEST("Gemini Flash 3 Lightest", "gemini-2.5-flash-lite", "Flash 3 Lite"),
+    PRO_CORE("Gemini Pro Core", "gemini-2.5-pro", "Pro Core")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdWatcherLog(
+    val id: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val shortCode: String = "",
+    val watchedAt: Long = 0L,
+    val totalAdsWatched: Int = 1,
+    val rewardHours: Int = 24,
+    val vipUntilAfter: Long = 0L,
+    val adNetwork: String = "AdMob"
+)
+
+data class ProgressiveVipRewardResult(
+    val newVipUntilMs: Long,
+    val newTotalAdsWatched: Int,
+    val addedHours: Int
+)
+
+object ProgressiveVipTickPolicy {
+    private const val HOUR_MS = 3_600_000L
+
+    /**
+     * Exact progressive Rewarded Video Ad -> Yellow Tick schedule:
+     * - 1st completed video -> unlocks 24 Hours
+     * - 2nd completed video -> extends to 48 Hours total
+     * - 3rd+ completed videos -> adds +24h (1d) on odd completions, +48h (2d) on even completions
+     */
+    fun computeNextReward(
+        currentVipUntilMs: Long,
+        adsWatchedBefore: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): ProgressiveVipRewardResult {
+        val nextCount = adsWatchedBefore.coerceAtLeast(0) + 1
+        val activeBase = maxOf(currentVipUntilMs, nowMs)
+        return when (nextCount) {
+            1 -> ProgressiveVipRewardResult(
+                newVipUntilMs = nowMs + 24L * HOUR_MS,
+                newTotalAdsWatched = nextCount,
+                addedHours = 24
+            )
+            2 -> ProgressiveVipRewardResult(
+                newVipUntilMs = maxOf(nowMs + 48L * HOUR_MS, activeBase + 24L * HOUR_MS),
+                newTotalAdsWatched = nextCount,
+                addedHours = 24
+            )
+            else -> {
+                val addHours = if (nextCount % 2 == 0) 48 else 24
+                ProgressiveVipRewardResult(
+                    newVipUntilMs = activeBase + addHours * HOUR_MS,
+                    newTotalAdsWatched = nextCount,
+                    addedHours = addHours
+                )
+            }
+        }
+    }
+
+    fun formatActiveTimer(remainingMs: Long): String {
+        val safeMs = remainingMs.coerceAtLeast(0L)
+        val totalMin = safeMs / 60_000L
+        val hours = totalMin / 60L
+        val mins = totalMin % 60L
+        return if (hours > 0L) "${hours}h ${mins.toString().padStart(2, '0')}m left"
+        else "${mins}m left"
+    }
 }
 
 data class AdminDashboardSnapshot(
@@ -980,6 +1054,7 @@ data class AdminDashboardSnapshot(
     val userActivity: Map<String, AdminUserActivity> = emptyMap(),
     val blockPairs: List<AdminBlockPair> = emptyList(),
     val reports: List<UserReport> = emptyList(),
+    val adWatchLogs: List<AdWatcherLog> = emptyList(),
     val isLoading: Boolean = false,
     val lastSyncedAt: Long = 0L,
     val error: String? = null

@@ -809,4 +809,110 @@ internal object ArFaceAccessoriesRenderer {
 
         canvas.restore()
     }
+
+    // -------------------------------------------------------------------------
+    // 9. ELECTRIC GLOWING EYES (ML Kit eye-landmark energy irises + flare)
+    // -------------------------------------------------------------------------
+    fun drawGlowingEyesFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPoint(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPoint(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpan(le, re)
+        val pulse = 0.85f + 0.25f * sin(animPhase * 2f * PI.toFloat())
+        val radius = span * 0.26f * pulse
+
+        for (eye in listOf(le, re)) {
+            val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    eye.x, eye.y, radius * 2.1f,
+                    intArrayOf(
+                        Color.argb(215, 0, 245, 255),
+                        Color.argb(120, 168, 85, 247),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(eye.x, eye.y, radius * 2.1f, halo)
+
+            val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(245, 232, 255, 255)
+                maskFilter = BlurMaskFilter(maxOf(4f, radius * 0.35f), BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.drawCircle(eye.x, eye.y, radius * 0.45f, core)
+
+            // Crisp horizontal cyber flare streak
+            val streak = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = maxOf(2f, radius * 0.14f)
+                strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(
+                    eye.x - radius * 2.0f, eye.y,
+                    eye.x + radius * 2.0f, eye.y,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(220, 125, 249, 255), Color.TRANSPARENT),
+                    null, Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawLine(eye.x - radius * 2.0f, eye.y, eye.x + radius * 2.0f, eye.y, streak)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. HOLOGRAPHIC PARTICLE AURA (orbiting neon energy motes around face)
+    // -------------------------------------------------------------------------
+    fun drawParticleAuraFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPoint(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPoint(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val nose = mapNormPoint(face.noseTip, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpan(le, re)
+        val centerX = (le.x + re.x) * 0.5f
+        val centerY = ((le.y + re.y) * 0.5f + nose.y) * 0.5f
+        val rx = span * 1.45f
+        val ry = span * 1.95f
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(3f, span * 0.045f)
+            color = Color.argb(95, 232, 121, 249)
+            maskFilter = BlurMaskFilter(maxOf(8f, span * 0.14f), BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawOval(RectF(centerX - rx, centerY - ry, centerX + rx, centerY + ry), ringPaint)
+
+        val palette = intArrayOf(
+            Color.rgb(0, 245, 255),
+            Color.rgb(232, 121, 249),
+            Color.rgb(253, 224, 71),
+            Color.rgb(52, 211, 153)
+        )
+        val count = 18
+        for (i in 0 until count) {
+            val angle = animPhase * 2f * PI.toFloat() + (i * 2f * PI.toFloat() / count)
+            val wobble = 0.90f + 0.16f * sin(angle * 3f + animPhase * 6.28f)
+            val px = centerX + cos(angle) * rx * wobble
+            val py = centerY + sin(angle) * ry * wobble - (sin(animPhase * 4f * PI.toFloat() + i) * span * 0.08f)
+            val dotR = maxOf(3.5f, span * (0.045f + 0.03f * (i % 3)))
+            val color = palette[i % palette.size]
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(140, Color.red(color), Color.green(color), Color.blue(color))
+                maskFilter = BlurMaskFilter(dotR * 1.6f, BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.drawCircle(px, py, dotR * 1.4f, glow)
+            val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+            canvas.drawCircle(px, py, dotR * 0.65f, core)
+        }
+    }
 }

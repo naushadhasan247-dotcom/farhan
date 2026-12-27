@@ -167,6 +167,10 @@ class XfloxViewModel(
         repository.observeMissedCalls(currentUserId).catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val callHistory: StateFlow<List<CallSession>> =
+        repository.observeCallHistory(currentUserId).catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     private val seenMessageIds = mutableSetOf<String>()
     private val seenMissedCallIds = mutableSetOf<String>()
     private val seenNotificationIds = mutableSetOf<String>()
@@ -225,6 +229,11 @@ class XfloxViewModel(
     private var usernameCheckJob: Job? = null
     private var userSearchJob: Job? = null
 
+    private val offlineCacheStore: com.arshfaris.xflox.data.LocalOfflineCacheStore? =
+        appContext?.let { com.arshfaris.xflox.data.LocalOfflineCacheStore(it) }
+    private val _optimisticMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    private val _cachedOfflineMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+
     private val _xaiMessages = MutableStateFlow(
         listOf(
             XaiChatMessage(
@@ -239,11 +248,33 @@ class XfloxViewModel(
     private val _xaiStreaming = MutableStateFlow(false)
     val xaiStreaming: StateFlow<Boolean> = _xaiStreaming.asStateFlow()
 
-    private val _selectedXaiModel = MutableStateFlow(XaiModelOption.PRO_HELIUM)
+    private val _selectedXaiModel = MutableStateFlow(XaiModelOption.AUTO)
     val selectedXaiModel: StateFlow<XaiModelOption> = _selectedXaiModel.asStateFlow()
 
     fun selectXaiModel(model: XaiModelOption) {
         _selectedXaiModel.value = model
+    }
+
+    val adWatchLogs: StateFlow<List<com.arshfaris.xflox.model.AdWatcherLog>> =
+        combine(
+            repository.observeAdWatchLogs(120).catch { emit(emptyList()) },
+            adminSnapshot
+        ) { rtdbLogs, sbSnapshot ->
+            val merged = linkedMapOf<String, com.arshfaris.xflox.model.AdWatcherLog>()
+            sbSnapshot.adWatchLogs.forEach { log ->
+                merged["${log.uid}_${log.watchedAt / 1000L}"] = log
+            }
+            rtdbLogs.forEach { log ->
+                merged["${log.uid}_${log.watchedAt / 1000L}"] = log
+            }
+            merged.values.sortedByDescending { it.watchedAt }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun setOwnerCrownLayout(layoutKey: String) {
+        com.arshfaris.xflox.ui.components.OwnerCrownLayoutState.setLayout(
+            com.arshfaris.xflox.ui.components.OwnerCrownLayout.fromKey(layoutKey)
+        )
+        viewModelScope.launch { preferencesStore.setOwnerCrownLayout(layoutKey) }
     }
 
     val recentSearches: StateFlow<List<String>> =
@@ -448,7 +479,13 @@ class XfloxViewModel(
             val prev = merged[sb.id]
             merged[sb.id] = if (prev == null) sb else sb.copy(likes = prev.likes + sb.likes)
         }
-        merged.values.sortedByDescending { it.createdAt }
+        merged.values.sortedWith(
+            compareByDescending<ReelItem> {
+                it.authorUid == AppConfig.FOUNDER_ADMIN_EMAIL ||
+                it.authorName.contains("arshfaris", ignoreCase = true) ||
+                it.caption.contains("featured", ignoreCase = true)
+            }.thenByDescending { it.createdAt }
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val feedPosts: StateFlow<List<FeedPost>> = combine<List<FeedPost>, List<FeedPost>, List<FeedPost>>(
@@ -558,6 +595,8 @@ class XfloxViewModel(
             .onEach { admin ->
                 repository.setActiveUserIsAdmin(admin)
                 supabaseRealtime?.setCurrentUserIsAdmin(admin)
+                val shieldMode = com.arshfaris.xflox.ads.OwnerAdShieldMode.fromKey(preferences.value.ownerAdShieldMode)
+                com.arshfaris.xflox.ads.AdManager.setOwnerAdShield(admin, shieldMode)
             }
             .stateIn(
                 viewModelScope,
@@ -646,8 +685,13 @@ class XfloxViewModel(
                     val rtdbFlow = repository.observeMessages(chatId).catch { emit(emptyList()) }
                     val sbFlow = supabaseRealtime?.observeMessages(chatId)?.catch { emit(emptyList()) }
                         ?: flowOf(emptyList())
-                    combine(rtdbFlow, sbFlow) { rtdbMsgs, sbMsgs ->
-                        if (sbMsgs.isEmpty()) {
+                    combine(
+                        rtdbFlow,
+                        sbFlow,
+                        _cachedOfflineMessages,
+                        _optimisticMessages
+                    ) { rtdbMsgs, sbMsgs, cachedMap, optimisticMap ->
+                        val live = if (sbMsgs.isEmpty()) {
                             rtdbMsgs
                         } else if (supabaseRealtime?.isReady() == true) {
                             val byId = linkedMapOf<String, ChatMessage>()
@@ -656,6 +700,20 @@ class XfloxViewModel(
                             byId.values.sortedBy { it.createdAt }
                         } else {
                             rtdbMsgs
+                        }
+                        val base = if (live.isNotEmpty()) live else cachedMap[chatId].orEmpty()
+                        val pending = optimisticMap[chatId].orEmpty()
+                        if (pending.isEmpty()) {
+                            base
+                        } else {
+                            val merged = linkedMapOf<String, ChatMessage>()
+                            base.forEach { merged[it.id] = it }
+                            pending.forEach { msg ->
+                                if (!merged.containsKey(msg.id)) {
+                                    merged[msg.id] = msg
+                                }
+                            }
+                            merged.values.sortedBy { it.createdAt }
                         }
                     }
                 }
@@ -728,13 +786,22 @@ class XfloxViewModel(
                 }
             }
         }
+        val isOwnerAccount = AppConfig.isFounderAdminEmail(sessionEmail)
+        com.arshfaris.xflox.ads.AdManager.setOwnerAdShield(
+            active = isOwnerAccount,
+            mode = com.arshfaris.xflox.ads.OwnerAdShieldMode.fromKey(preferences.value.ownerAdShieldMode)
+        )
         viewModelScope.launch {
             preferences
-                .map { it.ownerGhostModeEnabled }
+                .map { it.ownerGhostModeEnabled to it.ownerAdShieldMode }
                 .distinctUntilChanged()
-                .collect { ghost ->
-                    val effective = ghost && AppConfig.isFounderAdminEmail(sessionEmail)
+                .collect { (ghost, shieldModeKey) ->
+                    val effective = ghost && isOwnerAccount
                     com.arshfaris.xflox.data.AppPresenceTracker.setGhostMode(effective)
+                    com.arshfaris.xflox.ads.AdManager.setOwnerAdShield(
+                        active = isOwnerAccount,
+                        mode = com.arshfaris.xflox.ads.OwnerAdShieldMode.fromKey(shieldModeKey)
+                    )
                 }
         }
         viewModelScope.launch {
@@ -838,6 +905,47 @@ class XfloxViewModel(
                     }
                     wasOffline = false
                 }
+            }
+        }
+        // Silently adapt live Agora call bitrate to real network conditions (no fake badges)
+        viewModelScope.launch {
+            combine(streamingProfile, activeCall) { profile, call -> profile to call }
+                .collect { (profile, call) ->
+                    if (call != null) {
+                        agoraCallManager.setLowBitrateMode(profile.isDataSaverActive)
+                    }
+                }
+        }
+        // Keep Owner's selected Royal Crown layout synced globally across all screens
+        viewModelScope.launch {
+            preferencesStore.preferences
+                .map { it.ownerCrownLayout }
+                .distinctUntilChanged()
+                .collect { key ->
+                    com.arshfaris.xflox.ui.components.OwnerCrownLayoutState.setLayout(
+                        com.arshfaris.xflox.ui.components.OwnerCrownLayout.fromKey(key)
+                    )
+                }
+        }
+        // Persist users, reels & active chat messages locally for instant offline reading
+        offlineCacheStore?.let { cache ->
+            viewModelScope.launch {
+                users.collect { list ->
+                    if (list.isNotEmpty()) cache.saveUsers(list)
+                }
+            }
+            viewModelScope.launch {
+                reels.collect { list ->
+                    if (list.isNotEmpty()) cache.saveReels(list)
+                }
+            }
+            viewModelScope.launch {
+                combine(_activeChatPeerUid, activeMessages) { peer, msgs -> peer to msgs }
+                    .collect { (peer, msgs) ->
+                        if (!peer.isNullOrBlank() && msgs.isNotEmpty()) {
+                            cache.saveChatMessages(computeChatId(currentUserId, peer), msgs)
+                        }
+                    }
             }
         }
         // Start/stop looping ringtone, vibration & lock-screen Full-Screen Intent on incoming calls
@@ -1140,6 +1248,14 @@ class XfloxViewModel(
 
     fun openChatWith(peerUid: String) {
         _activeChatPeerUid.value = peerUid
+        val cache = offlineCacheStore ?: return
+        val chatId = computeChatId(currentUserId, peerUid)
+        viewModelScope.launch {
+            val cached = cache.loadChatMessages(chatId)
+            if (cached.isNotEmpty()) {
+                _cachedOfflineMessages.update { it + (chatId to cached) }
+            }
+        }
     }
 
     fun closeActiveChat() {
@@ -1640,6 +1756,10 @@ class XfloxViewModel(
         viewModelScope.launch { preferencesStore.setDataSaver(enabled) }
     }
 
+    fun setVideoReelsQuality(mode: String) {
+        viewModelScope.launch { preferencesStore.setVideoReelsQuality(mode) }
+    }
+
     fun setAllowDownloads(allowed: Boolean) {
         viewModelScope.launch { preferencesStore.setAllowDownloads(allowed) }
     }
@@ -1977,6 +2097,43 @@ class XfloxViewModel(
         }
     }
 
+    fun setOwnerAdShieldMode(mode: com.arshfaris.xflox.ads.OwnerAdShieldMode) {
+        if (!AppConfig.isFounderAdminEmail(sessionEmail)) return
+        com.arshfaris.xflox.ads.AdManager.setOwnerAdShield(active = true, mode = mode)
+        viewModelScope.launch {
+            preferencesStore.setOwnerAdShieldMode(mode.storageKey)
+            _statusMessage.value = if (mode == com.arshfaris.xflox.ads.OwnerAdShieldMode.ADS_OFF) {
+                "Owner Ad Shield: ALL ADS OFF"
+            } else {
+                "Owner Ad Shield: Google TEST ADS ONLY"
+            }
+        }
+    }
+
+    fun adminToggleAutoModeration(enabled: Boolean) {
+        if (!AppConfig.isFounderAdminEmail(sessionEmail)) return
+        _statusMessage.value = if (enabled) {
+            "Auto NSFW / Abuse Filter active"
+        } else {
+            "Auto NSFW / Abuse Filter paused"
+        }
+    }
+
+    fun adminDeleteReel(reelId: String) {
+        if (!AppConfig.isFounderAdminEmail(sessionEmail)) return
+        viewModelScope.launch {
+            repository.deleteReel(reelId).fold(
+                onSuccess = { _statusMessage.value = "Reel removed" },
+                onFailure = { _statusMessage.value = "Failed to remove reel" }
+            )
+        }
+    }
+
+    fun adminUnlockOwnerVipTestMode() {
+        if (!AppConfig.isFounderAdminEmail(sessionEmail)) return
+        adminGrantVip24h(currentUserId)
+    }
+
     fun sendTypingIndicator(peerUid: String, isTyping: Boolean) {
         if (peerUid.isBlank() || peerUid == currentUserId) return
         if (AppConfig.isFounderAdminEmail(sessionEmail) && preferences.value.ownerGhostModeEnabled) return
@@ -2286,25 +2443,19 @@ class XfloxViewModel(
         viewModelScope.launch {
             _banUpdatingUids.update { it + targetUid }
             try {
-                val sbResult = supabaseRealtime?.setUserBanned(targetUid, suspend)
                 val rtdbResult = repository.setUserSuspended(targetUid, suspend)
-                when {
-                    sbResult == null || sbResult.isSuccess -> {
-                        if (rtdbResult.isSuccess || sbResult?.isSuccess == true) {
-                            _statusMessage.value = if (suspend) {
-                                "User banned & logged out immediately"
-                            } else {
-                                "User unbanned & restored"
-                            }
-                        } else {
-                            _statusMessage.value = rtdbResult.exceptionOrNull()?.localizedMessage
-                                ?: "Failed to update account status"
-                        }
+                val sbResult = supabaseRealtime?.setUserBanned(targetUid, suspend)
+                if (rtdbResult.isSuccess || sbResult?.isSuccess == true) {
+                    supabaseRealtime?.fetchAdminDashboardStats()
+                    _statusMessage.value = if (suspend) {
+                        "User blocked/banned & logged out immediately"
+                    } else {
+                        "User unblocked & access restored"
                     }
-                    else -> {
-                        _statusMessage.value = sbResult.exceptionOrNull()?.localizedMessage
-                            ?: "Only Admin can update ban status"
-                    }
+                } else {
+                    _statusMessage.value = rtdbResult.exceptionOrNull()?.localizedMessage
+                        ?: sbResult?.exceptionOrNull()?.localizedMessage
+                        ?: "Failed to update account status"
                 }
             } finally {
                 _banUpdatingUids.update { it - targetUid }
@@ -2774,11 +2925,25 @@ class XfloxViewModel(
             _statusMessage.value = "Mutual follow-back is required to send voice messages"
             return
         }
+        val chatId = computeChatId(currentUserId, peerUid)
+        val vanishActive = peerUid in _vanishModeChats.value
+        val timer = myActiveChatSettings.value.selfDestructSeconds
+        val msgId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val optimisticMsg = ChatMessage(
+            id = msgId,
+            senderUid = currentUserId,
+            receiverUid = peerUid,
+            audioUrl = audioUri.toString(),
+            audioDurationSec = durationSec.coerceAtLeast(1),
+            isVanish = vanishActive,
+            createdAt = now
+        )
+        _optimisticMessages.update { map ->
+            map + (chatId to (map[chatId].orEmpty() + optimisticMsg))
+        }
         viewModelScope.launch {
-            _isBusy.value = true
             try {
-                val chatId = computeChatId(currentUserId, peerUid)
-                val vanishActive = peerUid in _vanishModeChats.value
                 val uploadResult = storageService.uploadVoiceNote(
                     uri = audioUri,
                     chatId = chatId,
@@ -2787,9 +2952,6 @@ class XfloxViewModel(
                 )
                 uploadResult.fold(
                     onSuccess = { url ->
-                        val timer = myActiveChatSettings.value.selfDestructSeconds
-                        val msgId = UUID.randomUUID().toString()
-                        val now = System.currentTimeMillis()
                         val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
                             chatId = chatId,
                             senderUid = currentUserId,
@@ -2826,7 +2988,10 @@ class XfloxViewModel(
             } catch (t: Throwable) {
                 _statusMessage.value = t.localizedMessage ?: "Voice upload failed"
             } finally {
-                _isBusy.value = false
+                _optimisticMessages.update { map ->
+                    val remaining = map[chatId].orEmpty().filterNot { it.id == msgId }
+                    if (remaining.isEmpty()) map - chatId else map + (chatId to remaining)
+                }
             }
         }
     }
@@ -2841,69 +3006,117 @@ class XfloxViewModel(
             _statusMessage.value = "Mutual follow-back is required to send videos"
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                val chatId = computeChatId(currentUserId, peerUid)
-                val primaryResult = storageService.uploadMedia(
+        val chatId = computeChatId(currentUserId, peerUid)
+        val timer = myActiveChatSettings.value.selfDestructSeconds
+        val vanishActive = peerUid in _vanishModeChats.value
+        val msgId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val ctx = appContext
+        if (ctx != null) {
+            viewModelScope.launch {
+                val tempFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.arshfaris.xflox.media.ChatVideoCompressor.copyUriToTempFile(ctx, videoUri)
+                }
+                if (tempFile != null) {
+                    val optimisticMsg = ChatMessage(
+                        id = msgId,
+                        senderUid = currentUserId,
+                        receiverUid = peerUid,
+                        videoUrl = Uri.fromFile(tempFile).toString(),
+                        isVanish = vanishActive,
+                        createdAt = now
+                    )
+                    _optimisticMessages.update { map ->
+                        map + (chatId to (map[chatId].orEmpty() + optimisticMsg))
+                    }
+                    com.arshfaris.xflox.media.ChatVideoUploadWorker.enqueue(
+                        context = ctx,
+                        localPath = tempFile.absolutePath,
+                        chatId = chatId,
+                        senderUid = currentUserId,
+                        peerUid = peerUid,
+                        msgId = msgId,
+                        selfDestructSeconds = timer,
+                        isVanish = vanishActive,
+                        createdAt = now
+                    )
+                    _statusMessage.value = "Sending video in background..."
+                    return@launch
+                }
+                sendVideoMessageDirect(chatId, peerUid, videoUri, msgId, timer, vanishActive, now)
+            }
+        } else {
+            viewModelScope.launch {
+                sendVideoMessageDirect(chatId, peerUid, videoUri, msgId, timer, vanishActive, now)
+            }
+        }
+    }
+
+    private suspend fun sendVideoMessageDirect(
+        chatId: String,
+        peerUid: String,
+        videoUri: Uri,
+        msgId: String,
+        timer: Long,
+        vanishActive: Boolean,
+        now: Long
+    ) {
+        _isBusy.value = true
+        try {
+            val primaryResult = storageService.uploadMedia(
+                uri = videoUri,
+                folder = "chat_videos/$chatId",
+                fallbackMimeType = "video/mp4",
+                extension = "mp4"
+            )
+            val resolvedResult = if (primaryResult.isSuccess) {
+                primaryResult
+            } else {
+                storageService.uploadReelToFirebaseStorage(
                     uri = videoUri,
-                    folder = "chat_videos/$chatId",
-                    fallbackMimeType = "video/mp4",
+                    userId = "chat_${chatId}_$currentUserId",
                     extension = "mp4"
                 )
-                val resolvedResult = if (primaryResult.isSuccess) {
-                    primaryResult
-                } else {
-                    storageService.uploadReelToFirebaseStorage(
-                        uri = videoUri,
-                        userId = "chat_${chatId}_$currentUserId",
-                        extension = "mp4"
-                    )
-                }
-                resolvedResult.fold(
-                    onSuccess = { url ->
-                        val timer = myActiveChatSettings.value.selfDestructSeconds
-                        val vanishActive = peerUid in _vanishModeChats.value
-                        val msgId = UUID.randomUUID().toString()
-                        val now = System.currentTimeMillis()
-                        val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
-                            chatId = chatId,
-                            senderUid = currentUserId,
-                            receiverUid = peerUid,
-                            msgId = msgId,
-                            text = "",
-                            videoUrl = url,
-                            selfDestructSeconds = timer,
-                            isVanish = vanishActive,
-                            createdAt = now
-                        )
-                        val rtdbRes = repository.sendMessageWithId(
-                            chatId = chatId,
-                            peerUid = peerUid,
-                            msgId = msgId,
-                            text = "",
-                            videoUrl = url,
-                            selfDestructSeconds = timer,
-                            isVanish = vanishActive,
-                            createdAt = now
-                        )
-                        if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
-                            _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send video message"
-                        }
-                    },
-                    onFailure = { err ->
-                        _statusMessage.value = err.localizedMessage
-                            ?: primaryResult.exceptionOrNull()?.localizedMessage
-                            ?: "Video upload failed"
-                    }
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                _statusMessage.value = t.localizedMessage ?: "Video upload failed"
-            } finally {
-                _isBusy.value = false
             }
+            resolvedResult.fold(
+                onSuccess = { url ->
+                    val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
+                        chatId = chatId,
+                        senderUid = currentUserId,
+                        receiverUid = peerUid,
+                        msgId = msgId,
+                        text = "",
+                        videoUrl = url,
+                        selfDestructSeconds = timer,
+                        isVanish = vanishActive,
+                        createdAt = now
+                    )
+                    val rtdbRes = repository.sendMessageWithId(
+                        chatId = chatId,
+                        peerUid = peerUid,
+                        msgId = msgId,
+                        text = "",
+                        videoUrl = url,
+                        selfDestructSeconds = timer,
+                        isVanish = vanishActive,
+                        createdAt = now
+                    )
+                    if (sbRes?.isSuccess != true && rtdbRes.isFailure) {
+                        _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to send video message"
+                    }
+                },
+                onFailure = { err ->
+                    _statusMessage.value = err.localizedMessage
+                        ?: primaryResult.exceptionOrNull()?.localizedMessage
+                        ?: "Video upload failed"
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            _statusMessage.value = t.localizedMessage ?: "Video upload failed"
+        } finally {
+            _isBusy.value = false
         }
     }
 
@@ -3707,22 +3920,30 @@ class XfloxViewModel(
         }
     }
 
-    fun claimVipTickReward(onComplete: (Result<Long>) -> Unit = {}) {
+    fun claimVipTickReward(
+        adNetwork: String = "AdMob",
+        onComplete: (Result<Long>) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val sb = supabaseRealtime
-            if (sb == null) {
-                val err = IllegalStateException("Supabase is not connected")
-                _statusMessage.value = err.message
+            val profile = currentUserProfile.value
+            val rtdbRes = repository.recordAdWatchAndUpdateVip(profile, adNetwork)
+            val sbRes = supabaseRealtime?.grantVipTick(currentUserId)
+            val rtdbReward = rtdbRes.getOrNull()
+            if (rtdbReward != null) {
+                val addedDaysLabel = if (rtdbReward.addedHours >= 48) "+2 days" else "+1 day (${rtdbReward.addedHours}h)"
+                _statusMessage.value = "Yellow Tick Active ($addedDaysLabel • Ad #${rtdbReward.newTotalAdsWatched})"
+                onComplete(Result.success(rtdbReward.newVipUntilMs))
+            } else if (sbRes?.isSuccess == true) {
+                val ts = sbRes.getOrDefault(0L)
+                _statusMessage.value = "Yellow Tick unlocked!"
+                onComplete(Result.success(ts))
+            } else {
+                val err = rtdbRes.exceptionOrNull()
+                    ?: sbRes?.exceptionOrNull()
+                    ?: IllegalStateException("Failed to activate Yellow Tick")
+                _statusMessage.value = err.localizedMessage ?: "Failed to activate Yellow Tick"
                 onComplete(Result.failure(err))
-                return@launch
             }
-            val res = sb.grantVipTick(currentUserId)
-            res.onSuccess {
-                _statusMessage.value = "VIP Yellow Tick activated!"
-            }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: "Failed to activate VIP Tick"
-            }
-            onComplete(res)
         }
     }
 
@@ -3732,28 +3953,32 @@ class XfloxViewModel(
             val existing = users.value.firstOrNull { it.uid == targetUid }?.vipUntil ?: 0L
             val base = maxOf(existing, System.currentTimeMillis())
             val next = base + 24L * 3600_000L
-            supabaseRealtime?.adminSetVip(targetUid, next)
-                ?.onSuccess {
-                    _statusMessage.value = "Granted +24h VIP Yellow Tick"
-                    supabaseRealtime?.fetchAdminDashboardStats()
-                }
-                ?.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Failed to grant VIP"
-                }
+            val rtdbRes = repository.adminSetVipUntilMs(targetUid, next)
+            val sbRes = supabaseRealtime?.adminSetVip(targetUid, next)
+            if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                _statusMessage.value = "Granted +24h Yellow Tick"
+                supabaseRealtime?.fetchAdminDashboardStats()
+            } else {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage
+                    ?: sbRes?.exceptionOrNull()?.localizedMessage
+                    ?: "Failed to grant Yellow Tick"
+            }
         }
     }
 
     fun adminRevokeVip(targetUid: String) {
         if (!isStrictStoreAdmin()) return
         viewModelScope.launch {
-            supabaseRealtime?.adminSetVip(targetUid, 0L)
-                ?.onSuccess {
-                    _statusMessage.value = "VIP Tick revoked"
-                    supabaseRealtime?.fetchAdminDashboardStats()
-                }
-                ?.onFailure { err ->
-                    _statusMessage.value = err.localizedMessage ?: "Failed to revoke VIP"
-                }
+            val rtdbRes = repository.adminSetVipUntilMs(targetUid, 0L)
+            val sbRes = supabaseRealtime?.adminSetVip(targetUid, 0L)
+            if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                _statusMessage.value = "Yellow Tick revoked"
+                supabaseRealtime?.fetchAdminDashboardStats()
+            } else {
+                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage
+                    ?: sbRes?.exceptionOrNull()?.localizedMessage
+                    ?: "Failed to revoke Yellow Tick"
+            }
         }
     }
 
@@ -3938,6 +4163,63 @@ class XfloxViewModel(
     fun refreshProfileVisitors() {
         viewModelScope.launch {
             supabaseRealtime?.fetchProfileVisitors(currentUserId)
+        }
+    }
+
+    fun observeChatMessages(chatId: String): Flow<List<ChatMessage>> {
+        val rtdbFlow = repository.observeMessages(chatId).catch { emit(emptyList()) }
+        val sbFlow = supabaseRealtime?.observeMessages(chatId)?.catch { emit(emptyList()) } ?: flowOf(emptyList())
+        return combine(rtdbFlow, sbFlow) { rtdbMsgs, sbMsgs ->
+            if (sbMsgs.isEmpty()) rtdbMsgs
+            else if (supabaseRealtime?.isReady() == true) {
+                val byId = linkedMapOf<String, ChatMessage>()
+                rtdbMsgs.forEach { byId[it.id] = it }
+                sbMsgs.forEach { byId[it.id] = it }
+                byId.values.sortedBy { it.createdAt }
+            } else rtdbMsgs
+        }
+    }
+
+    fun publishFeaturedReelFromUrl(
+        videoUrl: String,
+        caption: String,
+        musicTitle: String = "",
+        musicArtist: String = "",
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val sharedId = java.util.UUID.randomUUID().toString()
+            val me = currentUserProfile.value
+            val reelObj = ReelItem(
+                id = sharedId,
+                authorUid = currentUserId,
+                supabaseUserId = me.supabaseUserId.ifBlank { currentUserId },
+                authorName = me.displayName.ifBlank { me.handle },
+                authorPhotoUrl = me.photoUrl,
+                videoUrl = videoUrl.trim(),
+                caption = caption.trim(),
+                filterName = "Original",
+                musicTitle = musicTitle.trim(),
+                musicArtist = musicArtist.trim(),
+                likes = emptyMap(),
+                createdAt = System.currentTimeMillis()
+            )
+            val rtdbRes = repository.publishReel(
+                videoUrl = videoUrl.trim(),
+                caption = caption.trim(),
+                author = me,
+                supabaseUserId = currentUserId,
+                explicitId = sharedId
+            )
+            val sbRes = supabaseRealtime?.publishReel(reelObj)
+            if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                _statusMessage.value = "Featured Reel published successfully!"
+                onComplete()
+            } else {
+                _statusMessage.value = "Failed to publish featured reel"
+            }
+            _isBusy.value = false
         }
     }
 

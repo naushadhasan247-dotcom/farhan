@@ -70,6 +70,9 @@ class UserPreferencesStore(private val context: Context) {
         val FLAT_TABLE_AUTO_HIDE_ENABLED = booleanPreferencesKey("flat_table_auto_hide_enabled")
         val WRIST_FLICK_PRIVATE_REVEAL_ENABLED = booleanPreferencesKey("wrist_flick_private_reveal_enabled")
         val OWNER_GHOST_MODE_ENABLED = booleanPreferencesKey("owner_ghost_mode_enabled")
+        val OWNER_AD_SHIELD_MODE = stringPreferencesKey("owner_ad_shield_mode")
+        val OWNER_CROWN_LAYOUT = stringPreferencesKey("owner_crown_layout")
+        val VIDEO_REELS_QUALITY = stringPreferencesKey("video_reels_quality")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
     }
 
@@ -123,7 +126,10 @@ class UserPreferencesStore(private val context: Context) {
                 stealthPrivateChatsEnabled = prefs[Keys.STEALTH_PRIVATE_CHATS_ENABLED] ?: true,
                 flatTableAutoHideEnabled = prefs[Keys.FLAT_TABLE_AUTO_HIDE_ENABLED] ?: true,
                 wristFlickPrivateRevealEnabled = prefs[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] ?: true,
-                ownerGhostModeEnabled = prefs[Keys.OWNER_GHOST_MODE_ENABLED] ?: false
+                ownerGhostModeEnabled = prefs[Keys.OWNER_GHOST_MODE_ENABLED] ?: false,
+                ownerAdShieldMode = prefs[Keys.OWNER_AD_SHIELD_MODE] ?: "TEST_ADS_ONLY",
+                ownerCrownLayout = prefs[Keys.OWNER_CROWN_LAYOUT] ?: "DIAMOND_GOLD",
+                videoReelsQuality = prefs[Keys.VIDEO_REELS_QUALITY] ?: if (prefs[Keys.DATA_SAVER] == true) "DATA_SAVER_480P" else "AUTO"
             )
         }
 
@@ -162,7 +168,31 @@ class UserPreferencesStore(private val context: Context) {
     }
 
     suspend fun setDataSaver(enabled: Boolean) {
-        context.xfloxDataStore.edit { it[Keys.DATA_SAVER] = enabled }
+        context.xfloxDataStore.edit {
+            it[Keys.DATA_SAVER] = enabled
+            if (enabled) it[Keys.VIDEO_REELS_QUALITY] = "DATA_SAVER_480P"
+        }
+    }
+
+    suspend fun setVideoReelsQuality(mode: String) {
+        val safe = when (mode.uppercase()) {
+            "DATA_SAVER_480P" -> "DATA_SAVER_480P"
+            "HIGH_1080P" -> "HIGH_1080P"
+            else -> "AUTO"
+        }
+        context.xfloxDataStore.edit {
+            it[Keys.VIDEO_REELS_QUALITY] = safe
+            it[Keys.DATA_SAVER] = (safe == "DATA_SAVER_480P")
+        }
+    }
+
+    suspend fun setOwnerCrownLayout(layoutKey: String) {
+        val safe = when (layoutKey.uppercase()) {
+            "SOVEREIGN_CREST" -> "SOVEREIGN_CREST"
+            "CYBER_GOLD_HALO" -> "CYBER_GOLD_HALO"
+            else -> "DIAMOND_GOLD"
+        }
+        context.xfloxDataStore.edit { it[Keys.OWNER_CROWN_LAYOUT] = safe }
     }
 
     suspend fun setAllowDownloads(allowed: Boolean) {
@@ -478,6 +508,10 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setOwnerGhostModeEnabled(enabled: Boolean) {
         context.xfloxDataStore.edit { it[Keys.OWNER_GHOST_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setOwnerAdShieldMode(mode: String) {
+        context.xfloxDataStore.edit { it[Keys.OWNER_AD_SHIELD_MODE] = mode }
     }
 
     fun observeXaiQuota(uid: String): Flow<com.arshfaris.xflox.model.XaiUsageQuota> {

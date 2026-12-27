@@ -9,12 +9,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -148,8 +153,13 @@ class MusicPlaybackService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
+    private var artworkJob: Job? = null
     private var exoPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    @Volatile
+    private var cachedArtworkUrl: String = ""
+    @Volatile
+    private var cachedArtworkBitmap: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -267,7 +277,38 @@ class MusicPlaybackService : Service() {
         MusicPlayerController.updateState {
             it.copy(isPlaying = true, isBuffering = true, positionMs = 0L, durationMs = current.rawDurationMs)
         }
+        loadArtworkAsync(current.artworkUrl)
         syncMediaSessionAndNotification()
+    }
+
+    private fun loadArtworkAsync(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank() || !clean.startsWith("http")) {
+            cachedArtworkUrl = ""
+            cachedArtworkBitmap = null
+            return
+        }
+        if (clean == cachedArtworkUrl && cachedArtworkBitmap != null) return
+        artworkJob?.cancel()
+        artworkJob = scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL(clean).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6_000
+                        readTimeout = 8_000
+                        instanceFollowRedirects = true
+                    }
+                    conn.inputStream.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }.getOrNull()
+            }
+            if (bitmap != null && MusicPlayerController.state.value.currentTrack?.artworkUrl?.trim() == clean) {
+                cachedArtworkUrl = clean
+                cachedArtworkBitmap = bitmap
+                syncMediaSessionAndNotification()
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -347,14 +388,16 @@ class MusicPlaybackService : Service() {
         val track = state.currentTrack
         val session = mediaSession
         if (session != null && track != null) {
-            session.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, track.title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, track.artist)
-                    .putString(MediaMetadata.METADATA_KEY_ALBUM, state.categoryLabel)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
-                    .build()
-            )
+            val metaBuilder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, track.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, track.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, state.categoryLabel)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
+            val art = if (track.artworkUrl.trim() == cachedArtworkUrl) cachedArtworkBitmap else null
+            if (art != null) {
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+            }
+            session.setMetadata(metaBuilder.build())
             val pbState = when {
                 state.isBuffering -> PlaybackState.STATE_BUFFERING
                 state.isPlaying -> PlaybackState.STATE_PLAYING
@@ -406,8 +449,10 @@ class MusicPlaybackService : Service() {
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
+        val art = if (track?.artworkUrl?.trim() == cachedArtworkUrl) cachedArtworkBitmap else null
         return Notification.Builder(this, MusicPlayerController.CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
+            .apply { if (art != null) setLargeIcon(art) }
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openAppIntent)
@@ -451,6 +496,7 @@ class MusicPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        artworkJob?.cancel()
         progressJob?.cancel()
         scope.cancel()
         runCatching {

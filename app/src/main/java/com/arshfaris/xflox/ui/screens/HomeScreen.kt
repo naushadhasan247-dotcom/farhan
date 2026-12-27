@@ -130,6 +130,7 @@ import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
 import com.arshfaris.xflox.ui.theme.NeonGold
+import com.arshfaris.xflox.ui.theme.NeonMagenta
 import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.NeonOrange
 import com.arshfaris.xflox.ui.theme.TextPrimary
@@ -176,6 +177,7 @@ fun HomeScreen(
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
+    var showMusicPlayer by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showStoryCreator by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
@@ -340,8 +342,41 @@ fun HomeScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val musicState by com.arshfaris.xflox.media.MusicPlayerController.state.collectAsStateWithLifecycle()
+                        IconButton(
+                            onClick = { showMusicPlayer = true },
+                            modifier = Modifier.testTag("top_music_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                (if (musicState.isPlaying) NeonMint else NeonMagenta).copy(alpha = if (musicState.isPlaying) 0.34f else 0.16f),
+                                                Color(0xCC0E1526)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        (if (musicState.isPlaying) NeonMint else NeonMagenta).copy(alpha = if (musicState.isPlaying) 0.85f else 0.42f),
+                                        RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = "Open Music Player",
+                                    tint = if (musicState.isPlaying) NeonMint else Color(0xFFDDE8FA),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = {
                                 showSearchBar = !showSearchBar
@@ -992,6 +1027,10 @@ fun HomeScreen(
             viewModel = viewModel,
             onDismiss = { showLiveRoomsSheet = false }
         )
+    }
+
+    if (showMusicPlayer) {
+        MusicPlayerDialog(onDismiss = { showMusicPlayer = false })
     }
 
     if (showNotifications) {

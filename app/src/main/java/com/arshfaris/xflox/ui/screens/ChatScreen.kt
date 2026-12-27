@@ -312,8 +312,14 @@ fun ChatScreen(
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
     val typingPeers by viewModel.typingPeers.collectAsStateWithLifecycle()
+    val allStories by viewModel.stories.collectAsStateWithLifecycle()
     val peer = remember(users, peerUid, currentUserProfile, isSelfChat) {
         if (isSelfChat) currentUserProfile else viewModel.resolvePeerProfile(peerUid)
+    }
+    val peerActiveStory = remember(allStories, peerUid, nowMillis) {
+        allStories
+            .filter { it.authorUid == peerUid && (it.expiresAt <= 0L || it.expiresAt > nowMillis) }
+            .maxByOrNull { it.createdAt }
     }
     val isPeerFounder = isFounderAdminProfile(peer)
     val isCurrentUserFounder = isFounderAdminProfile(currentUserProfile)
@@ -325,6 +331,8 @@ fun ChatScreen(
     var showVaultSetupForChat by remember { mutableStateOf(false) }
     var previewCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
+    var viewingPeerStory by remember { mutableStateOf<com.arshfaris.xflox.model.StoryItem?>(null) }
+    var showPeerProfileDialog by remember { mutableStateOf(false) }
     var showOwnerShieldSettings by remember { mutableStateOf(false) }
     var showOwnerFaceScanner by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
@@ -596,6 +604,8 @@ fun ChatScreen(
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showPendingScheduledDialog by remember { mutableStateOf(false) }
     var showContactAlertDialog by remember { mutableStateOf(false) }
+    var showAnimatedEmojiTray by remember { mutableStateOf(false) }
+    var chatEmojiRainBurst by remember { mutableStateOf<com.arshfaris.xflox.ui.components.EmojiRainBurst?>(null) }
     var pendingCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
 
     // Long-press Reaction & Action Menu State
@@ -641,8 +651,8 @@ fun ChatScreen(
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(96_000)
-                setAudioSamplingRate(44_100)
+                setAudioEncodingBitRate(48_000)
+                setAudioSamplingRate(32_000)
                 setMaxDuration(120_000)
                 setOutputFile(outFile.absolutePath)
                 prepare()
@@ -987,7 +997,21 @@ fun ChatScreen(
                     }
                     val livePresenceText = presenceStatus.label
 
-                    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    val hasActivePeerStory = peerActiveStory != null
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (peerActiveStory != null) {
+                                    viewingPeerStory = peerActiveStory
+                                } else {
+                                    showPeerProfileDialog = true
+                                }
+                            }
+                            .testTag("chat_header_avatar_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         if (isPeerFounder) {
                             FounderAnimatedGoldAvatarRing(avatarSize = 35.dp) {
                                 UserAvatar(
@@ -999,21 +1023,42 @@ fun ChatScreen(
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(42.dp)
+                                    .then(
+                                        if (hasActivePeerStory) {
+                                            Modifier.shadow(
+                                                elevation = 10.dp,
+                                                shape = CircleShape,
+                                                ambientColor = NeonCyan,
+                                                spotColor = NeonMagenta
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                     .clip(CircleShape)
                                     .border(
-                                        width = 1.8.dp,
+                                        width = if (hasActivePeerStory) 2.4.dp else 1.5.dp,
                                         brush = Brush.sweepGradient(
-                                            listOf(
-                                                NeonCyan,
-                                                NeonViolet,
-                                                NeonMagenta,
-                                                NeonCyan
-                                            )
+                                            if (hasActivePeerStory) {
+                                                listOf(
+                                                    NeonCyan,
+                                                    NeonMagenta,
+                                                    NeonGold,
+                                                    NeonViolet,
+                                                    NeonCyan
+                                                )
+                                            } else {
+                                                listOf(
+                                                    NeonCyan.copy(alpha = 0.55f),
+                                                    NeonViolet.copy(alpha = 0.45f),
+                                                    NeonCyan.copy(alpha = 0.55f)
+                                                )
+                                            }
                                         ),
                                         shape = CircleShape
                                     )
-                                    .padding(2.dp),
+                                    .padding(2.5.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 UserAvatar(
@@ -1027,6 +1072,7 @@ fun ChatScreen(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
+                                    .padding(end = 3.dp, bottom = 3.dp)
                                     .size(11.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF0A0D1A))
@@ -1042,7 +1088,10 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 10.dp, end = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showPeerProfileDialog = true }
+                            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            .testTag("chat_header_profile_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1924,6 +1973,25 @@ fun ChatScreen(
                     onSend = { finishAndSendVoiceRecording() }
                 )
             } else {
+                // Animated Heart, Love & Musical Emoji Tray
+                com.arshfaris.xflox.ui.components.ChatAnimatedEmojiTray(
+                    visible = showAnimatedEmojiTray,
+                    onEmojiTap = { kind ->
+                        com.arshfaris.xflox.ui.components.ChatEmojiSoundEngine.playFeedback(context, kind)
+                        chatEmojiRainBurst = com.arshfaris.xflox.ui.components.EmojiRainBurst(
+                            id = System.nanoTime(),
+                            emojis = kind.burstEmojis
+                        )
+                        val r = replyTargetMessage
+                        viewModel.sendTextMessage(
+                            peerUid = peerUid,
+                            text = kind.emoji,
+                            replyToId = r?.id.orEmpty(),
+                            replyToText = if (r != null) messagePreviewLabel(r) else ""
+                        )
+                        replyTargetMessage = null
+                    }
+                )
                 // Sleek Frosted Dark-Glass Composer Capsule with Neon Cyan-Magenta Rim & 3D Glossy Send Orb
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -2009,6 +2077,19 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .typingLoveBubbleAnchor(messageDraft)
                                     .testTag("chat_message_input")
+                            )
+                        }
+
+                        // Animated & Musical Emojis toggle
+                        IconButton(
+                            onClick = { showAnimatedEmojiTray = !showAnimatedEmojiTray },
+                            modifier = Modifier.testTag("chat_animated_emoji_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Animated and musical emojis",
+                                tint = if (showAnimatedEmojiTray) NeonMagenta else Color(0xFFA7B3CE),
+                                modifier = Modifier.size(21.dp)
                             )
                         }
 
@@ -2185,6 +2266,14 @@ fun ChatScreen(
                 onDismiss = { showOwnerFaceScanner = false }
             )
         }
+
+        // Full-screen floating particles for Animated & Musical Emojis
+        com.arshfaris.xflox.ui.components.EmojiRainOverlay(
+            burst = chatEmojiRainBurst,
+            isLowRamDevice = false,
+            onFinished = { chatEmojiRainBurst = null },
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Bottom-anchored frosted-glass Attachment Slide-Out Drawer (rises smoothly from bottom input bar)
         AnimatedVisibility(
@@ -2775,6 +2864,26 @@ fun ChatScreen(
         FullScreenMediaViewerDialog(
             media = viewingMedia,
             onDismiss = { activeMediaViewer = null }
+        )
+    }
+
+    val openPeerStory = viewingPeerStory
+    if (openPeerStory != null) {
+        StoryViewerDialog(
+            story = openPeerStory,
+            currentUserId = viewModel.currentUserId,
+            allUsers = users,
+            onViewed = { viewModel.recordStoryView(it) },
+            onDismiss = { viewingPeerStory = null }
+        )
+    }
+
+    if (showPeerProfileDialog) {
+        OtherUserProfileDialog(
+            targetUid = peerUid,
+            viewModel = viewModel,
+            onOpenChat = { showPeerProfileDialog = false },
+            onDismiss = { showPeerProfileDialog = false }
         )
     }
 }

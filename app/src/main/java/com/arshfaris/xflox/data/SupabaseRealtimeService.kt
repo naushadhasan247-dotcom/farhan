@@ -1288,11 +1288,37 @@ class SupabaseRealtimeService(private val context: Context) {
             .atStartOfDay(java.time.ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli()
-        val vipLogsRaw = executeRest("vip_ad_logs?select=id,created_at&created_at=gte.$startOfUtcDayMs&limit=5000").getOrNull()
-        val vipAdsToday = if (!vipLogsRaw.isNullOrBlank()) {
-            runCatching { JSONArray(vipLogsRaw).length() }.getOrDefault(0)
-        } else {
-            0
+        val vipLogsRaw = executeRest("vip_ad_logs?select=*&order=created_at.desc&limit=120").getOrNull()
+        val adWatchLogs = mutableListOf<com.arshfaris.xflox.model.AdWatcherLog>()
+        var vipAdsToday = 0
+        if (!vipLogsRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(vipLogsRaw)
+                val profileById = profiles.associateBy { it.uid }
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uid = obj.optString("user_id").ifBlank { obj.optString("uid") }
+                    val watchedAt = parseTimestampMillis(obj.opt("created_at"))
+                    if (watchedAt >= startOfUtcDayMs) vipAdsToday++
+                    val p = profileById[uid]
+                    if (uid.isNotBlank()) {
+                        adWatchLogs.add(
+                            com.arshfaris.xflox.model.AdWatcherLog(
+                                id = obj.optString("id").ifBlank { "${uid}_$watchedAt" },
+                                uid = uid,
+                                displayName = p?.displayName.orEmpty().ifBlank { obj.optString("display_name") },
+                                handle = (p?.handle ?: obj.optString("username")).trim().removePrefix("@"),
+                                shortCode = p?.shortCode.orEmpty().ifBlank { obj.optString("xf_id").ifBlank { "XF-${uid.take(5).uppercase()}" } },
+                                watchedAt = watchedAt,
+                                totalAdsWatched = obj.optInt("total_ads_watched", p?.totalVipAdsWatched ?: 1).coerceAtLeast(1),
+                                rewardHours = obj.optInt("reward_hours", 24).coerceAtLeast(24),
+                                vipUntilAfter = parseTimestampMillis(obj.opt("vip_until_after")).takeIf { it > 0L } ?: (p?.vipUntil ?: 0L),
+                                adNetwork = obj.optString("ad_network").ifBlank { "AdMob" }
+                            )
+                        )
+                    }
+                }
+            }
         }
         val activeVipUsers = profiles.count { it.vipUntil > nowMs }
         val reportsList = fetchUserReports().getOrDefault(emptyList())
@@ -1310,6 +1336,7 @@ class SupabaseRealtimeService(private val context: Context) {
             userActivity = activityMap,
             blockPairs = blockPairs.sortedByDescending { it.createdAt },
             reports = reportsList,
+            adWatchLogs = adWatchLogs.sortedByDescending { it.watchedAt },
             isLoading = false,
             lastSyncedAt = nowMs,
             error = null

@@ -234,7 +234,9 @@ class ExampleRobolectricTest {
         assertTrue(names.contains("Noir Pro"))
         assertTrue(names.contains("Classic B&W"))
         assertTrue(names.contains("Golden Hour"))
-        assertEquals(27, CameraFilterPreset.entries.size)
+        assertTrue(names.contains("Velvet Portrait"))
+        assertTrue(names.contains("Teal & Orange Cinema"))
+        assertEquals(29, CameraFilterPreset.entries.size)
 
         CameraFilterPreset.entries.forEach { preset ->
             assertEquals(20, preset.matrixValues.size)
@@ -897,12 +899,12 @@ class ExampleRobolectricTest {
         assertEquals(850_000, fourGProfile.maxVideoBitrateBps)
         assertEquals(540, fourGProfile.maxVideoWidth)
         assertEquals(960, fourGProfile.maxVideoHeight)
-        assertEquals("4G • DATA SAVER", fourGProfile.badgeLabel)
+        assertEquals("", fourGProfile.badgeLabel)
 
         val fiveGProfile = com.arshfaris.xflox.sync.StreamingProfile.forTier(fiveG)
         assertFalse(fiveGProfile.isDataSaverActive)
         assertEquals(Int.MAX_VALUE, fiveGProfile.maxVideoBitrateBps)
-        assertEquals("5G • MAX HD", fiveGProfile.badgeLabel)
+        assertEquals("", fiveGProfile.badgeLabel)
 
         val slowProfile = com.arshfaris.xflox.sync.StreamingProfile.forTier(slowCell)
         assertTrue(slowProfile.isDataSaverActive)

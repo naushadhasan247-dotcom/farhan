@@ -293,16 +293,23 @@ object AppConfig {
             ZEGO_APP_SIGN.isConfiguredValue("your-zego-app-sign", "placeholder") &&
             ZEGO_APP_SIGN.length >= 32
 
-    fun isAdMobConfigured(): Boolean =
+    fun isAdMobAppIdConfigured(): Boolean =
         ADMOB_APP_ID.isConfiguredValue("your-admob-app-id", "placeholder", "3940256099942544") &&
+            ADMOB_APP_ID_REGEX.matches(ADMOB_APP_ID)
+
+    fun isAdMobConfigured(): Boolean =
+        isAdMobAppIdConfigured() &&
             ADMOB_BANNER_ID.isConfiguredValue("your-admob-banner-id", "placeholder", "3940256099942544") &&
-            ADMOB_APP_ID_REGEX.matches(ADMOB_APP_ID) &&
             ADMOB_AD_UNIT_REGEX.matches(ADMOB_BANNER_ID)
 
+    fun isAdMobInterstitialConfigured(): Boolean =
+        isAdMobAppIdConfigured() &&
+            ADMOB_INTERSTITIAL_ID.isConfiguredValue("your-admob-interstitial-id", "placeholder", "3940256099942544") &&
+            ADMOB_AD_UNIT_REGEX.matches(ADMOB_INTERSTITIAL_ID)
+
     fun isAdMobRewardedConfigured(): Boolean =
-        ADMOB_APP_ID.isConfiguredValue("your-admob-app-id", "placeholder", "3940256099942544") &&
+        isAdMobAppIdConfigured() &&
             ADMOB_REWARDED_ID.isConfiguredValue("your-admob-rewarded-id", "placeholder", "3940256099942544") &&
-            ADMOB_APP_ID_REGEX.matches(ADMOB_APP_ID) &&
             ADMOB_AD_UNIT_REGEX.matches(ADMOB_REWARDED_ID)
 
     fun isUnityAdsConfigured(): Boolean =
@@ -314,11 +321,12 @@ object AppConfig {
             STARTIO_APP_ID_REGEX.matches(STARTIO_APP_ID)
 
     fun isAdsConfiguredFor(network: AdNetworkType): Boolean = when (network) {
-        AdNetworkType.ADMOB -> isAdMobConfigured()
+        AdNetworkType.ADMOB -> isAdMobConfigured() || isAdMobInterstitialConfigured() || isAdMobRewardedConfigured()
         AdNetworkType.UNITY -> isUnityAdsConfigured()
         AdNetworkType.STARTIO -> isStartIoConfigured()
     }
 
     fun isAnyAdConfigured(): Boolean =
-        isAdMobConfigured() || isUnityAdsConfigured() || isStartIoConfigured()
+        isAdMobConfigured() || isAdMobInterstitialConfigured() || isAdMobRewardedConfigured() ||
+            isUnityAdsConfigured() || isStartIoConfigured()
 }

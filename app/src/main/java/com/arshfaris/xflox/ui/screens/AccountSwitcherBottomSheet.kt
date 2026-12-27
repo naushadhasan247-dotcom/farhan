@@ -129,7 +129,7 @@ fun AccountSwitcherBottomSheet(
                     val isActive = session.userId == activeUserId
                     val isOwner = isFounderAdminEmail(session.email)
                     val displayHandle = session.username.trim().removePrefix("@")
-                        .ifBlank { session.email.substringBefore("@") }
+                        .ifBlank { "xflox_${session.userId.take(6).lowercase()}" }
 
                     Surface(
                         onClick = { onSwitchAccount(entry) },
@@ -209,7 +209,9 @@ fun AccountSwitcherBottomSheet(
                                     }
                                 }
                                 Text(
-                                    text = session.fullName.ifBlank { session.email },
+                                    text = session.fullName.ifBlank { "@$displayHandle" }
+                                        .takeUnless { it.contains("@") && it.contains(".") }
+                                        ?: "@$displayHandle",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     maxLines = 1,

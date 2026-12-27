@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PeopleOutline
+import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
@@ -77,8 +78,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.computeChatId
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.model.formatCompactCount
+import com.arshfaris.xflox.ui.components.ChatVideoThumbnail
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -590,6 +593,25 @@ fun OtherUserProfileDialog(
     val userReels = remember(reels, targetUid) { reels.filter { it.authorUid == targetUid } }
 
     val isSelf = targetUid == myUid
+    val sharedChatId = remember(myUid, targetUid) { computeChatId(myUid, targetUid) }
+    val chatMessages by remember(sharedChatId, isSelf) {
+        if (isSelf || myUid.isBlank() || targetUid.isBlank()) {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        } else {
+            viewModel.observeChatMessages(sharedChatId)
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val sharedMediaItems = remember(chatMessages) {
+        chatMessages
+            .mapNotNull { msg ->
+                when {
+                    msg.videoUrl.isNotBlank() -> Triple(msg.id, msg.videoUrl, true)
+                    msg.imageUrl.isNotBlank() -> Triple(msg.id, msg.imageUrl, false)
+                    else -> null
+                }
+            }
+            .reversed()
+    }
     val followStatus = when {
         isSelf -> FollowStatus.MUTUAL
         targetUid in myFollowing && targetUid in myFollowers -> FollowStatus.MUTUAL
@@ -929,7 +951,7 @@ fun OtherUserProfileDialog(
                     }
                 }
 
-                // Posts | Reels Tabs
+                // Posts | Reels | Shared Media Tabs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -948,13 +970,22 @@ fun OtherUserProfileDialog(
                         modifier = Modifier.weight(1f),
                         onClick = { selectedTab = 1 }
                     )
+                    if (!isSelf) {
+                        OtherProfileTab(
+                            icon = Icons.Rounded.PermMedia,
+                            label = "Shared (${sharedMediaItems.size})",
+                            selected = selectedTab == 2,
+                            modifier = Modifier.weight(1f),
+                            onClick = { selectedTab = 2 }
+                        )
+                    }
                 }
 
-                val gridItems = remember(selectedTab, userPosts, userReels) {
-                    if (selectedTab == 0) {
-                        userPosts.map { Triple(it.id, it.mediaUrl, it.isVideo) }
-                    } else {
-                        userReels.map { Triple(it.id, it.videoUrl, true) }
+                val gridItems = remember(selectedTab, userPosts, userReels, sharedMediaItems) {
+                    when (selectedTab) {
+                        0 -> userPosts.map { Triple(it.id, it.mediaUrl, it.isVideo) }
+                        1 -> userReels.map { Triple(it.id, it.videoUrl, true) }
+                        else -> sharedMediaItems
                     }
                 }
 
@@ -968,13 +999,21 @@ fun OtherUserProfileDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (selectedTab == 0) Icons.Rounded.GridOn else Icons.Rounded.Movie,
+                                imageVector = when (selectedTab) {
+                                    0 -> Icons.Rounded.GridOn
+                                    1 -> Icons.Rounded.Movie
+                                    else -> Icons.Rounded.PermMedia
+                                },
                                 contentDescription = null,
                                 tint = NeonMagenta.copy(alpha = 0.8f),
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
-                                text = if (selectedTab == 0) "No posts yet" else "No reels yet",
+                                text = when (selectedTab) {
+                                    0 -> "No posts yet"
+                                    1 -> "No reels yet"
+                                    else -> "No shared media yet"
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = TextPrimary
                             )
@@ -1003,12 +1042,20 @@ fun OtherUserProfileDialog(
                                                 )
                                             }
                                     ) {
-                                        AsyncImage(
-                                            model = mediaUrl,
-                                            contentDescription = if (isVideo) "Creator reel" else "Creator post",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        if (isVideo && selectedTab == 2) {
+                                            ChatVideoThumbnail(
+                                                videoUrl = mediaUrl,
+                                                contentDescription = "Shared video",
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            AsyncImage(
+                                                model = mediaUrl,
+                                                contentDescription = if (isVideo) "Creator reel" else "Creator media",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                         if (isVideo) {
                                             Box(
                                                 modifier = Modifier

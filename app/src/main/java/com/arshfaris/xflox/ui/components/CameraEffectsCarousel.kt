@@ -34,12 +34,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlutterDash
 import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -724,6 +726,8 @@ fun ArLensCarouselRow(
                 ArFaceFilter.HEART_EYES -> Icons.Rounded.VolunteerActivism
                 ArFaceFilter.BUNNY_EARS -> Icons.Rounded.CrueltyFree
                 ArFaceFilter.ANGEL_HALO -> Icons.Rounded.Flare
+                ArFaceFilter.GLOWING_EYES -> Icons.Rounded.RemoveRedEye
+                ArFaceFilter.PARTICLE_AURA -> Icons.Rounded.BlurOn
             }
             Column(
                 modifier = Modifier

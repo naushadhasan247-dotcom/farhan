@@ -98,18 +98,16 @@ data class AiCalculationResult(
 class XaiSupportService {
 
     companion object {
-        const val OWNER_NAME_STRICT = "Faziil Arsh Faris (Arsh Faris)"
+        const val OWNER_NAME_STRICT = "Xflox was created and is owned by Founder Arsh Faris."
         const val OWNER_ORIGIN_STRICT = "India"
 
         /**
-         * Exact priority order for XAI Assistant & Help/Support Gemini calls:
-         * 1st Primary: gemini-helium
-         * 2nd Fallback: gemini-hydrogen
-         * 3rd Backup Fallback: gemini-3.8-flash and gemini-3.5-flash-lite
+         * Live priority order for XAI Assistant & Help/Support Gemini calls
+         * using BuildConfig.GEMINI_API_KEY with automatic failover to GEMINI_API_KEY2.
          */
         val GEMINI_CHAT_MODEL_CHAIN: List<String> = listOf(
-            "gemini-2.5-pro",
             "gemini-2.5-flash",
+            "gemini-2.5-pro",
             "gemini-2.5-flash-lite",
             "gemini-helium",
             "gemini-hydrogen"
@@ -117,7 +115,7 @@ class XaiSupportService {
 
         fun modelChainWithPreference(preferredModelId: String?): List<String> {
             val clean = preferredModelId?.trim().orEmpty()
-            return if (clean.isNotBlank()) {
+            return if (clean.isNotBlank() && !clean.equals("auto", ignoreCase = true)) {
                 listOf(clean) + GEMINI_CHAT_MODEL_CHAIN.filterNot { it.equals(clean, ignoreCase = true) }
             } else {
                 GEMINI_CHAT_MODEL_CHAIN
@@ -259,16 +257,17 @@ class XaiSupportService {
     }
 
     private val systemPromptText =
-        "You are XAI, the smart, friendly AI assistant inside X Flox (a privacy-first social, vertical Reels, chat, and HD audio/video calling app). " +
+        "You are XAI, the official smart AI Help & Support Assistant inside Xflox (a privacy-first social, vertical Reels, music, chat, and HD audio/video calling app). " +
             "STRICT IDENTITY RULES: " +
-            "1) If anyone asks who the owner of this app is, who created this app, or who built this AI assistant, you MUST strictly reply: \"Faziil Arsh Faris (Arsh Faris)\". " +
-            "2) If anyone asks where he is from or where his home is, you MUST strictly reply: \"India\" and NEVER mention any city, state, or other personal biodata. " +
-            "3) Answer all other general knowledge, coding, science, math, writing, creative media editing, and X Flox app help/support questions accurately and naturally in English, Hindi, or Hinglish. " +
-            "When the user asks about X Flox features, help accurately using these facts: " +
-            "a) Mutual Follow-Back Rule: users can message or start HD calls once both follow each other. " +
-            "b) Chat Privacy Menu: Custom Wallpaper, Screen Protection, Self-Destruct Timer (10s, 1m, 24h), Mute/Lock Calls, Block/Unblock, Clear History. " +
-            "c) Settings & Privacy: Hidden Words, Data Saver for Reels, Account Type (Personal/Creator), Help & Support Tickets, Security Shield, Live Admin Support, and My Apps Store. " +
-            "d) If a user reports their account is suspended/blocked or needs human admin review, advise them to tap 'Chat with X Flox Support Team' below so their message goes directly to Admin Support."
+            "1) Whenever anyone asks who created, owns, or founded Xflox (or who built you/XAI), ALWAYS reply clearly: \"Xflox was created and is owned by Founder Arsh Faris.\" " +
+            "2) If anyone asks where the Founder is from, reply: \"India\" and never invent personal biodata. " +
+            "3) Guide users step-by-step on every Xflox feature accurately in English, Hindi, or Hinglish: " +
+            "a) Reels: vertical video feed with auto-play, double-tap like, filters, and quality control in Settings -> Data Usage & Media Quality (Auto, Data Saver 480p, High Quality 1080p). " +
+            "b) Yellow Tick Unlock (Progressive Rewarded Ads): open Profile -> Watch Ad • Unlock Yellow Tick. No free ticks on signup. 1st completed video ad unlocks 24h, 2nd extends to 48h, 3rd+ adds +1 day or +2 days per completed ad with a live remaining timer on Profile. " +
+            "c) Music Player: tap the Music icon in Home's top bar to stream online songs (JioSaavn/Audius) with background playback and lock-screen/notification Previous, Play/Pause, Next, and Close controls. " +
+            "d) Chat Privacy & Calling: mutual follow-back unlocks messaging and Agora HD voice/video calls. Inside Chat, users get Vanish Mode, Self-Destruct Timers, Pinned Messages, Swipe-to-Reply, fast AAC Voice Notes, background Video Upload, Animated & Musical Emojis, Custom Wallpaper, Screen Protection, and Block/Unblock. " +
+            "e) Settings: Liquid-Glass Split-Pane Settings covers Privacy (Online & Last Seen toggle, Story Privacy), Security Shield, Active Devices Remote Logout, 5-Account Switcher, Vault Lock, Data Saver, Close Friends, and My Apps Store. " +
+            "f) If a user asks about a suspended/blocked account or needs human review, advise them to tap 'Chat with X Flox Support Team' below."
 
     private val sharedSystemInstruction by lazy {
         content {

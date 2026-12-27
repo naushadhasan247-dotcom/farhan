@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -322,6 +324,14 @@ fun LiveSupportChatDialog(
 
 @Composable
 fun AdminControlCenterDialog(
+    viewModel: XfloxViewModel,
+    onDismiss: () -> Unit
+) {
+    SovereignAdminCoreDialog(viewModel = viewModel, onDismiss = onDismiss)
+}
+
+@Composable
+private fun LegacyAdminControlCenterUnused(
     viewModel: XfloxViewModel,
     onDismiss: () -> Unit
 ) {
@@ -650,6 +660,20 @@ fun AdminControlCenterDialog(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("admin_tab_reports")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = activeTab == 5,
+                            onClick = { activeTab = 5 },
+                            label = { Text("Publish Reel") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonCyan.copy(alpha = 0.25f),
+                                selectedLabelColor = NeonCyan
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_tab_publish_reel")
                         )
                     }
                 }
@@ -1321,7 +1345,7 @@ fun AdminControlCenterDialog(
                             }
                         }
                     }
-                } else {
+                } else if (activeTab == 3) {
                     var minVersionText by remember(updatePolicy.minRequiredVersionCode) {
                         mutableStateOf(updatePolicy.minRequiredVersionCode.toString())
                     }
@@ -1503,6 +1527,224 @@ fun AdminControlCenterDialog(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text("Push Live Force Update", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (activeTab == 5) {
+                    var reelVideoUrl by remember { mutableStateOf("") }
+                    var selectedReelVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+                    var reelCaption by remember { mutableStateOf("") }
+                    var reelMusicTitle by remember { mutableStateOf("") }
+                    var reelMusicArtist by remember { mutableStateOf("") }
+                    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+                    val reelVideoPicker = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.PickVisualMedia()
+                    ) { uri ->
+                        if (uri != null) {
+                            selectedReelVideoUri = uri
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
+                                    Column {
+                                        Text(
+                                            text = "Publish Featured Reel (Admin Uploader)",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "Upload .mp4 from gallery or paste direct .mp4 URL straight to Supabase",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NeonGold
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        reelVideoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_pick_reel_video_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selectedReelVideoUri != null) NeonMint else NeonCyan.copy(alpha = 0.7f)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VideoLibrary,
+                                        contentDescription = "Pick video from gallery",
+                                        tint = if (selectedReelVideoUri != null) NeonMint else NeonCyan
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (selectedReelVideoUri != null) {
+                                            "MP4 Selected from Gallery (Tap to Change)"
+                                        } else {
+                                            "Select .mp4 Video from Gallery"
+                                        },
+                                        color = if (selectedReelVideoUri != null) NeonMint else NeonCyan,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (selectedReelVideoUri != null) {
+                                    TextButton(
+                                        onClick = { selectedReelVideoUri = null },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Clear selected file (use URL instead)", color = TextSecondary)
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = reelVideoUrl,
+                                    onValueChange = { reelVideoUrl = it },
+                                    label = { Text("Or Paste Direct .mp4 Video URL") },
+                                    placeholder = { Text("https://...", color = TextSecondary) },
+                                    singleLine = true,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_reel_url_input"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors()
+                                )
+
+                                OutlinedTextField(
+                                    value = reelCaption,
+                                    onValueChange = { reelCaption = it },
+                                    label = { Text("Reel Caption / Hashtags") },
+                                    placeholder = { Text("Featured reel #xflox", color = TextSecondary) },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_reel_caption_input"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors()
+                                )
+
+                                OutlinedTextField(
+                                    value = reelMusicTitle,
+                                    onValueChange = { reelMusicTitle = it },
+                                    label = { Text("Music Title (Optional)") },
+                                    singleLine = true,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors()
+                                )
+
+                                OutlinedTextField(
+                                    value = reelMusicArtist,
+                                    onValueChange = { reelMusicArtist = it },
+                                    label = { Text("Music Artist (Optional)") },
+                                    singleLine = true,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors()
+                                )
+
+                                val canPublish = !isBusy && (selectedReelVideoUri != null || reelVideoUrl.isNotBlank())
+                                Button(
+                                    enabled = canPublish,
+                                    onClick = {
+                                        val pickedUri = selectedReelVideoUri
+                                        val taggedCaption = reelCaption.trim().let { c ->
+                                            if (c.contains("#featured", ignoreCase = true) || c.contains("featured", ignoreCase = true)) c
+                                            else if (c.isBlank()) "#featured" else "$c #featured"
+                                        }
+                                        if (pickedUri != null) {
+                                            val musicAttachment = if (reelMusicTitle.isNotBlank()) {
+                                                com.arshfaris.xflox.data.MusicAttachment(
+                                                    title = reelMusicTitle.trim(),
+                                                    artist = reelMusicArtist.trim(),
+                                                    audioUrlOrUri = "",
+                                                    isLocalFile = false
+                                                )
+                                            } else null
+                                            viewModel.uploadAndPublishReel(
+                                                videoUri = pickedUri,
+                                                caption = taggedCaption,
+                                                music = musicAttachment,
+                                                onComplete = {
+                                                    selectedReelVideoUri = null
+                                                    reelVideoUrl = ""
+                                                    reelCaption = ""
+                                                    reelMusicTitle = ""
+                                                    reelMusicArtist = ""
+                                                }
+                                            )
+                                        } else {
+                                            viewModel.publishFeaturedReelFromUrl(
+                                                videoUrl = reelVideoUrl,
+                                                caption = taggedCaption,
+                                                musicTitle = reelMusicTitle,
+                                                musicArtist = reelMusicArtist,
+                                                onComplete = {
+                                                    reelVideoUrl = ""
+                                                    reelCaption = ""
+                                                    reelMusicTitle = ""
+                                                    reelMusicArtist = ""
+                                                }
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .testTag("admin_publish_featured_reel_button"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 50.dp)
+                                            .background(XfloxPrimaryButtonGradient, RoundedCornerShape(16.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isBusy) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Text("Uploading Reel...", color = Color.White, fontWeight = FontWeight.Bold)
+                                            }
+                                        } else {
+                                            Text("Publish Featured Reel", color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }

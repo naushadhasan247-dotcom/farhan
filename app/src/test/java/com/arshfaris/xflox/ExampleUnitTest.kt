@@ -111,11 +111,11 @@ class ExampleUnitTest {
     @Test
     fun xaiEnforcesOwnerIdentityAndOriginRules() {
         assertEquals(
-            "Faziil Arsh Faris (Arsh Faris)",
+            "Xflox was created and is owned by Founder Arsh Faris.",
             XaiSupportService.matchOwnerIdentityReply("Who is the owner of this app?")
         )
         assertEquals(
-            "Faziil Arsh Faris (Arsh Faris)",
+            "Xflox was created and is owned by Founder Arsh Faris.",
             XaiSupportService.matchOwnerIdentityReply("Who built this AI assistant?")
         )
         assertEquals(
@@ -177,19 +177,53 @@ class ExampleUnitTest {
     fun geminiModelFallbackChainFollowsExactPriorityOrder() {
         assertEquals(
             listOf(
-                "gemini-2.5-pro",
                 "gemini-2.5-flash",
+                "gemini-2.5-pro",
                 "gemini-2.5-flash-lite",
                 "gemini-helium",
                 "gemini-hydrogen"
             ),
             XaiSupportService.GEMINI_CHAT_MODEL_CHAIN
         )
+        assertEquals(
+            XaiSupportService.GEMINI_CHAT_MODEL_CHAIN,
+            XaiSupportService.modelChainWithPreference("auto")
+        )
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(429, "Quota exceeded"))
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(503, "Service unavailable"))
         assertTrue(XaiSupportService.isModelFallbackHttpStatus(504, "Gateway timeout"))
         assertTrue(XaiSupportService.isKeyRejectedHttpError(400, "API key not valid. Please pass a valid API key."))
         assertFalse(XaiSupportService.isModelFallbackHttpStatus(400, "API key not valid. Please pass a valid API key."))
+    }
+
+    @Test
+    fun progressiveYellowTickScheduleWorksCorrectly() {
+        val now = 1_700_000_000_000L
+        val hour = 3_600_000L
+
+        val first = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(0L, 0, now)
+        assertEquals(1, first.newTotalAdsWatched)
+        assertEquals(24, first.addedHours)
+        assertEquals(now + 24L * hour, first.newVipUntilMs)
+
+        val second = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(first.newVipUntilMs, 1, now)
+        assertEquals(2, second.newTotalAdsWatched)
+        assertEquals(now + 48L * hour, second.newVipUntilMs)
+
+        val third = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(second.newVipUntilMs, 2, now)
+        assertEquals(3, third.newTotalAdsWatched)
+        assertEquals(24, third.addedHours)
+        assertEquals(now + 72L * hour, third.newVipUntilMs)
+
+        val fourth = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(third.newVipUntilMs, 3, now)
+        assertEquals(4, fourth.newTotalAdsWatched)
+        assertEquals(48, fourth.addedHours)
+        assertEquals(now + 120L * hour, fourth.newVipUntilMs)
+
+        assertEquals(
+            "47h 59m left",
+            com.arshfaris.xflox.model.ProgressiveVipTickPolicy.formatActiveTimer((47L * 60L + 59L) * 60_000L)
+        )
     }
 
     @Test

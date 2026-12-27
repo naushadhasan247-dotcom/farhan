@@ -105,7 +105,7 @@ class XfloxFeatureUpgradesTest {
 
     @Test
     fun cameraFilterCatalogHasInstagramPresetsAndArFaceLenses() {
-        assertEquals(27, CameraFilterPreset.entries.size)
+        assertEquals(29, CameraFilterPreset.entries.size)
         val names = CameraFilterPreset.entries.map { it.displayName }
         assertEquals(names.size, names.distinct().size)
 
@@ -127,7 +127,7 @@ class XfloxFeatureUpgradesTest {
         assertTrue(CameraFilterPreset.GLITCH_RGB_SPLIT.isBeatReactiveGlitch)
 
         val arEntries = com.arshfaris.xflox.model.ArFaceFilter.entries
-        assertEquals(19, arEntries.size)
+        assertEquals(21, arEntries.size)
         val arNames = arEntries.map { it.displayName }
         assertEquals(arNames.size, arNames.distinct().size)
         val arShortLabels = arEntries.map { it.shortLabel }

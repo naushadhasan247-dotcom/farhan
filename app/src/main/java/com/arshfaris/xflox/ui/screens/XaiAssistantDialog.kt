@@ -226,29 +226,47 @@ fun XaiSupportAssistantDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Gemini Model Switcher (Gemini Pro (Helium) / Gemini Flash / Gemini Flash-Lite)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(XaiModelOption.entries) { modelOption ->
-                        val isSelected = selectedModel == modelOption
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { viewModel.selectXaiModel(modelOption) },
-                            label = {
-                                Text(
-                                    text = modelOption.displayName,
-                                    maxLines = 1,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = NeonGold.copy(alpha = 0.24f),
-                                selectedLabelColor = NeonGold,
-                                labelColor = TextSecondary
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("xai_model_chip_${modelOption.modelId}")
-                        )
+                // Gemini Model Selector Pill (Auto / Helium / Flash 3 Lightest / Pro Core)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xAA0C1322),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("xai_model_selector_pill")
+                ) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(XaiModelOption.entries) { modelOption ->
+                            val isSelected = selectedModel == modelOption
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.selectXaiModel(modelOption) },
+                                label = {
+                                    Text(
+                                        text = modelOption.displayName,
+                                        maxLines = 1,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NeonGold.copy(alpha = 0.26f),
+                                    selectedLabelColor = NeonGold,
+                                    labelColor = TextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    selectedBorderColor = NeonGold.copy(alpha = 0.72f),
+                                    borderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("xai_model_chip_${modelOption.modelId}")
+                            )
+                        }
                     }
                 }
 

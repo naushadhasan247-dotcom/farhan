@@ -103,6 +103,8 @@ object ArFaceCanvasRenderer {
                 ArFaceFilter.HEART_EYES -> ArFaceAccessoriesRenderer.drawHeartEyesAndBlushFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.BUNNY_EARS -> ArFaceAccessoriesRenderer.drawBunnyEarsFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.ANGEL_HALO -> ArFaceAccessoriesRenderer.drawAngelHaloFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.GLOWING_EYES -> ArFaceAccessoriesRenderer.drawGlowingEyesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.PARTICLE_AURA -> ArFaceAccessoriesRenderer.drawParticleAuraFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NONE -> Unit
             }
         }

@@ -21,11 +21,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableStateListOf
+import kotlin.math.abs
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1259,64 +1264,160 @@ private fun AuthenticatedXfloxShell(
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable("main") {
+                    val tabBackHistory = remember { mutableStateListOf<Int>() }
+                    var lastVisitedTabIndex by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(mainPagerState.currentPage) {
+                        val curr = mainPagerState.currentPage
+                        if (curr != lastVisitedTabIndex) {
+                            if (tabBackHistory.lastOrNull() != lastVisitedTabIndex &&
+                                tabBackHistory.none { it == lastVisitedTabIndex }
+                            ) {
+                                tabBackHistory.add(lastVisitedTabIndex)
+                            }
+                            if (curr == 0) {
+                                tabBackHistory.clear()
+                            } else {
+                                tabBackHistory.remove(curr)
+                            }
+                            lastVisitedTabIndex = curr
+                        }
+                    }
+
+                    BackHandler(enabled = currentRoute == "main" && mainPagerState.currentPage != 0) {
+                        val targetTab = if (tabBackHistory.isNotEmpty()) {
+                            tabBackHistory.removeAt(tabBackHistory.lastIndex)
+                        } else {
+                            0
+                        }
+                        lastVisitedTabIndex = targetTab
+                        scope.launch {
+                            mainPagerState.animateScrollToPage(targetTab)
+                        }
+                    }
+
                     HorizontalPager(
                         state = mainPagerState,
                         beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
-                        when (mainTabs[page]) {
-                            DockTab.HOME -> {
-                                HomeScreen(
-                                    viewModel = viewModel,
-                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
-                                    onOpenChatTab = { navigateToDockTab(DockTab.CHAT) },
-                                    onOpenReels = { navigateToDockTab(DockTab.REELS) },
-                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
-                                    onOpenCreate = { navigateToDockTab(DockTab.CREATE) }
+                        val tab = mainTabs[page]
+                        val isActivePage = mainPagerState.currentPage == page
+                        val entryProgress = remember(tab) { Animatable(0f) }
+                        LaunchedEffect(isActivePage) {
+                            if (isActivePage) {
+                                entryProgress.snapTo(0f)
+                                entryProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(
+                                        durationMillis = when (tab) {
+                                            DockTab.REELS -> 340
+                                            DockTab.CHAT -> 280
+                                            DockTab.PROFILE -> 300
+                                            else -> 260
+                                        },
+                                        easing = FastOutSlowInEasing
+                                    )
                                 )
                             }
-                            DockTab.REELS -> {
-                                ReelsScreen(
-                                    viewModel = viewModel,
-                                    onBackHome = { navigateToDockTab(DockTab.HOME) },
-                                    onOpenCreate = { navigateToDockTab(DockTab.CREATE) },
-                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
-                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
-                                    isInPipMode = isInPipMode,
-                                    onImmersiveChromeHiddenChanged = { hidden ->
-                                        reelsImmersiveChromeHidden = hidden
+                        }
+                        val tabModifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val pageDelta = (mainPagerState.currentPage - page) +
+                                    mainPagerState.currentPageOffsetFraction
+                                val dragFade = (1f - abs(pageDelta) * 0.25f).coerceIn(0.65f, 1f)
+                                val p = if (isActivePage) entryProgress.value else 1f
+                                when (tab) {
+                                    DockTab.HOME -> {
+                                        // Fade + rise
+                                        alpha = (0.35f + 0.65f * p) * dragFade
+                                        translationY = (1f - p) * 28.dp.toPx()
                                     }
-                                )
+                                    DockTab.REELS -> {
+                                        // Vertical slide-up cinema reveal
+                                        alpha = (0.4f + 0.6f * p) * dragFade
+                                        translationY = (1f - p) * 68.dp.toPx()
+                                        val s = 0.94f + 0.06f * p
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    DockTab.CREATE -> {
+                                        // Crisp zoom-in reveal
+                                        alpha = (0.45f + 0.55f * p) * dragFade
+                                        val s = 0.93f + 0.07f * p
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    DockTab.CHAT -> {
+                                        // Slide-in from right
+                                        alpha = (0.4f + 0.6f * p) * dragFade
+                                        translationX = (1f - p) * 76.dp.toPx()
+                                    }
+                                    DockTab.PROFILE -> {
+                                        // Zoom-fade reveal
+                                        alpha = (0.28f + 0.72f * p) * dragFade
+                                        val s = 0.90f + 0.10f * p
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                }
                             }
-                            DockTab.CREATE -> {
-                                CreateScreen(
-                                    viewModel = viewModel,
-                                    onPublished = { dest ->
-                                        when (dest) {
-                                            CaptureDestination.REELS -> navigateToDockTab(DockTab.REELS)
-                                            CaptureDestination.FEED, CaptureDestination.STORY -> navigateToDockTab(DockTab.HOME)
+
+                        Box(modifier = tabModifier) {
+                            when (tab) {
+                                DockTab.HOME -> {
+                                    HomeScreen(
+                                        viewModel = viewModel,
+                                        onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                        onOpenChatTab = { navigateToDockTab(DockTab.CHAT) },
+                                        onOpenReels = { navigateToDockTab(DockTab.REELS) },
+                                        onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                        onOpenCreate = { navigateToDockTab(DockTab.CREATE) }
+                                    )
+                                }
+                                DockTab.REELS -> {
+                                    ReelsScreen(
+                                        viewModel = viewModel,
+                                        onBackHome = { navigateToDockTab(DockTab.HOME) },
+                                        onOpenCreate = { navigateToDockTab(DockTab.CREATE) },
+                                        onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                        onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                        isInPipMode = isInPipMode,
+                                        onImmersiveChromeHiddenChanged = { hidden ->
+                                            reelsImmersiveChromeHidden = hidden
                                         }
-                                    },
-                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
-                                    isCameraActive = currentRoute == "main" &&
-                                        mainTabs.getOrElse(mainPagerState.settledPage) { DockTab.HOME } == DockTab.CREATE
-                                )
-                            }
-                            DockTab.CHAT -> {
-                                ChatListScreen(
-                                    viewModel = viewModel,
-                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
-                                    onBackHome = { navigateToDockTab(DockTab.HOME) },
-                                    onOpenProfile = { navigateToDockTab(DockTab.PROFILE) }
-                                )
-                            }
-                            DockTab.PROFILE -> {
-                                ProfileSettingsScreen(
-                                    viewModel = viewModel,
-                                    onSignOut = onSignOut,
-                                    onOpenChat = { peerUid -> openChatRoute(peerUid) },
-                                    onOpenAccountSwitcher = onOpenAccountSwitcher
-                                )
+                                    )
+                                }
+                                DockTab.CREATE -> {
+                                    CreateScreen(
+                                        viewModel = viewModel,
+                                        onPublished = { dest ->
+                                            when (dest) {
+                                                CaptureDestination.REELS -> navigateToDockTab(DockTab.REELS)
+                                                CaptureDestination.FEED, CaptureDestination.STORY -> navigateToDockTab(DockTab.HOME)
+                                            }
+                                        },
+                                        onOpenProfile = { navigateToDockTab(DockTab.PROFILE) },
+                                        isCameraActive = currentRoute == "main" &&
+                                            mainTabs.getOrElse(mainPagerState.settledPage) { DockTab.HOME } == DockTab.CREATE
+                                    )
+                                }
+                                DockTab.CHAT -> {
+                                    ChatListScreen(
+                                        viewModel = viewModel,
+                                        onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                        onBackHome = { navigateToDockTab(DockTab.HOME) },
+                                        onOpenProfile = { navigateToDockTab(DockTab.PROFILE) }
+                                    )
+                                }
+                                DockTab.PROFILE -> {
+                                    ProfileSettingsScreen(
+                                        viewModel = viewModel,
+                                        onSignOut = onSignOut,
+                                        onOpenChat = { peerUid -> openChatRoute(peerUid) },
+                                        onOpenAccountSwitcher = onOpenAccountSwitcher
+                                    )
+                                }
                             }
                         }
                     }

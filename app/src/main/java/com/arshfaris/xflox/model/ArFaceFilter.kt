@@ -166,5 +166,21 @@ enum class ArFaceFilter(
         accentColor = Color(0xFFFDE047),
         badgeTop = Color(0xFFFEF9C3),
         badgeBottom = Color(0xFFCA8A04)
+    ),
+    GLOWING_EYES(
+        displayName = "Glowing Eyes",
+        shortLabel = "Glow Eyes",
+        description = "Electric cyan & violet energy flare synced directly to both eyes",
+        accentColor = Color(0xFF00F5FF),
+        badgeTop = Color(0xFF67E8F9),
+        badgeBottom = Color(0xFF4338CA)
+    ),
+    PARTICLE_AURA(
+        displayName = "Particle Aura",
+        shortLabel = "Aura",
+        description = "Orbiting holographic energy particles around your face & head",
+        accentColor = Color(0xFFE879F9),
+        badgeTop = Color(0xFFF5D0FE),
+        badgeBottom = Color(0xFF7E22CE)
     )
 }

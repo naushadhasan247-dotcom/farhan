@@ -1,10 +1,12 @@
 package com.arshfaris.xflox.update
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -15,6 +17,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -438,23 +441,154 @@ object AutoUpdateManager {
             clean.contains("download=1")
     }
 
+    fun buildVersionedApkFileName(versionName: String): String {
+        val clean = versionName.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "")
+            .ifBlank { BuildConfig.VERSION_NAME }
+        return "Xflox-v$clean.apk"
+    }
+
     fun downloadApkWithProgress(
         context: Context,
-        downloadUrl: String
+        downloadUrl: String,
+        versionName: String = ""
     ): Flow<ApkDownloadState> = flow {
         val cleanUrl = downloadUrl.trim()
         if (!isSafeHttpsUrl(cleanUrl)) {
-            emit(ApkDownloadState.Error("Invalid download link. Only secure HTTPS APK URLs are allowed."))
+            emit(ApkDownloadState.Error("Invalid download link."))
             return@flow
         }
 
-        val updatesDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
-        val tempFile = File(updatesDir, "xflox-update.apk.tmp")
-        val finalFile = File(updatesDir, "xflox-update.apk")
+        val fileName = buildVersionedApkFileName(versionName)
+        emit(ApkDownloadState.Downloading(progress = 0f, downloadedBytes = 0L, totalBytes = -1L))
 
+        val updatesDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+        val localInstallerCopy = File(updatesDir, fileName)
+
+        // Primary path: Android DownloadManager saving directly into public Downloads (visible in File Manager)
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (dm != null) {
+            // Remove older same-name file from public Downloads if writable (Android < 10)
+            runCatching {
+                val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val stale = File(publicDir, fileName)
+                if (stale.exists() && stale.canWrite()) stale.delete()
+            }
+
+            var downloadId = -1L
+            val dmSucceeded = try {
+                val req = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
+                    setTitle(fileName)
+                    setDescription("Downloading Xflox update")
+                    setMimeType("application/vnd.android.package-archive")
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setAllowedOverMetered(true)
+                    setAllowedOverRoaming(true)
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+                downloadId = dm.enqueue(req)
+
+                var completed = false
+                var failedReason: String? = null
+                while (!completed) {
+                    val cursor = dm.query(DownloadManager.Query().setFilterById(downloadId))
+                    if (cursor != null) {
+                        cursor.use { c ->
+                            if (c.moveToFirst()) {
+                                val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                                val bytesIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                                val totalIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                                val reasonIdx = c.getColumnIndex(DownloadManager.COLUMN_REASON)
+
+                                val status = if (statusIdx >= 0) c.getInt(statusIdx) else DownloadManager.STATUS_PENDING
+                                val downloaded = if (bytesIdx >= 0) c.getLong(bytesIdx) else 0L
+                                val total = if (totalIdx >= 0) c.getLong(totalIdx) else -1L
+                                val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+
+                                emit(
+                                    ApkDownloadState.Downloading(
+                                        progress = progress,
+                                        downloadedBytes = downloaded.coerceAtLeast(0L),
+                                        totalBytes = total
+                                    )
+                                )
+
+                                when (status) {
+                                    DownloadManager.STATUS_SUCCESSFUL -> completed = true
+                                    DownloadManager.STATUS_FAILED -> {
+                                        val reason = if (reasonIdx >= 0) c.getInt(reasonIdx) else -1
+                                        failedReason = "Download failed (code $reason)"
+                                        completed = true
+                                    }
+                                }
+                            } else {
+                                failedReason = "Download cancelled."
+                                completed = true
+                            }
+                        }
+                    } else {
+                        failedReason = "Download service unavailable."
+                        completed = true
+                    }
+                    if (!completed) delay(220L)
+                }
+
+                if (failedReason == null) {
+                    // Copy the completed DownloadManager URI into cacheDir/updates/ so FileProvider always works cleanly
+                    val dmUri = runCatching { dm.getUriForDownloadedFile(downloadId) }.getOrNull()
+                    if (dmUri != null) {
+                        runCatching {
+                            if (localInstallerCopy.exists()) localInstallerCopy.delete()
+                            context.contentResolver.openInputStream(dmUri)?.use { input ->
+                                FileOutputStream(localInstallerCopy).use { output ->
+                                    input.copyTo(output, bufferSize = 32 * 1024)
+                                }
+                            }
+                        }
+                    }
+                    if (isLikelyValidApkFile(localInstallerCopy)) {
+                        true
+                    } else {
+                        val publicFile = File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                            fileName
+                        )
+                        if (isLikelyValidApkFile(publicFile)) {
+                            runCatching { publicFile.copyTo(localInstallerCopy, overwrite = true) }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } else {
+                    false
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (downloadId >= 0L) runCatching { dm.remove(downloadId) }
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "Public DownloadManager failed, trying app-external DownloadManager: ${e.message}")
+                if (downloadId >= 0L) runCatching { dm.remove(downloadId) }
+                false
+            }
+
+            if (dmSucceeded && localInstallerCopy.exists()) {
+                val canInstall = canInstallPackages(context)
+                if (!canInstall) {
+                    emit(ApkDownloadState.NeedsInstallPermission(localInstallerCopy))
+                } else {
+                    emit(ApkDownloadState.ReadyToInstall(localInstallerCopy))
+                }
+                return@flow
+            }
+        }
+
+        // Secondary path: direct OkHttp streaming download into cacheDir/updates/ + copy to public Downloads via MediaStore
+        val tempFile = File(updatesDir, "$fileName.tmp")
         try {
             if (tempFile.exists()) tempFile.delete()
-            emit(ApkDownloadState.Downloading(progress = 0f, downloadedBytes = 0L, totalBytes = -1L))
 
             val request = Request.Builder()
                 .url(cleanUrl)
@@ -464,12 +598,12 @@ object AutoUpdateManager {
 
             downloadClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    emit(ApkDownloadState.Error("Download failed (HTTP ${response.code}). Please try again."))
+                    emit(ApkDownloadState.Error("Download failed (HTTP ${response.code})."))
                     return@flow
                 }
                 val body = response.body
                 if (body == null) {
-                    emit(ApkDownloadState.Error("Empty response received while downloading update."))
+                    emit(ApkDownloadState.Error("Empty response received."))
                     return@flow
                 }
 
@@ -479,7 +613,7 @@ object AutoUpdateManager {
 
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
+                        val buffer = ByteArray(32 * 1024)
                         while (true) {
                             val read = input.read(buffer)
                             if (read == -1) break
@@ -507,37 +641,62 @@ object AutoUpdateManager {
                 }
             }
 
-            // Validate APK ZIP magic header ("PK") to reject HTML/corrupt downloads
             if (!isLikelyValidApkFile(tempFile)) {
                 runCatching { tempFile.delete() }
                 emit(ApkDownloadState.Error("Downloaded file is not a valid APK package."))
                 return@flow
             }
 
-            if (finalFile.exists()) finalFile.delete()
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
+            if (localInstallerCopy.exists()) localInstallerCopy.delete()
+            if (!tempFile.renameTo(localInstallerCopy)) {
+                tempFile.copyTo(localInstallerCopy, overwrite = true)
                 tempFile.delete()
             }
 
-            val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.packageManager.canRequestPackageInstalls()
-            } else {
-                true
-            }
+            // Save a visible copy inside the phone's Downloads / File Manager
+            saveCopyToPublicDownloads(context, localInstallerCopy, fileName)
 
-            if (!canInstall) {
-                emit(ApkDownloadState.NeedsInstallPermission(finalFile))
+            if (!canInstallPackages(context)) {
+                emit(ApkDownloadState.NeedsInstallPermission(localInstallerCopy))
             } else {
-                emit(ApkDownloadState.ReadyToInstall(finalFile))
+                emit(ApkDownloadState.ReadyToInstall(localInstallerCopy))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
             runCatching { tempFile.delete() }
-            emit(ApkDownloadState.Error(e.localizedMessage ?: "Failed to download update APK."))
+            emit(ApkDownloadState.Error(e.localizedMessage ?: "Failed to download update."))
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun saveCopyToPublicDownloads(context: Context, sourceFile: File, fileName: String) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input ->
+                            input.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                    }
+                    values.clear()
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+            } else {
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                sourceFile.copyTo(File(downloadsDir, fileName), overwrite = true)
+            }
+        }
+    }
 
     private fun isLikelyValidApkFile(file: File): Boolean {
         if (!file.exists() || file.length() < MIN_VALID_APK_BYTES) return false

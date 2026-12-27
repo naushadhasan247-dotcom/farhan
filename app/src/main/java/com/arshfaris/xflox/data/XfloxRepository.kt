@@ -1130,6 +1130,25 @@ class XfloxRepository(
         awaitClose { ref.removeEventListener(listener) }
     }
 
+    fun observeCallHistory(myUid: String): Flow<List<CallSession>> = callbackFlow {
+        val ref = database.getReference("userCalls").child(myUid)
+        ref.keepSynced(true)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val allCalls = snapshot.children
+                    .mapNotNull { it.getValue(CallSession::class.java) }
+                    .sortedByDescending { it.createdAt }
+                trySend(allCalls)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
     fun observeCallSession(callId: String): Flow<CallSession?> = callbackFlow {
         val ref = database.getReference("calls").child(callId)
         val listener = object : ValueEventListener {
@@ -1220,10 +1239,12 @@ class XfloxRepository(
 
     suspend fun setUserSuspended(targetUid: String, suspended: Boolean): Result<Unit> = try {
         requireUid()
+        val now = System.currentTimeMillis()
         database.getReference("users").child(targetUid).updateChildren(
             mapOf(
                 "isSuspended" to suspended,
-                "updatedAt" to System.currentTimeMillis()
+                "bannedAt" to if (suspended) now else 0L,
+                "updatedAt" to now
             )
         ).await()
         Result.success(Unit)
@@ -1246,6 +1267,92 @@ class XfloxRepository(
         throw e
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    suspend fun adminSetVipUntilMs(targetUid: String, vipUntilMs: Long): Result<Unit> = try {
+        requireUid()
+        val safe = vipUntilMs.coerceAtLeast(0L)
+        database.getReference("users").child(targetUid).updateChildren(
+            mapOf(
+                "vipUntil" to safe,
+                "yellowTickVerified" to (safe > System.currentTimeMillis()),
+                "updatedAt" to System.currentTimeMillis()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun recordAdWatchAndUpdateVip(
+        userProfile: com.arshfaris.xflox.model.UserProfile,
+        adNetwork: String = "AdMob"
+    ): Result<com.arshfaris.xflox.model.ProgressiveVipRewardResult> = try {
+        val myUid = requireUid()
+        val now = System.currentTimeMillis()
+        val userRef = database.getReference("users").child(myUid)
+        val snap = userRef.get().await()
+        val existingVip = (snap.child("vipUntil").value as? Number)?.toLong() ?: userProfile.vipUntil
+        val existingAds = (snap.child("totalVipAdsWatched").value as? Number)?.toInt() ?: userProfile.totalVipAdsWatched
+        val reward = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(
+            currentVipUntilMs = existingVip,
+            adsWatchedBefore = existingAds,
+            nowMs = now
+        )
+        userRef.updateChildren(
+            mapOf(
+                "vipUntil" to reward.newVipUntilMs,
+                "yellowTickVerified" to true,
+                "totalVipAdsWatched" to reward.newTotalAdsWatched,
+                "updatedAt" to now
+            )
+        ).await()
+
+        val logRef = database.getReference("ad_watch_logs").push()
+        val logId = logRef.key ?: java.util.UUID.randomUUID().toString()
+        val logEntry = com.arshfaris.xflox.model.AdWatcherLog(
+            id = logId,
+            uid = myUid,
+            displayName = userProfile.displayName,
+            handle = userProfile.handle.trim().removePrefix("@"),
+            shortCode = userProfile.shortCode.ifBlank { "XF-${myUid.take(5).uppercase()}" },
+            watchedAt = now,
+            totalAdsWatched = reward.newTotalAdsWatched,
+            rewardHours = reward.addedHours,
+            vipUntilAfter = reward.newVipUntilMs,
+            adNetwork = adNetwork
+        )
+        logRef.setValue(logEntry).await()
+        Result.success(reward)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    fun observeAdWatchLogs(limit: Int = 100): Flow<List<com.arshfaris.xflox.model.AdWatcherLog>> = callbackFlow {
+        val ref = database.getReference("ad_watch_logs").limitToLast(limit.coerceIn(10, 250))
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = buildList {
+                    for (child in snapshot.children) {
+                        val item = child.getValue(com.arshfaris.xflox.model.AdWatcherLog::class.java)
+                        if (item != null && item.uid.isNotBlank()) {
+                            add(item.copy(id = item.id.ifBlank { child.key.orEmpty() }))
+                        }
+                    }
+                }.sortedByDescending { it.watchedAt }
+                trySend(list)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
     }
 
     suspend fun submitSupportTicket(

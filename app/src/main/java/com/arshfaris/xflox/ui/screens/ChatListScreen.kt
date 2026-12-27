@@ -42,11 +42,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,12 +60,16 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.CallMade
+import androidx.compose.material.icons.rounded.CallMissed
+import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PhoneDisabled
@@ -100,6 +108,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -113,8 +122,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
+import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
+import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.security.observeTouchesNonConsuming
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
@@ -167,8 +181,12 @@ fun ChatListScreen(
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
     val userNotes by viewModel.userNotes.collectAsStateWithLifecycle()
     val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
+    val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
+    val missedCalls by viewModel.missedCalls.collectAsStateWithLifecycle()
 
     var showMutualOnly by remember { mutableStateOf(false) }
+    var showCallsTab by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showVaultGate by remember { mutableStateOf(false) }
     var showVaultSettings by remember { mutableStateOf(false) }
@@ -177,6 +195,8 @@ fun ChatListScreen(
     var activeDecoyThread by remember { mutableStateOf<DecoyVaultChatThread?>(null) }
     var pendingUnfollowPeer by remember { mutableStateOf<UserProfile?>(null) }
     var inspectedProfileUid by remember { mutableStateOf<String?>(null) }
+    var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
+    var activeSharedMediaPeer by remember { mutableStateOf<UserProfile?>(null) }
     var showNoteEditorDialog by remember { mutableStateOf(false) }
     var inspectedFriendNote by remember { mutableStateOf<com.arshfaris.xflox.model.UserNote?>(null) }
     val selfUid = currentUser.uid.ifBlank { viewModel.currentUserId }
@@ -549,8 +569,11 @@ fun ChatListScreen(
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
                     FilterChip(
-                        selected = !showMutualOnly,
-                        onClick = { showMutualOnly = false },
+                        selected = !showMutualOnly && !showCallsTab,
+                        onClick = {
+                            showMutualOnly = false
+                            showCallsTab = false
+                        },
                         label = {
                             val visibleCount = if (isStealthPrivateModeArmed && !isPrivateChatsStealthRevealed) {
                                 peers.size
@@ -566,14 +589,62 @@ fun ChatListScreen(
                         modifier = Modifier.testTag("filter_all_chats")
                     )
                     FilterChip(
-                        selected = showMutualOnly,
-                        onClick = { showMutualOnly = true },
+                        selected = showMutualOnly && !showCallsTab,
+                        onClick = {
+                            showMutualOnly = true
+                            showCallsTab = false
+                        },
                         label = { Text("Mutual Unlocked") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = NeonMint.copy(alpha = 0.20f),
                             selectedLabelColor = ChatCyberCyan
                         ),
                         modifier = Modifier.testTag("filter_mutual_chats")
+                    )
+                    FilterChip(
+                        selected = showCallsTab,
+                        onClick = { showCallsTab = !showCallsTab },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("Calls")
+                                if (missedCalls.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFEF4444))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${missedCalls.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.White.copy(alpha = 0.06f),
+                            labelColor = TextPrimary,
+                            iconColor = if (missedCalls.isNotEmpty()) Color(0xFFEF4444) else ChatCyberCyan,
+                            selectedContainerColor = ChatCyberCyan.copy(alpha = 0.26f),
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("filter_calls_tab")
                     )
                     FilterChip(
                         selected = showLiveRoomsSheet,
@@ -597,6 +668,134 @@ fun ChatListScreen(
                     )
                 }
             }
+
+            if (showCallsTab) {
+                if (callHistory.isEmpty()) {
+                    item(key = "calls_empty_state") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                tint = ChatCyberCyan.copy(alpha = 0.7f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = "No call history yet",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Audio & video calls placed inside chats will appear here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    items(callHistory, key = { "call_${it.callId}_${it.createdAt}" }) { call ->
+                        val isOutgoing = call.callerUid == selfUid
+                        val isMissed = !isOutgoing && call.status.equals("missed", ignoreCase = true)
+                        val otherUid = if (isOutgoing) call.calleeUid else call.callerUid
+                        val otherName = (if (isOutgoing) call.calleeName else call.callerName)
+                            .ifBlank { "X Flox User" }
+                        val otherPhoto = if (isOutgoing) call.calleePhotoUrl else call.callerPhotoUrl
+                        val directionIcon = when {
+                            isMissed -> Icons.Rounded.CallMissed
+                            isOutgoing -> Icons.Rounded.CallMade
+                            else -> Icons.Rounded.CallReceived
+                        }
+                        val directionTint = when {
+                            isMissed -> Color(0xFFEF4444)
+                            isOutgoing -> Color(0xFF38BDF8)
+                            else -> Color(0xFF22C55E)
+                        }
+                        val directionLabel = when {
+                            isMissed -> "Missed"
+                            isOutgoing -> "Outgoing"
+                            else -> "Incoming"
+                        }
+                        val timeLabel = remember(call.createdAt) {
+                            if (call.createdAt <= 0L) ""
+                            else java.text.SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                                .format(java.util.Date(call.createdAt))
+                        }
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(enabled = otherUid.isNotBlank()) { onOpenChat(otherUid) }
+                                .testTag("call_log_item_${call.callId}"),
+                            borderBrush = Brush.linearGradient(
+                                listOf(directionTint.copy(alpha = 0.55f), GlassBorderLight.copy(alpha = 0.3f))
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = otherPhoto,
+                                    displayName = otherName,
+                                    size = 44.dp
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = otherName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isMissed) Color(0xFFF87171) else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = directionIcon,
+                                            contentDescription = directionLabel,
+                                            tint = directionTint,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(directionLabel)
+                                                append(if (call.videoCall) " • Video" else " • Audio")
+                                                if (timeLabel.isNotBlank()) {
+                                                    append(" • ")
+                                                    append(timeLabel)
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = directionTint.copy(alpha = 0.92f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (call.videoCall) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    contentDescription = if (call.videoCall) "Video call" else "Audio call",
+                                    tint = ChatCyberCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
 
             // 24-Hour Notes / Thought Bubble Tray + Messages Label + Clean Pinned Personal Chat
             if (searchQuery.isBlank() && selfUid.isNotBlank()) {
@@ -941,41 +1140,50 @@ fun ChatListScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 val peerPresence = viewModel.resolveVisiblePresenceFor(peer, nowMillis)
+                                val peerStories = remember(stories, peer.uid, nowMillis) {
+                                    stories.filter {
+                                        it.authorUid == peer.uid && (it.expiresAt <= 0L || it.expiresAt > nowMillis)
+                                    }
+                                }
+                                val hasStory = peerStories.isNotEmpty()
+
                                 Box {
-                                    if (isPeerFounder) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clickable { inspectedProfileUid = peer.uid }
-                                                .testTag("chat_peer_avatar_${peer.uid}")
-                                        ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = if (hasStory) 2.5.dp else (if (isMutual) 1.8.dp else 1.2.dp),
+                                                brush = if (hasStory) {
+                                                    Brush.sweepGradient(listOf(ChatCyberCyan, ChatCyberMagenta, NeonViolet, ChatCyberCyan))
+                                                } else {
+                                                    Brush.sweepGradient(listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan))
+                                                },
+                                                shape = CircleShape
+                                            )
+                                            .padding(2.5.dp)
+                                            .clickable {
+                                                if (hasStory) {
+                                                    viewingStory = peerStories.first()
+                                                } else {
+                                                    inspectedProfileUid = peer.uid
+                                                }
+                                            }
+                                            .testTag("chat_peer_avatar_${peer.uid}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isPeerFounder) {
                                             com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
-                                                avatarSize = 48.dp,
-                                                ringWidth = 2.2.dp
+                                                avatarSize = 46.dp,
+                                                ringWidth = 2.dp
                                             ) {
                                                 UserAvatar(
                                                     photoUrl = peer.photoUrl,
                                                     displayName = peer.displayName,
-                                                    size = 48.dp
+                                                    size = 46.dp
                                                 )
                                             }
-                                        }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(54.dp)
-                                                .clip(CircleShape)
-                                                .border(
-                                                    width = if (isMutual) 1.8.dp else 1.2.dp,
-                                                    brush = Brush.sweepGradient(
-                                                        listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan)
-                                                    ),
-                                                    shape = CircleShape
-                                                )
-                                                .padding(2.5.dp)
-                                                .clickable { inspectedProfileUid = peer.uid }
-                                                .testTag("chat_peer_avatar_${peer.uid}"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                        } else {
                                             UserAvatar(
                                                 photoUrl = peer.photoUrl,
                                                 displayName = peer.displayName,
@@ -1073,9 +1281,21 @@ fun ChatListScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconButton(
+                                    onClick = { activeSharedMediaPeer = peer },
+                                    modifier = Modifier.testTag("chat_shared_media_${peer.uid}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = "Shared Media",
+                                        tint = ChatCyberCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
                                 if (!isMutual && !isBlocked) {
                                     FollowActionButton(
                                         status = status,
@@ -1117,6 +1337,7 @@ fun ChatListScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1217,7 +1438,176 @@ fun ChatListScreen(
                 onBack = onBackHome
             )
         }
+
+        val sharedMediaPeer = activeSharedMediaPeer
+        if (sharedMediaPeer != null) {
+            SharedMediaDialog(
+                peer = sharedMediaPeer,
+                viewModel = viewModel,
+                onDismiss = { activeSharedMediaPeer = null }
+            )
+        }
+
+        val activeStory = viewingStory
+        if (activeStory != null) {
+            StoryViewerDialog(
+                story = activeStory,
+                currentUserId = selfUid,
+                allUsers = users,
+                onViewed = { viewModel.recordStoryView(it) },
+                onDismiss = { viewingStory = null }
+            )
+        }
     }
+    }
+}
+
+@Composable
+private fun SharedMediaDialog(
+    peer: UserProfile,
+    viewModel: XfloxViewModel,
+    onDismiss: () -> Unit
+) {
+    val chatId = remember(viewModel.currentUserId, peer.uid) {
+        computeChatId(viewModel.currentUserId, peer.uid)
+    }
+    val messagesFlow = remember(chatId) { viewModel.observeChatMessages(chatId) }
+    val messages by messagesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val mediaMessages = remember(messages) {
+        messages.filter { it.imageUrl.isNotBlank() || it.videoUrl.isNotBlank() }
+    }
+    var viewingPayload by remember { mutableStateOf<MediaViewerPayload?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        CosmicBackdrop {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        UserAvatar(photoUrl = peer.photoUrl, displayName = peer.displayName, size = 40.dp)
+                        Column {
+                            Text(
+                                text = "Shared Media • ${peer.displayName}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${mediaMessages.size} photos & videos shared",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChatCyberCyan
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("shared_media_close_button")) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextPrimary)
+                    }
+                }
+
+                if (mediaMessages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No shared photos or videos in this chat yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        gridItems(mediaMessages, key = { it.id }) { msg ->
+                            val isVideo = msg.videoUrl.isNotBlank()
+                            val url = if (isVideo) msg.videoUrl else msg.imageUrl
+                            Box(
+                                modifier = Modifier
+                                    .size(110.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF0A1322))
+                                    .border(1.dp, ChatCyberCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        viewingPayload = MediaViewerPayload(
+                                            url = url,
+                                            isVideo = isVideo,
+                                            title = peer.displayName,
+                                            subtitle = if (isVideo) "Shared video" else "Shared photo"
+                                        )
+                                    }
+                            ) {
+                                if (isVideo) {
+                                    com.arshfaris.xflox.ui.components.ChatVideoThumbnail(
+                                        videoUrl = url,
+                                        contentDescription = "Shared video",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = "Shared photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (isVideo) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .padding(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val payload = viewingPayload
+    if (payload != null) {
+        FullScreenMediaViewerDialog(
+            media = payload,
+            onDismiss = { viewingPayload = null }
+        )
     }
 }
 

@@ -67,13 +67,25 @@ object OnlineMusicService {
         .build()
 
     /**
-     * Searches real online songs via the free public iTunes Search API with automatic
-     * fallback to the free public Deezer Search API (zero API keys required).
+     * Searches real online songs via free public streaming APIs in priority order:
+     * 1) JioSaavn public API (full-length tracks + high-res cover art)
+     * 2) Audius public discovery API (full-length decentralized tracks)
+     * 3) iTunes Search API (fallback)
+     * 4) Deezer Search API (fallback)
+     * Zero API keys required and zero dummy/hardcoded tracks.
      */
     suspend fun searchTracks(query: String): Result<List<OnlineMusicTrack>> =
         withContext(Dispatchers.IO) {
             try {
                 val term = query.trim().ifBlank { "Bollywood trending hits" }
+                val saavnResult = fetchFromJioSaavn(term)
+                if (saavnResult.isSuccess && !saavnResult.getOrNull().isNullOrEmpty()) {
+                    return@withContext saavnResult
+                }
+                val audiusResult = fetchFromAudius(term)
+                if (audiusResult.isSuccess && !audiusResult.getOrNull().isNullOrEmpty()) {
+                    return@withContext audiusResult
+                }
                 val itunesResult = fetchFromItunes(term)
                 if (itunesResult.isSuccess && !itunesResult.getOrNull().isNullOrEmpty()) {
                     return@withContext itunesResult
@@ -82,9 +94,11 @@ object OnlineMusicService {
                 if (deezerResult.isSuccess && !deezerResult.getOrNull().isNullOrEmpty()) {
                     return@withContext deezerResult
                 }
-                if (itunesResult.isFailure && deezerResult.isFailure) {
+                if (saavnResult.isFailure && audiusResult.isFailure && itunesResult.isFailure && deezerResult.isFailure) {
                     return@withContext Result.failure(
-                        itunesResult.exceptionOrNull()
+                        saavnResult.exceptionOrNull()
+                            ?: audiusResult.exceptionOrNull()
+                            ?: itunesResult.exceptionOrNull()
                             ?: deezerResult.exceptionOrNull()
                             ?: IllegalStateException("Unable to load online songs")
                     )
@@ -222,6 +236,154 @@ object OnlineMusicService {
                     )
                 )
             }
+        }
+    }
+
+    internal fun parseJioSaavnTracks(rawJson: String): List<OnlineMusicTrack> {
+        val root = JSONObject(rawJson)
+        val dataObj = root.optJSONObject("data")
+        val results = dataObj?.optJSONArray("results") ?: root.optJSONArray("results") ?: return emptyList()
+        return buildList {
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val title = decodeHtmlEntities(
+                    obj.optString("name").ifBlank { obj.optString("title") }.trim()
+                )
+                if (title.isBlank()) continue
+                val dlArr = obj.optJSONArray("downloadUrl") ?: continue
+                var streamUrl = ""
+                for (q in dlArr.length() - 1 downTo 0) {
+                    val d = dlArr.optJSONObject(q) ?: continue
+                    val candidate = d.optString("url").ifBlank { d.optString("link") }.trim()
+                    if (candidate.startsWith("https://")) {
+                        streamUrl = candidate
+                        break
+                    }
+                }
+                if (streamUrl.isBlank()) continue
+                val artistsObj = obj.optJSONObject("artists")
+                val primaryArtists = artistsObj?.optJSONArray("primary")
+                val artistNames = buildList {
+                    if (primaryArtists != null) {
+                        for (a in 0 until primaryArtists.length()) {
+                            val n = primaryArtists.optJSONObject(a)?.optString("name")?.trim().orEmpty()
+                            if (n.isNotBlank()) add(n)
+                        }
+                    }
+                }.joinToString(", ")
+                val artist = decodeHtmlEntities(
+                    artistNames.ifBlank { obj.optString("primaryArtists").trim() }.ifBlank { "Unknown Artist" }
+                )
+                val imgArr = obj.optJSONArray("image")
+                var artwork = ""
+                if (imgArr != null && imgArr.length() > 0) {
+                    for (k in imgArr.length() - 1 downTo 0) {
+                        val img = imgArr.optJSONObject(k) ?: continue
+                        val candidate = img.optString("url").ifBlank { img.optString("link") }.trim()
+                        if (candidate.startsWith("https://")) {
+                            artwork = candidate
+                            break
+                        }
+                    }
+                }
+                val durSec = obj.optLong("duration", 180L).coerceAtLeast(15L)
+                val durMs = durSec * 1000L
+                val id = "js_${obj.optString("id", i.toString())}"
+                add(
+                    OnlineMusicTrack(
+                        id = id,
+                        title = title,
+                        artist = artist,
+                        artworkUrl = artwork,
+                        previewUrl = streamUrl,
+                        durationLabel = formatPreviewDuration(durMs),
+                        rawDurationMs = durMs
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun parseAudiusTracks(rawJson: String): List<OnlineMusicTrack> {
+        val root = JSONObject(rawJson)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val obj = data.optJSONObject(i) ?: continue
+                val trackId = obj.optString("id").trim()
+                val title = obj.optString("title").trim()
+                if (trackId.isBlank() || title.isBlank()) continue
+                val streamUrl = "https://discoveryprovider.audius.co/v1/tracks/$trackId/stream?app_name=xflox"
+                val artist = obj.optJSONObject("user")?.optString("name")?.trim()
+                    .orEmpty().ifBlank { "Audius Artist" }
+                val artworkObj = obj.optJSONObject("artwork")
+                val artwork = artworkObj?.optString("480x480")
+                    ?.ifBlank { artworkObj.optString("150x150") }
+                    ?.trim()
+                    .orEmpty()
+                val durSec = obj.optLong("duration", 180L).coerceAtLeast(15L)
+                val durMs = durSec * 1000L
+                add(
+                    OnlineMusicTrack(
+                        id = "au_$trackId",
+                        title = title,
+                        artist = artist,
+                        artworkUrl = artwork,
+                        previewUrl = streamUrl,
+                        durationLabel = formatPreviewDuration(durMs),
+                        rawDurationMs = durMs
+                    )
+                )
+            }
+        }
+    }
+
+    private fun decodeHtmlEntities(raw: String): String =
+        raw.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&apos;", "'")
+
+    private fun fetchFromJioSaavn(term: String): Result<List<OnlineMusicTrack>> = runCatching {
+        val encoded = URLEncoder.encode(term, "UTF-8")
+        val endpoints = listOf(
+            "https://saavn.dev/api/search/songs?limit=20&query=$encoded",
+            "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?limit=20&query=$encoded"
+        )
+        var lastError: Throwable? = null
+        for (url in endpoints) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Xflox-Android-Music/1.0")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        error("JioSaavn HTTP ${response.code}")
+                    }
+                    val parsed = parseJioSaavnTracks(response.body?.string().orEmpty())
+                    if (parsed.isNotEmpty()) return@runCatching parsed
+                }
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
+        throw (lastError ?: IllegalStateException("No JioSaavn tracks returned"))
+    }
+
+    private fun fetchFromAudius(term: String): Result<List<OnlineMusicTrack>> = runCatching {
+        val encoded = URLEncoder.encode(term, "UTF-8")
+        val url = "https://discoveryprovider.audius.co/v1/tracks/search?query=$encoded&app_name=xflox"
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Audius search failed (${response.code})")
+            }
+            parseAudiusTracks(response.body?.string().orEmpty())
         }
     }
 

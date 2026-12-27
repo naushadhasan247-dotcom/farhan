@@ -48,6 +48,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -474,15 +476,23 @@ fun ReelsScreen(
                 onSetPaused = { paused -> externalPaused = paused }
             )
 
-            // Track distinct reel views & interstitial ad cadence
+            // Preload live AdMob interstitial & rewarded ads for smooth 6-reel breaks
+            LaunchedEffect(activity) {
+                activity?.let { act ->
+                    AdManager.preloadInterstitial(act)
+                    AdManager.preloadRewarded(act)
+                }
+            }
+
+            // Track distinct reel views & full-screen video ad cadence (every 6 reels)
             LaunchedEffect(pagerState.settledPage, reels.size) {
                 val settled = pagerState.settledPage
                 if (settled != lastTrackedPage) {
                     lastTrackedPage = settled
                     viewedReelCount += 1
-                    if (viewedReelCount > 0 && viewedReelCount % 20 == 0 && !isInPipMode) {
+                    if (viewedReelCount > 0 && viewedReelCount % 6 == 0 && !isInPipMode) {
                         activity?.let { act ->
-                            AdManager.showInterstitial(act, selectedAdNetwork) { status ->
+                            AdManager.showInterstitialWithFallback(act) { status ->
                                 if (status.isNotBlank() && status != "Loading..." && !status.contains("not configured")) {
                                     viewModel.postStatusMessage(status)
                                 }
@@ -538,6 +548,7 @@ fun ReelsScreen(
                     commentCount = reelComments.size,
                     showLikeCount = prefs.showLikeShareCounts,
                     dataSaverEnabled = prefs.dataSaverEnabled,
+                    videoReelsQuality = prefs.videoReelsQuality,
                     streamingProfile = streamingProfile,
                     deviceProfile = deviceProfile,
                     followStatus = followStatus,
@@ -1254,6 +1265,7 @@ private fun ReelVideoPage(
     commentCount: Int,
     showLikeCount: Boolean,
     dataSaverEnabled: Boolean,
+    videoReelsQuality: String = "AUTO",
     streamingProfile: StreamingProfile,
     deviceProfile: DevicePerformanceProfile,
     followStatus: FollowStatus,
@@ -1273,6 +1285,16 @@ private fun ReelVideoPage(
     val haptic = LocalHapticFeedback.current
     var isPausedByTap by remember(reel.id) { mutableStateOf(false) }
     var isFastForward2x by remember(reel.id) { mutableStateOf(false) }
+    var isMuted by remember(reel.id) { mutableStateOf(false) }
+    var doubleTapBurstCount by remember(reel.id) { mutableIntStateOf(0) }
+    var showDoubleTapHeart by remember(reel.id) { mutableStateOf(false) }
+    LaunchedEffect(doubleTapBurstCount) {
+        if (doubleTapBurstCount > 0) {
+            showDoubleTapHeart = true
+            kotlinx.coroutines.delay(750L)
+            showDoubleTapHeart = false
+        }
+    }
     val effectivePaused = isPausedByTap || externalPaused
     val hasMusic = reel.musicUrl.isNotBlank()
     val reelFilter = CameraFilterPreset.fromName(reel.filterName)
@@ -1281,10 +1303,17 @@ private fun ReelVideoPage(
         modifier = Modifier
             .fillMaxSize()
             .background(CosmicBgTop)
-            .pointerInput(reel.id, pocketModeEnabled) {
+            .pointerInput(reel.id, pocketModeEnabled, isLiked) {
                 if (pocketModeEnabled) return@pointerInput
                 detectTapGestures(
                     onTap = { isPausedByTap = !isPausedByTap },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        doubleTapBurstCount += 1
+                        if (!isLiked) {
+                            onToggleLike()
+                        }
+                    },
                     onLongPress = { isFastForward2x = true },
                     onPress = {
                         tryAwaitRelease()
@@ -1316,27 +1345,40 @@ private fun ReelVideoPage(
                 }
             } else null
 
-            LaunchedEffect(pooledVideo, streamingProfile, dataSaverEnabled) {
+            LaunchedEffect(pooledVideo, streamingProfile, dataSaverEnabled, videoReelsQuality) {
+                val qualityHeight = when (videoReelsQuality.uppercase()) {
+                    "DATA_SAVER_480P" -> 480
+                    "HIGH_1080P" -> 1080
+                    else -> 0
+                }
+                val forceManualSaver = videoReelsQuality.equals("DATA_SAVER_480P", ignoreCase = true) ||
+                    (videoReelsQuality.equals("AUTO", ignoreCase = true) && dataSaverEnabled)
                 pooledVideo.applyStreamingProfile(
                     profile = streamingProfile,
-                    manualDataSaver = dataSaverEnabled
+                    manualDataSaver = forceManualSaver,
+                    preferredQualityHeight = qualityHeight
                 )
             }
 
             LaunchedEffect(pooledVideo, initialStreamUrl, hasMusic) {
                 pooledVideo.prepareMedia(
                     url = initialStreamUrl,
-                    volume = if (hasMusic) 0.22f else 1f
+                    volume = if (isMuted) 0f else if (hasMusic) 0.22f else 1f
                 )
             }
 
             LaunchedEffect(pooledAudio, reel.musicUrl, reel.musicStartMs, reel.musicDurationMs) {
                 pooledAudio?.prepareMedia(
                     url = reel.musicUrl,
-                    volume = 1f,
+                    volume = if (isMuted) 0f else 1f,
                     startMs = reel.musicStartMs,
                     clipDurationMs = reel.musicDurationMs
                 )
+            }
+
+            LaunchedEffect(pooledVideo, pooledAudio, isMuted, hasMusic) {
+                pooledVideo.player.volume = if (isMuted) 0f else if (hasMusic) 0.22f else 1f
+                pooledAudio?.player?.volume = if (isMuted) 0f else 1f
             }
 
             // Long-press 2x speed control
@@ -1441,6 +1483,32 @@ private fun ReelVideoPage(
                     contentDescription = "Paused",
                     tint = Color.White,
                     modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showDoubleTapHeart && !pocketModeEnabled,
+            enter = androidx.compose.animation.scaleIn(initialScale = 0.4f) + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.scaleOut(targetScale = 1.35f) + androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(NeonMagenta.copy(alpha = 0.42f), Color.Transparent)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = "Liked",
+                    tint = NeonMagenta,
+                    modifier = Modifier.size(74.dp)
                 )
             }
         }
@@ -1766,6 +1834,28 @@ private fun ReelVideoPage(
                         }
                         Text(
                             text = "Share",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+
+                        // Mute / Unmute Audio Toggle
+                        CyberFloating3DOrbButton(
+                            onClick = { isMuted = !isMuted },
+                            orbSize = 46.dp,
+                            ringStart = if (isMuted) NeonMagenta else NeonCyan,
+                            ringEnd = if (isMuted) Color(0xFFA855F7) else Color(0xFF4ADE80),
+                            isActive = !isMuted,
+                            testTag = "reel_mute_toggle_${reel.id}"
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute reel audio" else "Mute reel audio",
+                                tint = if (isMuted) NeonMagenta else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isMuted) "Muted" else "Sound",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White.copy(alpha = 0.9f)
                         )

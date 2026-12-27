@@ -43,8 +43,58 @@ import com.unity3d.services.banners.BannerErrorInfo
 import com.unity3d.services.banners.BannerView
 import com.unity3d.services.banners.UnityBannerSize
 
+enum class OwnerAdShieldMode(val storageKey: String, val label: String) {
+    TEST_ADS_ONLY("TEST_ADS_ONLY", "TEST ADS ONLY"),
+    ADS_OFF("ADS_OFF", "ADS OFF");
+
+    companion object {
+        fun fromKey(raw: String?): OwnerAdShieldMode =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: TEST_ADS_ONLY
+    }
+}
+
 object AdManager {
     private const val TAG = "AdManager"
+
+    // Official Google AdMob Test Unit IDs — used ONLY when Owner Ad-Safety Shield is active in TEST_ADS_ONLY mode.
+    private const val TEST_ADMOB_BANNER_ID = "ca-app-pub-3940256099942544/6300978111"
+    private const val TEST_ADMOB_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712"
+    private const val TEST_ADMOB_REWARDED_ID = "ca-app-pub-3940256099942544/5224354917"
+
+    @Volatile
+    var isOwnerShieldActive: Boolean = false
+        private set
+
+    @Volatile
+    var ownerShieldMode: OwnerAdShieldMode = OwnerAdShieldMode.TEST_ADS_ONLY
+        private set
+
+    fun setOwnerAdShield(active: Boolean, mode: OwnerAdShieldMode) {
+        val changed = (isOwnerShieldActive != active) || (ownerShieldMode != mode)
+        isOwnerShieldActive = active
+        ownerShieldMode = mode
+        if (changed) {
+            preloadedInterstitial = null
+            preloadedRewarded = null
+            isLoadingInterstitial = false
+            isLoadingRewarded = false
+        }
+    }
+
+    internal fun areAdsCompletelyOff(): Boolean =
+        isOwnerShieldActive && ownerShieldMode == OwnerAdShieldMode.ADS_OFF
+
+    internal fun useOwnerTestAds(): Boolean =
+        isOwnerShieldActive && ownerShieldMode == OwnerAdShieldMode.TEST_ADS_ONLY
+
+    internal fun effectiveBannerUnitId(): String =
+        if (useOwnerTestAds()) TEST_ADMOB_BANNER_ID else AppConfig.ADMOB_BANNER_ID
+
+    internal fun effectiveInterstitialUnitId(): String =
+        if (useOwnerTestAds()) TEST_ADMOB_INTERSTITIAL_ID else AppConfig.ADMOB_INTERSTITIAL_ID
+
+    internal fun effectiveRewardedUnitId(): String =
+        if (useOwnerTestAds()) TEST_ADMOB_REWARDED_ID else AppConfig.ADMOB_REWARDED_ID
 
     @Volatile
     private var admobInitialized = false
@@ -56,7 +106,20 @@ object AdManager {
     private var startioInitialized = false
 
     private val ADMOB_META_ID_REGEX = Regex("^ca-app-pub-\\d{16}~\\d{10}$")
+    private val ADMOB_UNIT_ID_REGEX = Regex("^ca-app-pub-\\d{16}/\\d{10}$")
     private val STARTIO_META_ID_REGEX = Regex("^\\d{8,12}$")
+
+    @Volatile
+    private var preloadedInterstitial: InterstitialAd? = null
+
+    @Volatile
+    private var isLoadingInterstitial = false
+
+    @Volatile
+    private var preloadedRewarded: RewardedAd? = null
+
+    @Volatile
+    private var isLoadingRewarded = false
 
     private fun readManifestMetaData(context: Context, key: String): String = try {
         val appInfo = context.applicationContext.packageManager.getApplicationInfo(
@@ -69,7 +132,9 @@ object AdManager {
     }
 
     fun ensureAdMobInitialized(context: Context) {
-        if (!AppConfig.isAdMobConfigured() || admobInitialized) return
+        if (areAdsCompletelyOff()) return
+        if (!useOwnerTestAds() && !AppConfig.isAdMobAppIdConfigured()) return
+        if (admobInitialized) return
         val manifestAppId = readManifestMetaData(context, "com.google.android.gms.ads.APPLICATION_ID")
         if (!ADMOB_META_ID_REGEX.matches(manifestAppId)) {
             Log.w(TAG, "AdMob manifest APPLICATION_ID invalid or missing; skipping init safely.")
@@ -134,12 +199,80 @@ object AdManager {
         }
     }
 
+    fun preloadInterstitial(context: Context) {
+        if (areAdsCompletelyOff()) return
+        val appContext = context.applicationContext
+        val unitId = effectiveInterstitialUnitId()
+        if (!useOwnerTestAds() && !AppConfig.isAdMobInterstitialConfigured()) return
+        if (!ADMOB_UNIT_ID_REGEX.matches(unitId)) return
+        if (preloadedInterstitial != null || isLoadingInterstitial) return
+        ensureAdMobInitialized(appContext)
+        isLoadingInterstitial = true
+        try {
+            InterstitialAd.load(
+                appContext,
+                unitId,
+                AdRequest.Builder().build(),
+                object : InterstitialAdLoadCallback() {
+                    override fun onAdLoaded(ad: InterstitialAd) {
+                        isLoadingInterstitial = false
+                        preloadedInterstitial = ad
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        isLoadingInterstitial = false
+                        Log.w(TAG, "Interstitial preload failed: ${error.message}")
+                    }
+                }
+            )
+        } catch (e: Throwable) {
+            isLoadingInterstitial = false
+            Log.w(TAG, "Interstitial preload notice: ${e.message}")
+        }
+    }
+
+    fun preloadRewarded(context: Context) {
+        if (areAdsCompletelyOff()) return
+        val appContext = context.applicationContext
+        val unitId = effectiveRewardedUnitId()
+        if (!useOwnerTestAds() && !AppConfig.isAdMobRewardedConfigured()) return
+        if (!ADMOB_UNIT_ID_REGEX.matches(unitId)) return
+        if (preloadedRewarded != null || isLoadingRewarded) return
+        ensureAdMobInitialized(appContext)
+        isLoadingRewarded = true
+        try {
+            RewardedAd.load(
+                appContext,
+                unitId,
+                AdRequest.Builder().build(),
+                object : RewardedAdLoadCallback() {
+                    override fun onAdLoaded(ad: RewardedAd) {
+                        isLoadingRewarded = false
+                        preloadedRewarded = ad
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        isLoadingRewarded = false
+                        Log.w(TAG, "Rewarded preload failed: ${error.message}")
+                    }
+                }
+            )
+        } catch (e: Throwable) {
+            isLoadingRewarded = false
+            Log.w(TAG, "Rewarded preload notice: ${e.message}")
+        }
+    }
+
     fun warmUpAllSafely(context: Context) {
+        if (areAdsCompletelyOff()) return
         val appContext = context.applicationContext
         try {
             ensureAdMobInitialized(appContext)
+            preloadInterstitial(appContext)
+            preloadRewarded(appContext)
         } catch (_: Throwable) {
         }
+        if (isOwnerShieldActive) return // Never initialize live Start.io or Unity SDKs on Owner device.
         try {
             ensureUnityInitialized(appContext)
         } catch (_: Throwable) {
@@ -150,12 +283,135 @@ object AdManager {
         }
     }
 
+    /**
+     * Full-screen video ad waterfall for Reels:
+     * BuildConfig.ADMOB_INTERSTITIAL_ID -> BuildConfig.ADMOB_REWARDED_ID -> Start.io -> Unity.
+     */
+    fun showInterstitialWithFallback(
+        activity: Activity,
+        onStatus: (String) -> Unit
+    ) {
+        if (areAdsCompletelyOff()) {
+            onStatus("")
+            return
+        }
+        val cachedInter = preloadedInterstitial
+        if (cachedInter != null) {
+            preloadedInterstitial = null
+            cachedInter.show(activity)
+            preloadInterstitial(activity)
+            onStatus(if (useOwnerTestAds()) "Owner Test Ad displayed" else "Ad displayed")
+            return
+        }
+        val cachedRewarded = preloadedRewarded
+        if (useOwnerTestAds() || AppConfig.isAdMobInterstitialConfigured()) {
+            ensureAdMobInitialized(activity)
+            try {
+                InterstitialAd.load(
+                    activity,
+                    effectiveInterstitialUnitId(),
+                    AdRequest.Builder().build(),
+                    object : InterstitialAdLoadCallback() {
+                        override fun onAdLoaded(ad: InterstitialAd) {
+                            ad.show(activity)
+                            preloadInterstitial(activity)
+                            onStatus(if (useOwnerTestAds()) "Owner Test Ad displayed" else "Ad displayed")
+                        }
+
+                        override fun onAdFailedToLoad(error: LoadAdError) {
+                            Log.w(TAG, "AdMob interstitial failed, falling back: ${error.message}")
+                            fallbackToRewardedOrSecondary(activity, onStatus)
+                        }
+                    }
+                )
+                return
+            } catch (e: Throwable) {
+                Log.w(TAG, "AdMob interstitial exception, falling back: ${e.message}")
+            }
+        }
+        if (cachedRewarded != null) {
+            preloadedRewarded = null
+            cachedRewarded.show(activity) { }
+            preloadRewarded(activity)
+            onStatus(if (useOwnerTestAds()) "Owner Test Ad displayed" else "Ad displayed")
+            return
+        }
+        fallbackToRewardedOrSecondary(activity, onStatus)
+    }
+
+    private fun fallbackToRewardedOrSecondary(
+        activity: Activity,
+        onStatus: (String) -> Unit
+    ) {
+        if (areAdsCompletelyOff()) {
+            onStatus("")
+            return
+        }
+        if (useOwnerTestAds() || AppConfig.isAdMobRewardedConfigured()) {
+            val cached = preloadedRewarded
+            if (cached != null) {
+                preloadedRewarded = null
+                cached.show(activity) { }
+                preloadRewarded(activity)
+                onStatus(if (useOwnerTestAds()) "Owner Test Ad displayed" else "Ad displayed")
+                return
+            }
+            ensureAdMobInitialized(activity)
+            try {
+                RewardedAd.load(
+                    activity,
+                    effectiveRewardedUnitId(),
+                    AdRequest.Builder().build(),
+                    object : RewardedAdLoadCallback() {
+                        override fun onAdLoaded(ad: RewardedAd) {
+                            ad.show(activity) { }
+                            preloadRewarded(activity)
+                            onStatus(if (useOwnerTestAds()) "Owner Test Ad displayed" else "Ad displayed")
+                        }
+
+                        override fun onAdFailedToLoad(error: LoadAdError) {
+                            Log.w(TAG, "AdMob rewarded fallback failed: ${error.message}")
+                            fallbackToSecondaryInterstitial(activity, onStatus)
+                        }
+                    }
+                )
+                return
+            } catch (e: Throwable) {
+                Log.w(TAG, "AdMob rewarded fallback exception: ${e.message}")
+            }
+        }
+        fallbackToSecondaryInterstitial(activity, onStatus)
+    }
+
+    private fun fallbackToSecondaryInterstitial(
+        activity: Activity,
+        onStatus: (String) -> Unit
+    ) {
+        if (isOwnerShieldActive) {
+            onStatus("")
+            return
+        }
+        when {
+            AppConfig.isStartIoConfigured() -> showInterstitial(activity, AdNetworkType.STARTIO, onStatus)
+            AppConfig.isUnityAdsConfigured() -> showInterstitial(activity, AdNetworkType.UNITY, onStatus)
+            else -> onStatus("")
+        }
+    }
+
     fun showInterstitial(
         activity: Activity,
         network: AdNetworkType,
         onStatus: (String) -> Unit
     ) {
-        if (!AppConfig.isAdsConfiguredFor(network)) {
+        if (areAdsCompletelyOff()) {
+            onStatus("")
+            return
+        }
+        if (isOwnerShieldActive && network != AdNetworkType.ADMOB) {
+            showInterstitialWithFallback(activity, onStatus)
+            return
+        }
+        if (!useOwnerTestAds() && !AppConfig.isAdsConfiguredFor(network)) {
             onStatus("Unavailable right now")
             return
         }
@@ -166,7 +422,7 @@ object AdManager {
                 try {
                     InterstitialAd.load(
                         activity,
-                        AppConfig.ADMOB_INTERSTITIAL_ID,
+                        effectiveInterstitialUnitId(),
                         AdRequest.Builder().build(),
                         object : InterstitialAdLoadCallback() {
                             override fun onAdLoaded(ad: InterstitialAd) {
@@ -278,6 +534,19 @@ object AdManager {
         onReward: (String) -> Unit,
         onStatus: (String) -> Unit
     ) {
+        if (areAdsCompletelyOff()) {
+            onStatus("Owner Ad Shield: ADS OFF")
+            return
+        }
+        if (useOwnerTestAds()) {
+            showRewarded(
+                activity = activity,
+                network = AdNetworkType.ADMOB,
+                onReward = onReward,
+                onStatus = onStatus
+            )
+            return
+        }
         val preferredOrder = listOf(AdNetworkType.ADMOB, AdNetworkType.UNITY, AdNetworkType.STARTIO)
         val available = preferredOrder.firstOrNull { network ->
             when (network) {
@@ -303,8 +572,16 @@ object AdManager {
         onReward: (String) -> Unit,
         onStatus: (String) -> Unit
     ) {
+        if (areAdsCompletelyOff()) {
+            onStatus("Owner Ad Shield: ADS OFF")
+            return
+        }
+        if (isOwnerShieldActive && network != AdNetworkType.ADMOB) {
+            showRewarded(activity, AdNetworkType.ADMOB, onReward, onStatus)
+            return
+        }
         val networkReady = when (network) {
-            AdNetworkType.ADMOB -> AppConfig.isAdMobRewardedConfigured() || AppConfig.isAdMobConfigured()
+            AdNetworkType.ADMOB -> useOwnerTestAds() || AppConfig.isAdMobRewardedConfigured() || AppConfig.isAdMobConfigured()
             else -> AppConfig.isAdsConfiguredFor(network)
         }
         if (!networkReady) {
@@ -314,13 +591,22 @@ object AdManager {
         when (network) {
             AdNetworkType.ADMOB -> {
                 ensureAdMobInitialized(activity)
+                val unitId = effectiveRewardedUnitId()
+                if (!ADMOB_UNIT_ID_REGEX.matches(unitId)) {
+                    onStatus("Rewarded Ad unit is not configured")
+                    return
+                }
+                val cached = preloadedRewarded
+                if (cached != null) {
+                    preloadedRewarded = null
+                    cached.show(activity) { rewardItem ->
+                        onReward("Earned ${rewardItem.amount} ${rewardItem.type}")
+                    }
+                    preloadRewarded(activity)
+                    return
+                }
                 onStatus("Loading AdMob Rewarded Ad...")
                 try {
-                    val unitId = AppConfig.ADMOB_REWARDED_ID
-                    if (!Regex("^ca-app-pub-\\d{16}/\\d{10}$").matches(unitId)) {
-                        onStatus("Rewarded Ad unit is not configured")
-                        return
-                    }
                     RewardedAd.load(
                         activity,
                         unitId,
@@ -330,6 +616,7 @@ object AdManager {
                                 ad.show(activity) { rewardItem ->
                                     onReward("Earned ${rewardItem.amount} ${rewardItem.type}")
                                 }
+                                preloadRewarded(activity)
                             }
 
                             override fun onAdFailedToLoad(error: LoadAdError) {
@@ -441,12 +728,15 @@ fun MultiNetworkBannerAd(
     modifier: Modifier = Modifier,
     onAdLoaded: (Boolean) -> Unit = {}
 ) {
-    if (!AppConfig.isAdsConfiguredFor(network)) return
+    if (AdManager.areAdsCompletelyOff()) return
+    val useOwnerTest = AdManager.useOwnerTestAds()
+    val effectiveNetwork = if (useOwnerTest) AdNetworkType.ADMOB else network
+    if (!useOwnerTest && !AppConfig.isAdsConfiguredFor(effectiveNetwork)) return
     val context = LocalContext.current
-    var unityBanner by remember(network) { mutableStateOf<BannerView?>(null) }
-    var adMobBanner by remember(network) { mutableStateOf<AdView?>(null) }
+    var unityBanner by remember(effectiveNetwork) { mutableStateOf<BannerView?>(null) }
+    var adMobBanner by remember(effectiveNetwork) { mutableStateOf<AdView?>(null) }
 
-    DisposableEffect(network) {
+    DisposableEffect(effectiveNetwork, useOwnerTest) {
         onAdLoaded(false)
         onDispose {
             try {
@@ -464,7 +754,7 @@ fun MultiNetworkBannerAd(
         }
     }
 
-    when (network) {
+    when (effectiveNetwork) {
         AdNetworkType.ADMOB -> {
             AndroidView(
                 modifier = modifier
@@ -476,7 +766,7 @@ fun MultiNetworkBannerAd(
                             AdManager.ensureAdMobInitialized(ctx)
                             val adView = AdView(ctx).apply {
                                 setAdSize(AdSize.BANNER)
-                                adUnitId = AppConfig.ADMOB_BANNER_ID
+                                adUnitId = AdManager.effectiveBannerUnitId()
                                 adListener = object : AdListener() {
                                     override fun onAdLoaded() {
                                         onAdLoaded(true)
