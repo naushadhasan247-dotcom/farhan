@@ -304,6 +304,20 @@ fun ForceUpdateGateScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .background(NeonCyan.copy(alpha = 0.15f), RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = NeonCyan,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+
                         Text(
                             text = "New Version Available",
                             style = MaterialTheme.typography.titleLarge.copy(
