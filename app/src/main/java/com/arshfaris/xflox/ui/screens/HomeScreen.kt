@@ -120,7 +120,9 @@ import com.arshfaris.xflox.model.CameraFilterPreset
 import com.arshfaris.xflox.model.FeedPost
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.StoryItem
+import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
+import com.arshfaris.xflox.model.effectiveXfxId
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -190,12 +192,21 @@ fun HomeScreen(
     var showLiveRoomsSheet by remember { mutableStateOf(false) }
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
 
+    val customSearchResults by viewModel.customSearchResults.collectAsStateWithLifecycle()
+
     LaunchedEffect(searchQuery) {
         viewModel.refreshUserSearch(searchQuery)
     }
 
-    val otherUsers = remember(allUsers, currentUser.uid, searchQuery, prefs.mutedUids, prefs.hiddenWords) {
-        allUsers
+    val otherUsers = remember(allUsers, customSearchResults, currentUser.uid, searchQuery, prefs.mutedUids, prefs.hiddenWords) {
+        val mergedByKey = LinkedHashMap<String, UserProfile>()
+        (customSearchResults + allUsers).forEach { candidate ->
+            val key = candidate.uid.ifBlank { candidate.handle.trim().removePrefix("@").lowercase() }
+            if (key.isNotBlank() && !mergedByKey.containsKey(key)) {
+                mergedByKey[key] = candidate
+            }
+        }
+        mergedByKey.values
             .filter { it.uid != currentUser.uid && it.uid !in prefs.mutedUids && !it.isSuspended }
             .filter { user ->
                 com.arshfaris.xflox.ui.components.isFounderAdminProfile(user) ||
@@ -206,11 +217,12 @@ fun HomeScreen(
             .filter {
                 com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) ||
                     searchQuery.isBlank() ||
-                    it.displayName.contains(searchQuery, ignoreCase = true) ||
-                    it.handle.contains(searchQuery, ignoreCase = true) ||
-                    it.shortCode.contains(searchQuery, ignoreCase = true)
+                    UserIdentityPolicy.matchesUserSearch(it, searchQuery)
             }
-            .sortedByDescending { com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) }
+            .sortedWith(
+                compareByDescending<UserProfile> { com.arshfaris.xflox.ui.components.isFounderAdminProfile(it) }
+                    .thenByDescending { UserIdentityPolicy.userSearchRelevanceScore(it, searchQuery) }
+            )
     }
 
     val visibleStories = remember(stories, prefs.mutedUids) {
@@ -665,9 +677,16 @@ fun HomeScreen(
                                 }
                                 displayedMatches.forEach { match ->
                                     val isMatchFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(match)
+                                    val matchFollowStatus = when {
+                                        match.uid in floxing && match.uid in floxers -> FollowStatus.MUTUAL
+                                        match.uid in floxing -> FollowStatus.FOLLOWING
+                                        match.uid in floxers -> FollowStatus.FOLLOW_BACK
+                                        else -> FollowStatus.NONE
+                                    }
+                                    val xfxIdLabel = match.effectiveXfxId
                                     Surface(
                                         onClick = {
-                                            val token = match.handle.trim().removePrefix("@").ifBlank { match.shortCode }
+                                            val token = match.handle.trim().removePrefix("@").ifBlank { xfxIdLabel }
                                             if (searchQuery.isNotBlank()) {
                                                 viewModel.saveRecentSearch(token.ifBlank { searchQuery })
                                             }
@@ -732,6 +751,13 @@ fun HomeScreen(
                                                         com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 15.dp)
                                                     } else if (match.isVipActive) {
                                                         com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 15.dp)
+                                                    } else if (match.faceVerified) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Verified,
+                                                            contentDescription = "Verified Blue Tick",
+                                                            tint = Color(0xFF38BDF8),
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
                                                     }
                                                 }
                                                 Row(
@@ -739,14 +765,29 @@ fun HomeScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Text(
-                                                        text = "@${match.handle.trim().removePrefix("@")} • ${match.shortCode}",
+                                                        text = "@${match.handle.trim().removePrefix("@")} • $xfxIdLabel",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isMatchFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldPrimary else CyberCyan
+                                                        color = if (isMatchFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldPrimary else CyberCyan,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     if (isMatchFounder) {
                                                         com.arshfaris.xflox.ui.components.OfficialCreatorChip()
                                                     }
                                                 }
+                                            }
+                                            if (!isMatchFounder || match.uid != currentUser.uid) {
+                                                FollowActionButton(
+                                                    status = matchFollowStatus,
+                                                    onClick = {
+                                                        if (matchFollowStatus == FollowStatus.FOLLOWING || matchFollowStatus == FollowStatus.MUTUAL) {
+                                                            pendingUnfollowUser = match
+                                                        } else {
+                                                            viewModel.toggleFollow(match.uid)
+                                                        }
+                                                    },
+                                                    testTag = "search_follow_${match.uid}"
+                                                )
                                             }
                                         }
                                     }
@@ -1134,7 +1175,7 @@ fun HomeScreen(
                                             text = when {
                                                 isMutual -> "Chat"
                                                 isFloxingActor -> "Floxing"
-                                                else -> "Follow Back"
+                                                else -> "Flox Back"
                                             },
                                             color = if (isFloxingActor) TextSecondary else CyberCyan,
                                             style = MaterialTheme.typography.labelMedium,
@@ -1195,7 +1236,7 @@ fun HomeScreen(
                                         }
                                     ) {
                                         Text(
-                                            text = if (isMutual) "Chat" else "Follow Back",
+                                            text = if (isMutual) "Chat" else "Flox Back",
                                             color = CyberCyan,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold

@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -104,6 +105,7 @@ import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.bakeColorFilterToJpeg
+import com.arshfaris.xflox.model.effectiveXfxId
 import com.arshfaris.xflox.ui.components.AnimatedMusicSticker
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GlassCard
@@ -242,6 +244,7 @@ fun EditProfileDialog(
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val usernameStatus by viewModel.usernameCheckStatus.collectAsStateWithLifecycle()
     val selectedAdNetwork by viewModel.selectedAdNetwork.collectAsStateWithLifecycle()
+    val requireAdServer by viewModel.requireAdForUsernameChange.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var displayName by remember(profile.displayName) { mutableStateOf(profile.displayName) }
@@ -271,7 +274,11 @@ fun EditProfileDialog(
     val oldHandleClean = profile.handle.trim().removePrefix("@").lowercase()
     val newHandleClean = username.trim().removePrefix("@").lowercase()
     val isUsernameChanged = oldHandleClean.isNotBlank() && newHandleClean != oldHandleClean
-    val quotaBlocked = isUsernameChanged && !quota.canChangeUsername
+    val requiresRewardedAdForUsername = isUsernameChanged && (
+        requireAdServer ||
+            profile.requireAdForUsernameChange ||
+            !quota.canChangeUsername
+        )
     val impersonationError = remember(displayName, username, profile.email) {
         UserIdentityPolicy.validatePublicNameOrUsername(
             displayName = displayName,
@@ -282,7 +289,6 @@ fun EditProfileDialog(
 
     val canSave = !isSaving &&
         !isBusy &&
-        !quotaBlocked &&
         impersonationError == null &&
         displayName.isNotBlank() &&
         newHandleClean.length >= 3 &&
@@ -374,6 +380,42 @@ fun EditProfileDialog(
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = NeonCyan)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Change Photo", color = NeonCyan)
+                    }
+                }
+
+                // Permanent read-only XFX ID (phone & Gmail remain completely hidden)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_xfx_id_badge")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Badge,
+                            contentDescription = "Permanent XFX ID",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "XFX ID: ${profile.effectiveXfxId}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = NeonCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Permanent",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
                     }
                 }
 
@@ -590,10 +632,22 @@ fun EditProfileDialog(
                             " + ${quota.extraCredits} ad credit${if (quota.extraCredits > 1) "s" else ""}"
                         } else ""
                         Text(
-                            text = "Monthly username limit: ${quota.freeRemaining}/3 free left$creditSuffix",
+                            text = if (requireAdServer || profile.requireAdForUsernameChange) {
+                                "Rewarded Ad gate active • Complete 1 video ad to save a new @username"
+                            } else {
+                                "Monthly username limit: ${quota.freeRemaining}/3 free left$creditSuffix"
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (quota.canChangeUsername) NeonCyan else NeonGold
+                            color = if (requiresRewardedAdForUsername || !quota.canChangeUsername) NeonGold else NeonCyan
                         )
+
+                        if (requiresRewardedAdForUsername && !adRewardStatus.isNullOrBlank()) {
+                            Text(
+                                text = adRewardStatus.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonCyan
+                            )
+                        }
 
                         if (!quota.canChangeUsername) {
                             Text(
@@ -707,7 +761,8 @@ fun EditProfileDialog(
                     ) {
                         TextButton(
                             enabled = !isSaving,
-                            onClick = onDismiss
+                            onClick = onDismiss,
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Cancel", color = TextSecondary)
                         }
@@ -716,30 +771,84 @@ fun EditProfileDialog(
                             enabled = canSave,
                             onClick = {
                                 saveError = null
-                                isSaving = true
-                                viewModel.saveFullProfile(
-                                    displayName = displayName,
-                                    rawUsername = username,
-                                    bio = bio,
-                                    newAvatarUri = pickedAvatarUri,
-                                    onComplete = {
-                                        isSaving = false
-                                        onDismiss()
-                                    },
-                                    onError = { errMsg ->
-                                        isSaving = false
-                                        saveError = errMsg
-                                    },
-                                    onFinally = {
-                                        isSaving = false
+                                if (requiresRewardedAdForUsername) {
+                                    val hostActivity = activity
+                                    if (hostActivity == null) {
+                                        saveError = "Unable to open rewarded ad from this screen."
+                                        return@TextButton
                                     }
-                                )
+                                    isSaving = true
+                                    adRewardStatus = "Loading rewarded video ad..."
+                                    AdManager.showFirstConfiguredRewarded(
+                                        activity = hostActivity,
+                                        onReward = { networkUsed ->
+                                            adRewardStatus = "Ad verified • saving @$newHandleClean..."
+                                            if (!quota.canChangeUsername) {
+                                                viewModel.grantExtraUsernameCredit()
+                                            }
+                                            viewModel.saveFullProfile(
+                                                displayName = displayName,
+                                                rawUsername = username,
+                                                bio = bio,
+                                                newAvatarUri = pickedAvatarUri,
+                                                adRewardVerified = true,
+                                                adNetworkUsed = networkUsed,
+                                                onComplete = {
+                                                    isSaving = false
+                                                    onDismiss()
+                                                },
+                                                onError = { errMsg ->
+                                                    isSaving = false
+                                                    saveError = errMsg
+                                                },
+                                                onFinally = {
+                                                    isSaving = false
+                                                }
+                                            )
+                                        },
+                                        onStatus = { status ->
+                                            adRewardStatus = status
+                                            if (!status.contains("loading", ignoreCase = true) &&
+                                                !status.contains("verified", ignoreCase = true)
+                                            ) {
+                                                isSaving = false
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    isSaving = true
+                                    viewModel.saveFullProfile(
+                                        displayName = displayName,
+                                        rawUsername = username,
+                                        bio = bio,
+                                        newAvatarUri = pickedAvatarUri,
+                                        adRewardVerified = !isUsernameChanged,
+                                        onComplete = {
+                                            isSaving = false
+                                            onDismiss()
+                                        },
+                                        onError = { errMsg ->
+                                            isSaving = false
+                                            saveError = errMsg
+                                        },
+                                        onFinally = {
+                                            isSaving = false
+                                        }
+                                    )
+                                }
                             },
-                            modifier = Modifier.testTag("save_profile_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_profile_button")
                         ) {
                             Text(
-                                text = if (isSaving) "Saving..." else "Save",
-                                color = if (canSave) NeonMint else TextSecondary
+                                text = when {
+                                    isSaving -> "Saving..."
+                                    requiresRewardedAdForUsername -> "Watch Ad & Save"
+                                    else -> "Save"
+                                },
+                                color = if (canSave) NeonMint else TextSecondary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

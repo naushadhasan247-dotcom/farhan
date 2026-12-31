@@ -32,12 +32,15 @@ data class MobileOtpPollResult(
 
 data class CustomMobileAuthUser(
     val userId: String,
+    val xfxId: String = "",
     val username: String,
     val fullName: String,
     val fullPhone: String,
     val email: String,
     val avatarUrl: String,
-    val token: String
+    val token: String,
+    val isVerified: Boolean = false,
+    val requireAdForUsernameChange: Boolean = false
 )
 
 /**
@@ -206,12 +209,15 @@ class CustomServerAuthClient {
                 val userId = userObj.optString("id").ifBlank { fullPhone }
                 CustomMobileAuthUser(
                     userId = userId,
+                    xfxId = userObj.optString("xfx_id"),
                     username = userObj.optString("username").ifBlank { "user_${userId.takeLast(6)}" },
                     fullName = userObj.optString("full_name"),
                     fullPhone = userObj.optString("full_phone").ifBlank { fullPhone },
                     email = userObj.optString("email"),
                     avatarUrl = userObj.optString("avatar_url"),
-                    token = token
+                    token = token,
+                    isVerified = userObj.optBoolean("is_verified", false),
+                    requireAdForUsernameChange = userObj.optBoolean("require_ad_for_username_change", false)
                 )
             }
         }

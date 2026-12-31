@@ -460,8 +460,12 @@ fun ChatScreen(
         peerUid in floxers -> FollowStatus.FOLLOW_BACK
         else -> FollowStatus.NONE
     }
+    val isOwnerAdmin = currentUserProfile.isAdmin ||
+        com.arshfaris.xflox.ui.components.isFounderAdminProfile(currentUserProfile)
     val isBlockedByMe = !isSelfChat && peerUid in blockedUsers
-    val isMutualUnlocked = isSelfChat || (followStatus == FollowStatus.MUTUAL && !isBlockedByMe && !blockedByPeer)
+    val isMutualUnlocked = isSelfChat ||
+        (isOwnerAdmin && !isBlockedByMe && !blockedByPeer) ||
+        (followStatus == FollowStatus.MUTUAL && !isBlockedByMe && !blockedByPeer)
     val callsLocked = !isSelfChat && (mySettings.callsLocked || peerSettings.callsLocked)
 
     // Toggle FLAG_SECURE on Activity window when Anti-Screenshot or Owner-Only Shield is enabled
@@ -3022,9 +3026,7 @@ private fun NeonMutualLockBanner(
                 text = when {
                     isBlockedByMe -> "You blocked $peerName"
                     blockedByPeer -> "Messaging unavailable"
-                    followStatus == FollowStatus.FOLLOW_BACK -> "$peerName follows you! Follow back to unlock"
-                    followStatus == FollowStatus.FOLLOWING -> "Waiting for $peerName to follow back"
-                    else -> "Mutual Follow-Back Required"
+                    else -> "Flox each other to unlock chat"
                 },
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
@@ -3034,7 +3036,9 @@ private fun NeonMutualLockBanner(
                 text = when {
                     isBlockedByMe -> "Unblock to restore messaging and calling."
                     blockedByPeer -> "This user has restricted messages and calls."
-                    else -> "Messages and HD audio/video calls unlock only when both users follow each other."
+                    followStatus == FollowStatus.FOLLOW_BACK -> "$peerName floxed you! Tap Flox Back to unlock chat & HD calls."
+                    followStatus == FollowStatus.FOLLOWING -> "Waiting for $peerName to Flox Back."
+                    else -> "Messages and HD audio/video calls unlock only when both users flox each other."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -3065,7 +3069,7 @@ private fun NeonMutualLockBanner(
                             .padding(horizontal = 24.dp, vertical = 12.dp)
                     ) {
                         Text(
-                            text = if (followStatus == FollowStatus.FOLLOW_BACK) "Follow Back" else "Follow",
+                            text = if (followStatus == FollowStatus.FOLLOW_BACK) "Flox Back" else "Floxer",
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )

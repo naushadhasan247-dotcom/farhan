@@ -533,12 +533,15 @@ fun ReelsScreen(
                 }
             }
 
-            // Track distinct reel views & full-screen video ad cadence (every 6 reels)
+            // Track distinct reel views, Blue Tick watch progress, & full-screen video ad cadence (every 6 reels)
             LaunchedEffect(pagerState.settledPage, reels.size) {
                 val settled = pagerState.settledPage
                 if (settled != lastTrackedPage) {
                     lastTrackedPage = settled
                     viewedReelCount += 1
+                    reels.getOrNull(settled)?.let { settledReel ->
+                        viewModel.recordReelWatchForBlueTick(settledReel.id)
+                    }
                     if (viewedReelCount > 0 && viewedReelCount % 6 == 0 && !isInPipMode) {
                         activity?.let { act ->
                             AdManager.showInterstitialWithFallback(act) { status ->

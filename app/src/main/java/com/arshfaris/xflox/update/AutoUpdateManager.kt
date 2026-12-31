@@ -47,6 +47,7 @@ sealed interface ApkDownloadState {
 
 object AutoUpdateManager {
 
+    const val SOURCE_CUSTOM_SERVER = "CUSTOM_SERVER"
     const val SOURCE_GITHUB = "GITHUB"
     const val SOURCE_REMOTE_CONFIG = "FIREBASE_REMOTE_CONFIG"
     const val SOURCE_SUPABASE = "SUPABASE"
@@ -79,8 +80,9 @@ object AutoUpdateManager {
     }
 
     /**
-     * 3-in-1 Automatic Update Check Pipeline:
-     * 1) Primary: GitHub Latest Release API (no database required)
+     * Multi-source Automatic Update Check Pipeline:
+     * 0) Custom Self-Owned Backend (`/api/app/version`)
+     * 1) Primary: GitHub Latest Release API
      * 2) Fallback 1: Firebase Remote Config
      * 3) Fallback 2: Supabase `app_updates` table
      * 4) Fallback 3: Firebase Realtime Database (`app_config/update_policy`)
@@ -91,6 +93,14 @@ object AutoUpdateManager {
     ): AppUpdateConfig? {
         val currentCode = BuildConfig.VERSION_CODE
         val currentName = BuildConfig.VERSION_NAME
+
+        // 0. Custom Backend /api/app/version
+        if (AppConfig.isCustomServerConfigured()) {
+            val customConfig = fetchFromCustomServerVersion()
+            if (customConfig != null && customConfig.requiresForceUpdate(currentCode, currentName)) {
+                return customConfig
+            }
+        }
 
         // 1. Primary: GitHub Releases Latest API
         val repoSlug = rtdbFallback.githubRepo.trim()
@@ -128,6 +138,57 @@ object AutoUpdateManager {
         }
 
         return null
+    }
+
+    private suspend fun fetchFromCustomServerVersion(): AppUpdateConfig? = withContext(Dispatchers.IO) {
+        try {
+            val base = AppConfig.CUSTOM_SERVER_URL.trim().trimEnd('/')
+            val request = Request.Builder()
+                .url("$base/api/app/version")
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache, no-store")
+                .get()
+                .build()
+            apiClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body?.string().orEmpty().trim()
+                if (body.isBlank()) return@withContext null
+                val obj = JSONObject(body)
+                val data = obj.optJSONObject("version") ?: obj.optJSONObject("data") ?: obj
+                val latestCode = data.optInt(
+                    "latest_version_code",
+                    data.optInt("version_code", data.optInt("versionCode", 0))
+                )
+                val minCode = data.optInt("min_required_version_code", data.optInt("min_version_code", latestCode))
+                val latestName = data.optString("latest_version_name")
+                    .ifBlank { data.optString("version_name") }
+                    .ifBlank { data.optString("version") }
+                    .trim()
+                val apkUrl = data.optString("apk_download_url")
+                    .ifBlank { data.optString("download_url") }
+                    .ifBlank { data.optString("apk_url") }
+                    .ifBlank { data.optString("update_url") }
+                    .trim()
+                val force = data.optBoolean("force_update", true)
+                if (latestCode <= 0 && latestName.isBlank()) return@withContext null
+                AppUpdateConfig(
+                    minRequiredVersionCode = minCode.coerceAtLeast(0),
+                    latestVersionCode = latestCode.coerceAtLeast(minCode),
+                    latestVersionName = latestName.ifBlank { latestCode.toString() },
+                    forceUpdate = force,
+                    updateTitle = data.optString("update_title").ifBlank { "New Version Available" },
+                    releaseNotes = data.optString("release_notes"),
+                    updateUrl = apkUrl,
+                    apkDownloadUrl = apkUrl,
+                    source = SOURCE_CUSTOM_SERVER
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.d(TAG, "Custom server version check skipped: ${e.message}")
+            null
+        }
     }
 
     private suspend fun fetchFromGitHubReleases(

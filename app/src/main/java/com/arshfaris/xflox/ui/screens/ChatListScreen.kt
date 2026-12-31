@@ -138,6 +138,7 @@ import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.model.effectiveXfxId
 import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
@@ -1338,7 +1339,7 @@ fun ChatListScreen(
                                                 isMutual -> "Unlocked • Chat & HD Calls ready"
                                                 status == FollowStatus.FOLLOW_BACK -> "Flox Back to unlock calls"
                                                 status == FollowStatus.FOLLOWING -> "Waiting to Flox Back"
-                                                else -> "${peer.handle.trim().removePrefix("@").ifBlank { peer.shortCode }} • Mutual Flox ⚡"
+                                                else -> "${peer.handle.trim().removePrefix("@").ifBlank { peer.effectiveXfxId }} • Mutual Flox ⚡"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = when {
@@ -1390,7 +1391,7 @@ fun ChatListScreen(
                                     FollowActionButton(
                                         status = status,
                                         onClick = {
-                                            if (status == FollowStatus.FOLLOWING) {
+                                            if (status == FollowStatus.FOLLOWING || status == FollowStatus.MUTUAL) {
                                                 pendingUnfollowPeer = peer
                                             } else {
                                                 viewModel.toggleFollow(peer.uid)

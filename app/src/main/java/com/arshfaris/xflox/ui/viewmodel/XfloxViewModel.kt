@@ -7,11 +7,14 @@ import androidx.lifecycle.viewModelScope
 import com.arshfaris.xflox.ai.XaiSupportService
 import com.arshfaris.xflox.ai.XfloxAiToolsService
 import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.data.CustomBackendApiClient
+import com.arshfaris.xflox.data.CustomSocketIoClient
 import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.data.ResolvedMusicAttachment
 import com.arshfaris.xflox.data.ScheduledMessagesStore
 import com.arshfaris.xflox.data.SupabaseAuthService
 import com.arshfaris.xflox.data.SupabaseRealtimeService
+import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.SupabaseStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.data.XfloxRepository
@@ -181,11 +184,51 @@ class XfloxViewModel(
     private var sessionStartedAtMs: Long = System.currentTimeMillis()
     private var wasOffline = false
 
-    val isSupabaseRealtimeConnected: StateFlow<Boolean> =
-        supabaseRealtime?.isRealtimeConnected ?: MutableStateFlow(false).asStateFlow()
+    private val customSessionStore: SupabaseSessionStore? = appContext?.let(::SupabaseSessionStore)
+    @Volatile
+    private var cachedCustomAccessToken: String = ""
+    private val customApiClient: CustomBackendApiClient = CustomBackendApiClient {
+        cachedCustomAccessToken
+    }
+    private val customSocketClient: CustomSocketIoClient = CustomSocketIoClient(customApiClient) {
+        cachedCustomAccessToken
+    }
 
-    val socialNotifications: StateFlow<List<AppNotification>> =
-        supabaseRealtime?.notificationsFlow ?: MutableStateFlow(emptyList<AppNotification>()).asStateFlow()
+    private val _customServerUsers = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    private val _customSearchResults = MutableStateFlow<List<UserProfile>>(emptyList())
+    val customSearchResults: StateFlow<List<UserProfile>> = _customSearchResults.asStateFlow()
+
+    private val _customNotifications = MutableStateFlow<List<AppNotification>>(emptyList())
+    private val _customBlockedUsers = MutableStateFlow<List<UserProfile>>(emptyList())
+    val customBlockedProfiles: StateFlow<List<UserProfile>> = _customBlockedUsers.asStateFlow()
+
+    private val _customFollowersCache = MutableStateFlow<Map<String, List<UserProfile>>>(emptyMap())
+    private val _customFollowingCache = MutableStateFlow<Map<String, List<UserProfile>>>(emptyMap())
+
+    private val _requireAdForUsernameChange = MutableStateFlow(false)
+    val requireAdForUsernameChange: StateFlow<Boolean> = _requireAdForUsernameChange.asStateFlow()
+
+    private val _blueTickWatchTarget = MutableStateFlow(5)
+    val blueTickWatchTarget: StateFlow<Int> = _blueTickWatchTarget.asStateFlow()
+
+    private val watchedReelIdsInSession = mutableSetOf<String>()
+
+    val isSupabaseRealtimeConnected: StateFlow<Boolean> = combine(
+        supabaseRealtime?.isRealtimeConnected ?: MutableStateFlow(false),
+        customSocketClient.isConnected
+    ) { sbConnected, customConnected ->
+        sbConnected || customConnected
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val socialNotifications: StateFlow<List<AppNotification>> = combine(
+        supabaseRealtime?.notificationsFlow ?: MutableStateFlow(emptyList<AppNotification>()),
+        _customNotifications
+    ) { sbNotifs, customNotifs ->
+        val byId = linkedMapOf<String, AppNotification>()
+        sbNotifs.forEach { byId[it.id] = it }
+        customNotifs.forEach { byId[it.id] = it }
+        byId.values.sortedByDescending { it.createdAt }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val adminSnapshot: StateFlow<AdminDashboardSnapshot> =
         supabaseRealtime?.adminSnapshotFlow ?: MutableStateFlow(AdminDashboardSnapshot()).asStateFlow()
@@ -377,27 +420,49 @@ class XfloxViewModel(
 
     val users: StateFlow<List<UserProfile>> = combine(
         repository.observeUsers().catch { emit(emptyList()) },
-        supabaseRealtime?.profilesFlow ?: flowOf(emptyList())
-    ) { rtdbUsers, sbUsers ->
-        val rawMerged = if (sbUsers.isEmpty()) {
-            rtdbUsers
-        } else {
-            val merged = linkedMapOf<String, UserProfile>()
-            rtdbUsers.forEach { merged[it.uid] = it }
-            sbUsers.forEach { sb ->
-                val prev = merged[sb.uid]
-                merged[sb.uid] = if (prev == null) sb else sb.copy(
-                    photoUrl = sb.photoUrl.ifBlank { prev.photoUrl },
-                    bio = sb.bio.ifBlank { prev.bio },
-                    email = sb.email.ifBlank { prev.email }
+        supabaseRealtime?.profilesFlow ?: flowOf(emptyList()),
+        _customServerUsers
+    ) { rtdbUsers, sbUsers, customUsersMap ->
+        val merged = linkedMapOf<String, UserProfile>()
+        rtdbUsers.forEach { merged[it.uid] = it }
+        sbUsers.forEach { sb ->
+            val prev = merged[sb.uid]
+            merged[sb.uid] = if (prev == null) sb else sb.copy(
+                photoUrl = sb.photoUrl.ifBlank { prev.photoUrl },
+                bio = sb.bio.ifBlank { prev.bio },
+                email = sb.email.ifBlank { prev.email }
+            )
+        }
+        customUsersMap.values.forEach { cu ->
+            val prev = merged[cu.uid]
+                ?: merged.values.firstOrNull {
+                    cu.handle.isNotBlank() && it.handle.trim().removePrefix("@").equals(cu.handle, ignoreCase = true)
+                }
+            if (prev == null) {
+                merged[cu.uid] = cu
+            } else {
+                merged[prev.uid] = prev.copy(
+                    displayName = cu.displayName.ifBlank { prev.displayName },
+                    handle = cu.handle.ifBlank { prev.handle },
+                    photoUrl = cu.photoUrl.ifBlank { prev.photoUrl },
+                    bio = cu.bio.ifBlank { prev.bio },
+                    xfxId = cu.xfxId.ifBlank { prev.xfxId },
+                    shortCode = cu.xfxId.ifBlank { prev.shortCode },
+                    faceVerified = prev.faceVerified || cu.faceVerified,
+                    customFollowersCount = if (cu.customFollowersCount >= 0L) cu.customFollowersCount else prev.customFollowersCount,
+                    customFollowingCount = if (cu.customFollowingCount >= 0L) cu.customFollowingCount else prev.customFollowingCount,
+                    followingCount = if (cu.followingCount > 0L) cu.followingCount else prev.followingCount,
+                    requireAdForUsernameChange = prev.requireAdForUsernameChange || cu.requireAdForUsernameChange,
+                    videosWatchedCount = maxOf(prev.videosWatchedCount, cu.videosWatchedCount)
                 )
             }
-            merged.values.sortedByDescending { it.updatedAt }
         }
-        // Strict Gmail privacy: strip email for every user except the signed-in owner.
-        rawMerged.map { profile ->
-            if (profile.uid == currentUserId) profile else profile.copy(email = "")
-        }
+        // Strict Gmail & phone privacy: strip email for every user except the signed-in owner.
+        merged.values
+            .sortedByDescending { it.updatedAt }
+            .map { profile ->
+                if (profile.uid == currentUserId) profile else profile.copy(email = "")
+            }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val chatPeers: StateFlow<List<UserProfile>> = users
@@ -407,18 +472,23 @@ class XfloxViewModel(
 
     val floxers: StateFlow<Set<String>> = combine(
         repository.observeFloxers(currentUserId).catch { emit(emptySet()) },
-        supabaseRealtime?.floxersFlow ?: flowOf(emptySet())
-    ) { rtdbFloxers, sbFloxers ->
-        if (supabaseRealtime?.isReady() == true) sbFloxers else (rtdbFloxers + sbFloxers)
+        supabaseRealtime?.floxersFlow ?: flowOf(emptySet()),
+        _customFollowersCache.map { map ->
+            map[currentUserId]?.mapNotNull { it.uid.ifBlank { null } }?.toSet().orEmpty()
+        }
+    ) { rtdbFloxers, sbFloxers, customFloxers ->
+        (rtdbFloxers + sbFloxers + customFloxers)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val floxing: StateFlow<Set<String>> = combine(
         repository.observeFloxing(currentUserId).catch { emit(emptySet()) },
         supabaseRealtime?.floxingFlow ?: flowOf(emptySet()),
+        _customFollowingCache.map { map ->
+            map[currentUserId]?.mapNotNull { it.uid.ifBlank { null } }?.toSet().orEmpty()
+        },
         _pendingFloxingOverrides
-    ) { rtdbFloxing, sbFloxing, overrides ->
-        val base = if (supabaseRealtime?.isReady() == true) sbFloxing else (rtdbFloxing + sbFloxing)
-        val merged = base.toMutableSet()
+    ) { rtdbFloxing, sbFloxing, customFollowing, overrides ->
+        val merged = (rtdbFloxing + sbFloxing + customFollowing).toMutableSet()
         overrides.forEach { (uid, shouldFollow) ->
             if (shouldFollow) merged.add(uid) else merged.remove(uid)
         }
@@ -428,10 +498,10 @@ class XfloxViewModel(
     val blockedUsers: StateFlow<Set<String>> = combine(
         repository.observeBlockedUsers(currentUserId).catch { emit(emptySet()) },
         supabaseRealtime?.blockedByMeFlow ?: flowOf(emptySet()),
+        _customBlockedUsers.map { list -> list.mapNotNull { it.uid.ifBlank { null } }.toSet() },
         _pendingBlockOverrides
-    ) { rtdbBlocked, sbBlocked, overrides ->
-        val base = if (supabaseRealtime?.isReady() == true) sbBlocked else (rtdbBlocked + sbBlocked)
-        val merged = base.toMutableSet()
+    ) { rtdbBlocked, sbBlocked, customBlocked, overrides ->
+        val merged = (rtdbBlocked + sbBlocked + customBlocked).toMutableSet()
         overrides.forEach { (uid, isBlocked) ->
             if (isBlocked) merged.add(uid) else merged.remove(uid)
         }
@@ -902,6 +972,141 @@ class XfloxViewModel(
                 }
             }
         }
+        // Custom Self-Owned Backend (CUSTOM_SERVER_URL): Socket.IO real-time sync + initial hydration
+        if (AppConfig.isCustomServerConfigured()) {
+            viewModelScope.launch {
+                cachedCustomAccessToken = customSessionStore?.loadSession()?.accessToken.orEmpty()
+                customSocketClient.start(currentUserId)
+                customApiClient.fetchAppConfig().onSuccess { cfg ->
+                    _requireAdForUsernameChange.value = cfg.requireAdForUsernameChange
+                    _blueTickWatchTarget.value = cfg.blueTickWatchTarget
+                }
+                customApiClient.fetchMyProfile().onSuccess { me ->
+                    val normalizedMe = me.copy(uid = currentUserId, email = sessionEmail)
+                    _customServerUsers.update { it + (currentUserId to normalizedMe) }
+                    if (me.requireAdForUsernameChange) {
+                        _requireAdForUsernameChange.value = true
+                    }
+                }
+                customApiClient.fetchNotifications().onSuccess { list ->
+                    _customNotifications.value = list
+                    list.forEach { seenNotificationIds.add(it.id) }
+                }
+                customApiClient.fetchBlockedUsers().onSuccess { blocked ->
+                    _customBlockedUsers.value = blocked
+                    upsertCustomUsers(blocked)
+                }
+                refreshConnectionsFromCustomServer(currentUserId)
+            }
+            viewModelScope.launch {
+                customSocketClient.profileCountsEvents.collect { evt ->
+                    _customServerUsers.update { current ->
+                        val next = current.toMutableMap()
+                        val targetEntry = next.entries.firstOrNull { (k, v) ->
+                            k == evt.userId ||
+                                v.uid == evt.userId ||
+                                (evt.username.isNotBlank() && v.handle.trim().removePrefix("@").equals(evt.username, ignoreCase = true))
+                        }
+                        if (targetEntry != null) {
+                            val existing = targetEntry.value
+                            next[targetEntry.key] = existing.copy(
+                                customFollowersCount = if (evt.followersCount >= 0L) evt.followersCount else existing.customFollowersCount,
+                                customFollowingCount = if (evt.followingCount >= 0L) evt.followingCount else existing.customFollowingCount,
+                                floxersCount = if (evt.followersCount >= 0L) evt.followersCount else existing.floxersCount,
+                                followingCount = if (evt.followingCount >= 0L) evt.followingCount else existing.followingCount
+                            )
+                        } else if (evt.userId.isNotBlank()) {
+                            val existingFromAll = users.value.firstOrNull { it.uid == evt.userId }
+                                ?: UserProfile(uid = evt.userId, handle = evt.username)
+                            next[evt.userId] = existingFromAll.copy(
+                                customFollowersCount = if (evt.followersCount >= 0L) evt.followersCount else existingFromAll.customFollowersCount,
+                                customFollowingCount = if (evt.followingCount >= 0L) evt.followingCount else existingFromAll.customFollowingCount,
+                                floxersCount = if (evt.followersCount >= 0L) evt.followersCount else existingFromAll.floxersCount,
+                                followingCount = if (evt.followingCount >= 0L) evt.followingCount else existingFromAll.followingCount
+                            )
+                        }
+                        next
+                    }
+                }
+            }
+            viewModelScope.launch {
+                customSocketClient.notificationEvents.collect { notif ->
+                    _customNotifications.update { prev ->
+                        (listOf(notif) + prev).distinctBy { it.id }.sortedByDescending { it.createdAt }
+                    }
+                    if (!seenNotificationIds.add(notif.id)) return@collect
+                    val ctx = appContext ?: return@collect
+                    if (notif.type == "follow" || notif.type == "follow_back") {
+                        NotificationHelper.showFollowNotification(
+                            context = ctx,
+                            actorUid = notif.actorUid,
+                            actorName = notif.actorName,
+                            actorHandle = notif.actorHandle,
+                            isFollowBack = notif.type == "follow_back"
+                        )
+                    } else {
+                        NotificationHelper.showSocialActivityNotification(
+                            context = ctx,
+                            notifId = notif.id,
+                            type = notif.type,
+                            actorUid = notif.actorUid,
+                            actorName = notif.actorName,
+                            actorHandle = notif.actorHandle,
+                            rawTitle = notif.title,
+                            rawBody = notif.body
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                customSocketClient.verificationEvents.collect { evt ->
+                    _customServerUsers.update { map ->
+                        val next = map.toMutableMap()
+                        val key = next.entries.firstOrNull { (_, v) ->
+                            v.uid == evt.userId ||
+                                (evt.username.isNotBlank() && v.handle.equals(evt.username, ignoreCase = true))
+                        }?.key ?: if (evt.userId == currentUserId || evt.username.equals(currentUserProfile.value.handle, true)) currentUserId else evt.userId
+                        if (key.isNotBlank()) {
+                            val base = next[key] ?: users.value.firstOrNull { it.uid == key } ?: UserProfile(uid = key, handle = evt.username)
+                            next[key] = base.copy(faceVerified = evt.isVerified)
+                        }
+                        next
+                    }
+                    if (evt.isVerified && (evt.userId == currentUserId || evt.username.equals(currentUserProfile.value.handle, true))) {
+                        _statusMessage.value = "Blue Tick Unlocked! ✓"
+                        appContext?.let { ctx ->
+                            NotificationHelper.showSocialActivityNotification(
+                                context = ctx,
+                                notifId = "blue_tick_${evt.userId}",
+                                type = "blue_tick",
+                                actorUid = currentUserId,
+                                actorName = currentUserProfile.value.displayName,
+                                actorHandle = currentUserProfile.value.handle
+                            )
+                        }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                customSocketClient.incomingMessageEvents.collect { msg ->
+                    if (msg.senderUid == currentUserId || !seenMessageIds.add(msg.id)) return@collect
+                    if (_activeChatPeerUid.value != msg.senderUid) {
+                        val ctx = appContext ?: return@collect
+                        val label = NotificationHelper.preferredActorLabel(
+                            actorUid = msg.senderUid,
+                            actorName = msg.senderName,
+                            actorHandle = msg.senderHandle
+                        )
+                        NotificationHelper.showMessageNotification(
+                            context = ctx,
+                            peerUid = msg.senderUid,
+                            senderName = label,
+                            messageText = msg.text
+                        )
+                    }
+                }
+            }
+        }
         // Fallback real-time floxer diff -> guarantees status-bar follow alert even if trigger hasn't fired yet
         viewModelScope.launch {
             floxers.collect { latestFloxers ->
@@ -1188,6 +1393,59 @@ class XfloxViewModel(
         _statusMessage.value = msg
     }
 
+    private fun upsertCustomUsers(list: List<UserProfile>) {
+        if (list.isEmpty()) return
+        _customServerUsers.update { prev ->
+            val next = prev.toMutableMap()
+            list.forEach { item ->
+                val key = if (item.uid == currentUserId) currentUserId else item.uid.ifBlank { item.handle }
+                if (key.isNotBlank()) {
+                    val existing = next[key]
+                    next[key] = if (existing == null) item else existing.copy(
+                        displayName = item.displayName.ifBlank { existing.displayName },
+                        handle = item.handle.ifBlank { existing.handle },
+                        photoUrl = item.photoUrl.ifBlank { existing.photoUrl },
+                        bio = item.bio.ifBlank { existing.bio },
+                        xfxId = item.xfxId.ifBlank { existing.xfxId },
+                        shortCode = item.xfxId.ifBlank { existing.shortCode },
+                        faceVerified = existing.faceVerified || item.faceVerified,
+                        customFollowersCount = if (item.customFollowersCount >= 0L) item.customFollowersCount else existing.customFollowersCount,
+                        customFollowingCount = if (item.customFollowingCount >= 0L) item.customFollowingCount else existing.customFollowingCount
+                    )
+                }
+            }
+            next
+        }
+    }
+
+    fun refreshConnectionsFromCustomServer(targetUid: String) {
+        if (!AppConfig.isCustomServerConfigured() || targetUid.isBlank()) return
+        viewModelScope.launch {
+            val targetUser = users.value.firstOrNull { it.uid == targetUid }
+            val identifier = targetUser?.handle?.trim()?.removePrefix("@")?.ifBlank { targetUid } ?: targetUid
+            customApiClient.fetchFollowers(identifier).onSuccess { resp ->
+                upsertCustomUsers(resp.users)
+                _customFollowersCache.update { it + (targetUid to resp.users) }
+                resp.totalCount?.let { count ->
+                    _customServerUsers.update { map ->
+                        val base = map[targetUid] ?: targetUser ?: UserProfile(uid = targetUid)
+                        map + (targetUid to base.copy(customFollowersCount = count, floxersCount = count))
+                    }
+                }
+            }
+            customApiClient.fetchFollowing(identifier).onSuccess { resp ->
+                upsertCustomUsers(resp.users)
+                _customFollowingCache.update { it + (targetUid to resp.users) }
+                resp.totalCount?.let { count ->
+                    _customServerUsers.update { map ->
+                        val base = map[targetUid] ?: targetUser ?: UserProfile(uid = targetUid)
+                        map + (targetUid to base.copy(customFollowingCount = count, followingCount = count))
+                    }
+                }
+            }
+        }
+    }
+
     fun observeFloxersForUser(uid: String): kotlinx.coroutines.flow.Flow<Set<String>> {
         if (uid.isBlank()) return flowOf(emptySet())
         if (uid == currentUserId) return floxers
@@ -1199,12 +1457,16 @@ class XfloxViewModel(
                 emit(emptySet())
             }
         }
+        val customFlow = _customFollowersCache.map { map ->
+            map[uid]?.mapNotNull { it.uid.ifBlank { null } }?.toSet().orEmpty()
+        }
         return combine(
             repository.observeFloxers(uid).catch { emit(emptySet()) },
             sbFlow,
+            customFlow,
             _pendingFloxingOverrides
-        ) { rtdbRemote, sbRemote, overrides ->
-            val base = if (supabaseRealtime?.isReady() == true && sbRemote.isNotEmpty()) sbRemote else (rtdbRemote + sbRemote)
+        ) { rtdbRemote, sbRemote, customRemote, overrides ->
+            val base = (rtdbRemote + sbRemote + customRemote)
             val overrideForTarget = overrides[uid]
             if (overrideForTarget == null) {
                 base
@@ -1227,11 +1489,15 @@ class XfloxViewModel(
                 emit(emptySet())
             }
         }
+        val customFlow = _customFollowingCache.map { map ->
+            map[uid]?.mapNotNull { it.uid.ifBlank { null } }?.toSet().orEmpty()
+        }
         return combine(
             repository.observeFloxing(uid).catch { emit(emptySet()) },
-            sbFlow
-        ) { rtdbRemote, sbRemote ->
-            if (supabaseRealtime?.isReady() == true && sbRemote.isNotEmpty()) sbRemote else (rtdbRemote + sbRemote)
+            sbFlow,
+            customFlow
+        ) { rtdbRemote, sbRemote, customRemote ->
+            (rtdbRemote + sbRemote + customRemote)
         }
     }
 
@@ -1240,10 +1506,28 @@ class XfloxViewModel(
         realFloxersOverride: Int? = null,
         floxerCountsMap: Map<String, Int> = userFloxerCounts.value
     ): Long {
+        if (user.customFollowersCount >= 0L) {
+            val optimisticDelta = when (_pendingFloxingOverrides.value[user.uid]) {
+                true -> 1L
+                false -> -1L
+                null -> 0L
+            }
+            return (user.customFollowersCount + optimisticDelta).coerceAtLeast(0L)
+        }
         val realCount = realFloxersOverride
             ?: floxerCountsMap[user.uid]
             ?: if (user.uid == currentUserId) floxers.value.size else 0
         return (user.floxersCount + realCount.coerceAtLeast(0)).coerceAtLeast(0L)
+    }
+
+    fun totalFloxingFor(
+        user: UserProfile,
+        localFloxingCount: Int = 0
+    ): Long {
+        if (user.customFollowingCount >= 0L) {
+            return user.customFollowingCount.coerceAtLeast(0L)
+        }
+        return maxOf(user.followingCount, localFloxingCount.toLong()).coerceAtLeast(0L)
     }
 
     fun followStatusFor(peerUid: String): FollowStatus {
@@ -1259,8 +1543,10 @@ class XfloxViewModel(
     }
 
     fun markAllNotificationsRead() {
+        _customNotifications.update { list -> list.map { it.copy(isRead = true) } }
         viewModelScope.launch {
             supabaseRealtime?.markAllNotificationsRead(currentUserId)
+            customApiClient.markAllNotificationsRead()
         }
     }
 
@@ -1273,17 +1559,40 @@ class XfloxViewModel(
         val currentlyFloxing = targetUid in floxing.value
         val nextFloxing = !currentlyFloxing
         _pendingFloxingOverrides.update { it + (targetUid to nextFloxing) }
+        val targetProfile = resolvePeerProfile(targetUid)
+        val identifier = targetProfile.handle.trim().removePrefix("@").ifBlank { targetUid }
         viewModelScope.launch {
+            val customRes = if (AppConfig.isCustomServerConfigured()) {
+                customApiClient.toggleFollow(identifier, currentlyFloxing)
+            } else {
+                null
+            }
+            customRes?.onSuccess { counts ->
+                counts.followersCount?.let { newFollowers ->
+                    _customServerUsers.update { map ->
+                        val base = map[targetUid] ?: targetProfile
+                        map + (targetUid to base.copy(customFollowersCount = newFollowers, floxersCount = newFollowers))
+                    }
+                }
+                counts.followingCount?.let { newFollowing ->
+                    _customServerUsers.update { map ->
+                        val me = map[currentUserId] ?: currentUserProfile.value
+                        map + (currentUserId to me.copy(customFollowingCount = newFollowing, followingCount = newFollowing))
+                    }
+                }
+                refreshConnectionsFromCustomServer(currentUserId)
+                refreshConnectionsFromCustomServer(targetUid)
+            }
             val sbResult = supabaseRealtime?.takeIf { it.isConfigured() }
                 ?.toggleFollow(currentUserId, targetUid, currentlyFloxing)
             val rtdbResult = repository.toggleFollow(targetUid, currentlyFloxing)
-            val succeeded = (sbResult?.isSuccess == true) || rtdbResult.isSuccess
+            val succeeded = (customRes?.isSuccess == true) || (sbResult?.isSuccess == true) || rtdbResult.isSuccess
             if (succeeded) {
                 delay(350L)
                 _pendingFloxingOverrides.update { it - targetUid }
             } else {
                 _pendingFloxingOverrides.update { it - targetUid }
-                val err = sbResult?.exceptionOrNull() ?: rtdbResult.exceptionOrNull()
+                val err = customRes?.exceptionOrNull() ?: sbResult?.exceptionOrNull() ?: rtdbResult.exceptionOrNull()
                 _statusMessage.value = err?.localizedMessage ?: "Follow update failed"
             }
         }
@@ -1316,7 +1625,13 @@ class XfloxViewModel(
         userSearchJob?.cancel()
         val cleaned = query.trim()
         userSearchJob = viewModelScope.launch {
-            if (cleaned.isNotBlank()) delay(250L)
+            if (cleaned.isNotBlank()) delay(220L)
+            if (AppConfig.isCustomServerConfigured()) {
+                customApiClient.searchUsers(cleaned).onSuccess { matches ->
+                    _customSearchResults.value = matches
+                    upsertCustomUsers(matches)
+                }
+            }
             val sb = supabaseRealtime?.takeIf { it.isReady() } ?: return@launch
             if (cleaned.isBlank()) {
                 sb.fetchProfiles()
@@ -1375,6 +1690,8 @@ class XfloxViewModel(
         rawUsername: String,
         bio: String,
         newAvatarUri: Uri?,
+        adRewardVerified: Boolean = false,
+        adNetworkUsed: String = selectedAdNetwork.value.name,
         onComplete: () -> Unit = {},
         onError: (String) -> Unit = {},
         onFinally: () -> Unit = {}
@@ -1402,7 +1719,15 @@ class XfloxViewModel(
         }
         val oldNormalized = currentUserProfile.value.handle.trim().removePrefix("@").lowercase()
         val isUsernameChanged = oldNormalized.isNotBlank() && normalized != oldNormalized
-        if (isUsernameChanged && !UsernameQuotaManager.computeQuota(currentUserProfile.value).canChangeUsername) {
+        val serverRequiresAd = _requireAdForUsernameChange.value || currentUserProfile.value.requireAdForUsernameChange
+        if (isUsernameChanged && serverRequiresAd && !adRewardVerified) {
+            val msg = "Watch a rewarded ad first to change your @username"
+            _statusMessage.value = msg
+            onError(msg)
+            onFinally()
+            return
+        }
+        if (isUsernameChanged && !serverRequiresAd && !UsernameQuotaManager.computeQuota(currentUserProfile.value).canChangeUsername) {
             val msg = "Monthly limit (3/3) reached — watch an ad to unlock +1 username change"
             _statusMessage.value = msg
             onError(msg)
@@ -1412,30 +1737,43 @@ class XfloxViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                // Compress selected profile photo client-side (max 250x250px) to a lightweight Base64 Data URI
-                // stored directly in the user's database record — zero external storage bucket required.
-                var compressedAvatarDataUri: String? = null
+                var resolvedAvatarUrl: String? = null
                 if (newAvatarUri != null) {
                     val ctx = appContext ?: return@launch Unit.also {
                         val msg = "App context unavailable to process image"
                         _statusMessage.value = msg
                         onError(msg)
                     }
-                    val compressRes = ImageCompressionUtils.compressAvatarToBase64DataUri(
-                        context = ctx,
-                        uri = newAvatarUri,
-                        maxDimPx = 250
-                    )
-                    if (compressRes.isFailure) {
-                        val msg = compressRes.exceptionOrNull()?.localizedMessage ?: "Failed to compress profile picture"
-                        _statusMessage.value = msg
-                        onError(msg)
-                        return@launch
+                    // Prefer Cloudinary HTTPS URL when configured so Neon PostgreSQL + all devices sync cleanly
+                    val uploadedUrl = if (AppConfig.isCloudinaryConfigured() || AppConfig.isSupabaseConfigured()) {
+                        storageService.uploadMedia(
+                            uri = newAvatarUri,
+                            folder = "avatars/$currentUserId",
+                            fallbackMimeType = "image/jpeg",
+                            extension = "jpg"
+                        ).getOrNull()
+                    } else {
+                        null
                     }
-                    compressedAvatarDataUri = compressRes.getOrNull()
+                    if (!uploadedUrl.isNullOrBlank()) {
+                        resolvedAvatarUrl = uploadedUrl
+                    } else {
+                        val compressRes = ImageCompressionUtils.compressAvatarToBase64DataUri(
+                            context = ctx,
+                            uri = newAvatarUri,
+                            maxDimPx = 250
+                        )
+                        if (compressRes.isFailure) {
+                            val msg = compressRes.exceptionOrNull()?.localizedMessage ?: "Failed to compress profile picture"
+                            _statusMessage.value = msg
+                            onError(msg)
+                            return@launch
+                        }
+                        resolvedAvatarUrl = compressRes.getOrNull()
+                    }
                 }
 
-                if (isUsernameChanged) {
+                if (isUsernameChanged && !AppConfig.isCustomServerConfigured()) {
                     val rtdbUnique = repository.checkUsernameAvailable(normalized, currentUserId)
                     if (rtdbUnique.getOrNull() == false) {
                         val msg = "$normalized is already taken"
@@ -1445,13 +1783,46 @@ class XfloxViewModel(
                     }
                 }
 
+                if (adRewardVerified && AppConfig.isCustomServerConfigured()) {
+                    val verifyRes = customApiClient.notifyAdRewardVerified(adNetworkUsed)
+                    if (verifyRes.isFailure) {
+                        val msg = verifyRes.exceptionOrNull()?.localizedMessage
+                            ?: "Ad reward verification failed on server"
+                        _statusMessage.value = msg
+                        onError(msg)
+                        return@launch
+                    }
+                }
+
+                val customRes = if (AppConfig.isCustomServerConfigured()) {
+                    customApiClient.updateMyProfile(
+                        fullName = displayName,
+                        username = normalized,
+                        bio = bio,
+                        avatarUrl = resolvedAvatarUrl
+                    )
+                } else {
+                    null
+                }
+                if (customRes != null && customRes.isFailure) {
+                    val msg = customRes.exceptionOrNull()?.localizedMessage ?: "Failed to save profile"
+                    _statusMessage.value = msg
+                    onError(msg)
+                    return@launch
+                }
+                customRes?.onSuccess { updatedMe ->
+                    _customServerUsers.update {
+                        it + (currentUserId to updatedMe.copy(uid = currentUserId, email = sessionEmail))
+                    }
+                }
+
                 val sbActive = supabaseRealtime?.takeIf { it.isConfigured() }
                 val sbRes = sbActive?.updateFullProfile(
                     uid = currentUserId,
                     displayName = displayName,
                     rawUsername = normalized,
                     bio = bio,
-                    newPhotoUrl = compressedAvatarDataUri
+                    newPhotoUrl = resolvedAvatarUrl
                 )
                 if (sbRes != null && sbRes.isFailure) {
                     val msg = sbRes.exceptionOrNull()?.localizedMessage.orEmpty()
@@ -1466,9 +1837,9 @@ class XfloxViewModel(
                     displayName = displayName,
                     rawUsername = normalized,
                     bio = bio,
-                    newPhotoUrl = compressedAvatarDataUri
+                    newPhotoUrl = resolvedAvatarUrl
                 )
-                if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                if (customRes?.isSuccess == true || rtdbRes.isSuccess || sbRes?.isSuccess == true) {
                     _statusMessage.value = "Profile & @$normalized saved"
                     onComplete()
                 } else {
@@ -3316,11 +3687,34 @@ class XfloxViewModel(
         }
     }
 
+    fun refreshBlockedUsersFromServer() {
+        if (!AppConfig.isCustomServerConfigured()) return
+        viewModelScope.launch {
+            customApiClient.fetchBlockedUsers().onSuccess { list ->
+                _customBlockedUsers.value = list
+                upsertCustomUsers(list)
+            }
+        }
+    }
+
     fun toggleBlockPeer(peerUid: String) {
         viewModelScope.launch {
             val currentlyBlocked = peerUid in blockedUsers.value
             val nextBlocked = !currentlyBlocked
             _pendingBlockOverrides.update { it + (peerUid to nextBlocked) }
+            val peer = resolvePeerProfile(peerUid)
+            val customRes = if (AppConfig.isCustomServerConfigured()) {
+                customApiClient.setBlockUser(
+                    targetUid = peerUid,
+                    targetUsername = peer.handle,
+                    blocked = nextBlocked
+                )
+            } else {
+                null
+            }
+            if (customRes?.isSuccess == true) {
+                refreshBlockedUsersFromServer()
+            }
             val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }
                 ?.toggleBlockUser(currentUserId, peerUid, currentlyBlocked)
             val rtdbRes = repository.toggleBlockUser(peerUid, currentlyBlocked)
@@ -3328,7 +3722,7 @@ class XfloxViewModel(
                 // Instagram-style: remove follows in both directions when blocking
                 runCatching { repository.toggleFollow(peerUid, true) }
             }
-            if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+            if (customRes?.isSuccess == true || sbRes?.isSuccess == true || rtdbRes.isSuccess) {
                 delay(300L)
                 _pendingBlockOverrides.update { it - peerUid }
                 _statusMessage.value = if (currentlyBlocked) {
@@ -3338,7 +3732,70 @@ class XfloxViewModel(
                 }
             } else {
                 _pendingBlockOverrides.update { it - peerUid }
-                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to update block state"
+                _statusMessage.value = customRes?.exceptionOrNull()?.localizedMessage
+                    ?: rtdbRes.exceptionOrNull()?.localizedMessage
+                    ?: "Failed to update block state"
+            }
+        }
+    }
+
+    fun recordReelWatchForBlueTick(reelId: String) {
+        val key = reelId.ifBlank { "reel_${System.currentTimeMillis() / 10_000L}" }
+        if (!watchedReelIdsInSession.add(key)) return
+        if (!AppConfig.isCustomServerConfigured()) return
+        viewModelScope.launch {
+            customApiClient.recordWatchVideo(reelId).onSuccess { result ->
+                _blueTickWatchTarget.value = result.targetCount
+                val wasVerified = currentUserProfile.value.faceVerified
+                _customServerUsers.update { map ->
+                    val me = map[currentUserId] ?: currentUserProfile.value
+                    map + (currentUserId to me.copy(
+                        videosWatchedCount = result.videosWatchedCount,
+                        faceVerified = me.faceVerified || result.isVerified
+                    ))
+                }
+                if (result.newlyVerified || (!wasVerified && result.isVerified)) {
+                    _statusMessage.value = "Blue Tick Unlocked! ✓"
+                    appContext?.let { ctx ->
+                        NotificationHelper.showSocialActivityNotification(
+                            context = ctx,
+                            notifId = "blue_tick_watch_$currentUserId",
+                            type = "blue_tick",
+                            actorUid = currentUserId,
+                            actorName = currentUserProfile.value.displayName,
+                            actorHandle = currentUserProfile.value.handle
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun changeAccountPassword(
+        currentPassword: String,
+        newPassword: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (!AppConfig.isCustomServerConfigured()) {
+            onError("Server URL is not configured yet.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                customApiClient.changePassword(currentPassword, newPassword)
+                    .onSuccess { msg ->
+                        _statusMessage.value = msg
+                        onSuccess(msg)
+                    }
+                    .onFailure { err ->
+                        val msg = err.localizedMessage ?: "Failed to update password."
+                        _statusMessage.value = msg
+                        onError(msg)
+                    }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
@@ -4366,6 +4823,7 @@ class XfloxViewModel(
         com.arshfaris.xflox.data.AppPresenceTracker.unbindAndGoOffline()
         networkMonitor?.stop()
         supabaseRealtime?.stop()
+        customSocketClient.stop()
         chatAlertJobs.values.forEach { it.cancel() }
         chatAlertJobs.clear()
         CallRingtoneManager.stopRinging(appContext)

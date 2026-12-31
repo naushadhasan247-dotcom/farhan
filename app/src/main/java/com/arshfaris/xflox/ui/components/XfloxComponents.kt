@@ -345,7 +345,7 @@ fun FollowActionButton(
 ) {
     when (status) {
         FollowStatus.NONE, FollowStatus.FOLLOW_BACK -> {
-            val label = if (status == FollowStatus.FOLLOW_BACK) "Follow Back" else "Follow"
+            val label = if (status == FollowStatus.FOLLOW_BACK) "Flox Back" else "Floxer"
             Button(
                 onClick = onClick,
                 modifier = modifier
@@ -403,7 +403,7 @@ fun FollowActionButton(
                 border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.45f)),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Text(text = "Mutual", style = MaterialTheme.typography.labelLarge)
+                Text(text = "Unfloxer", style = MaterialTheme.typography.labelLarge)
             }
         }
     }

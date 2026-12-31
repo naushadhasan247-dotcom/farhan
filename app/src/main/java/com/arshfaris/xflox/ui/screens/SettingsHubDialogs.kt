@@ -25,12 +25,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +50,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,9 +62,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arshfaris.xflox.model.effectiveXfxId
+import com.arshfaris.xflox.security.ProtectScreenFromCapture
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.UserAvatar
@@ -96,7 +105,9 @@ enum class ActiveSettingsSheet {
     APPEARANCE_THEME,
     CUSTOM_WALLPAPER,
     OWNER_PRIVACY_SHIELD,
-    CALCULATOR
+    CALCULATOR,
+    BLOCKED_ACCOUNTS,
+    CHANGE_PASSWORD
 }
 
 @Composable
@@ -141,6 +152,8 @@ fun SettingsHubDialogHost(
         ActiveSettingsSheet.CUSTOM_WALLPAPER -> CustomWallpaperDialog(viewModel, onDismiss)
         ActiveSettingsSheet.OWNER_PRIVACY_SHIELD -> OwnerPrivacyShieldDialog(viewModel, onDismiss)
         ActiveSettingsSheet.CALCULATOR -> AiVoiceCalculatorDialog(onDismiss = onDismiss)
+        ActiveSettingsSheet.BLOCKED_ACCOUNTS -> BlockedAccountsDialog(viewModel, onDismiss)
+        ActiveSettingsSheet.CHANGE_PASSWORD -> ChangePasswordDialog(viewModel, onDismiss)
     }
 }
 
@@ -1540,5 +1553,254 @@ private fun OwnerShieldToggleRow(
         }
     }
 }
+
+@Composable
+private fun BlockedAccountsDialog(
+    viewModel: XfloxViewModel,
+    onDismiss: () -> Unit
+) {
+    val blockedUids by viewModel.blockedUsers.collectAsStateWithLifecycle()
+    val allUsers by viewModel.users.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshBlockedUsersFromServer()
+    }
+
+    val blockedProfiles = remember(blockedUids, allUsers) {
+        blockedUids.mapNotNull { uid ->
+            allUsers.firstOrNull { it.uid == uid } ?: com.arshfaris.xflox.model.UserProfile(
+                uid = uid,
+                displayName = "Blocked User",
+                handle = ""
+            )
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GlassSurfaceElevated,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Block, contentDescription = null, tint = NeonOrange)
+                Text("Blocked Accounts", color = TextPrimary, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Blocked users cannot view your profile, message you, or call you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                if (blockedProfiles.isEmpty()) {
+                    Text(
+                        text = "No blocked accounts yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                } else {
+                    blockedProfiles.forEach { blocked ->
+                        GlassCard(
+                            cornerRadius = 14.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = blocked.photoUrl,
+                                    displayName = blocked.displayName,
+                                    size = 38.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = blocked.displayName.ifBlank { "Xflox User" },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                    val subtitle = if (blocked.handle.isNotBlank()) {
+                                        "@${blocked.handle.trim().removePrefix("@")} • ${blocked.effectiveXfxId}"
+                                    } else {
+                                        blocked.effectiveXfxId
+                                    }
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NeonCyan,
+                                        maxLines = 1
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.toggleBlockPeer(blocked.uid) },
+                                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("unblock_user_${blocked.uid}")
+                                ) {
+                                    Text("Unblock", color = NeonMint, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Done", color = NeonCyan, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    viewModel: XfloxViewModel,
+    onDismiss: () -> Unit
+) {
+    ProtectScreenFromCapture(enabled = true)
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPasswords by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val transformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation()
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        containerColor = GlassSurfaceElevated,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.LockReset, contentDescription = null, tint = NeonCyan)
+                Text("Change Password", color = TextPrimary, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Update your account password securely on the X Flox server.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it; errorMessage = null },
+                    label = { Text("Current Password") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_password_current_input"),
+                    colors = dialogFieldColors()
+                )
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; errorMessage = null },
+                    label = { Text("New Password (min 6 chars)") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_password_new_input"),
+                    colors = dialogFieldColors()
+                )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; errorMessage = null },
+                    label = { Text("Confirm New Password") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    trailingIcon = {
+                        IconButton(onClick = { showPasswords = !showPasswords }) {
+                            Icon(
+                                imageVector = if (showPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPasswords) "Hide passwords" else "Show passwords",
+                                tint = NeonCyan
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_password_confirm_input"),
+                    colors = dialogFieldColors()
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NeonOrange
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving && currentPassword.isNotBlank() && newPassword.length >= 6,
+                onClick = {
+                    if (newPassword != confirmPassword) {
+                        errorMessage = "New passwords do not match."
+                        return@Button
+                    }
+                    errorMessage = null
+                    isSaving = true
+                    viewModel.changeAccountPassword(
+                        currentPassword = currentPassword,
+                        newPassword = newPassword,
+                        onSuccess = {
+                            isSaving = false
+                            onDismiss()
+                        },
+                        onError = { err ->
+                            isSaving = false
+                            errorMessage = err
+                        }
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("change_password_submit_button")
+            ) {
+                Text(
+                    text = if (isSaving) "Updating..." else "Update Password",
+                    color = Color(0xFF040711),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
+}
+
 
 

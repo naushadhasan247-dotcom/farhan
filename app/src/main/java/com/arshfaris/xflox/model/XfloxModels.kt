@@ -46,10 +46,16 @@ data class UserProfile(
     val isSuspended: Boolean = false,
     val isAdmin: Boolean = false,
     val floxersCount: Long = 0L,
+    val followingCount: Long = 0L,
+    val customFollowersCount: Long = -1L,
+    val customFollowingCount: Long = -1L,
     val usernameChangeMonth: String = "",
     val usernameChangeCountInMonth: Int = 0,
     val extraUsernameCredits: Int = 0,
     val supabaseUserId: String = "",
+    val xfxId: String = "",
+    val requireAdForUsernameChange: Boolean = false,
+    val videosWatchedCount: Int = 0,
     val faceVerified: Boolean = false,
     val isOnline: Boolean = false,
     val lastSeen: Long = 0L,
@@ -64,6 +70,25 @@ data class UserProfile(
 
 val UserProfile.isVipActive: Boolean
     get() = vipUntil > System.currentTimeMillis()
+
+/**
+ * Returns the permanent, read-only XFX ID (e.g., XFX-10001).
+ * Never derives from phone numbers or Gmail addresses.
+ */
+val UserProfile.effectiveXfxId: String
+    get() {
+        val raw = xfxId.trim().ifBlank { shortCode.trim() }
+        if (raw.isBlank()) {
+            val fallbackDigits = (kotlin.math.abs(uid.hashCode()) % 90000) + 10000
+            return "XFX-$fallbackDigits"
+        }
+        return when {
+            raw.startsWith("XFX-", ignoreCase = true) -> "XFX-${raw.substring(4)}"
+            raw.startsWith("XF-", ignoreCase = true) -> "XFX-${raw.substring(3)}"
+            raw.all { it.isDigit() } -> "XFX-$raw"
+            else -> raw
+        }
+    }
 
 fun String.cleanDisplayUsername(): String = trim().removePrefix("@")
 
@@ -165,9 +190,11 @@ object UserIdentityPolicy {
         val cleanHandle = user.handle.trim().removePrefix("@").lowercase()
         val display = user.displayName.trim().lowercase()
         val code = user.shortCode.trim().lowercase()
+        val xfx = user.effectiveXfxId.trim().lowercase()
         return cleanHandle.contains(q) ||
             display.contains(q) ||
-            code.contains(q)
+            code.contains(q) ||
+            xfx.contains(q)
     }
 
     fun userSearchRelevanceScore(user: UserProfile, rawQuery: String): Int {
@@ -176,13 +203,15 @@ object UserIdentityPolicy {
         val cleanHandle = user.handle.trim().removePrefix("@").lowercase()
         val display = user.displayName.trim().lowercase()
         val code = user.shortCode.trim().lowercase()
+        val xfx = user.effectiveXfxId.trim().lowercase()
         return when {
             cleanHandle == q -> 0
             cleanHandle.startsWith(q) -> 1
             display.equals(q, ignoreCase = true) -> 2
             display.startsWith(q) -> 3
-            code == q -> 4
+            xfx == q || code == q -> 4
             cleanHandle.contains(q) -> 5
+            xfx.contains(q) || code.contains(q) -> 5
             else -> 6
         }
     }
@@ -885,6 +914,7 @@ data class AppUpdateConfig(
 
     val sourceDisplayLabel: String
         get() = when (source.uppercase(Locale.US)) {
+            "CUSTOM_SERVER" -> "Official Server"
             "GITHUB" -> "Official Release"
             "FIREBASE_REMOTE_CONFIG" -> "Live Update"
             "SUPABASE" -> "Cloud Update"

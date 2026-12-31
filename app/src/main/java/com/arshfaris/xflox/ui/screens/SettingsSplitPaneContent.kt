@@ -36,12 +36,14 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -707,7 +709,7 @@ internal fun SettingsSplitPaneContent(
                     }
                 }
 
-                if (matchesQuery("Security Shield Vault Lock Secret Media Profile Visitors App Disguise Panic Shake")) {
+                if (matchesQuery("Security Shield Vault Lock Secret Media Profile Visitors App Disguise Panic Shake Change Password Blocked Users")) {
                     item(key = "origami_security_vault_controls") {
                         OrigamiUtilityGlassSection(
                             title = "VAULT LOCK & SECURITY SHIELD",
@@ -720,6 +722,24 @@ internal fun SettingsSplitPaneContent(
                                 accent = OrigamiObsidianPalette.NeonViolet,
                                 testTag = "settings_security_shield",
                                 onClick = onOpenSecurityShield
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.LockReset,
+                                title = "Change Password",
+                                subtitle = "Update your account password",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_change_password",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.CHANGE_PASSWORD) }
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Block,
+                                title = "Blocked Users",
+                                subtitle = "Manage & unblock restricted accounts",
+                                accent = OrigamiObsidianPalette.NeonViolet,
+                                testTag = "settings_blocked_users",
+                                onClick = { onOpenActiveSheet(ActiveSettingsSheet.BLOCKED_ACCOUNTS) }
                             )
                             OrigamiUtilityDivider()
                             OrigamiUtilityActionRow(

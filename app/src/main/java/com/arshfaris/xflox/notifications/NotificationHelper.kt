@@ -557,4 +557,77 @@ object NotificationHelper {
         } catch (_: Throwable) {
         }
     }
+
+    fun showSocialActivityNotification(
+        context: Context,
+        notifId: String,
+        type: String,
+        actorUid: String,
+        actorName: String,
+        actorHandle: String = "",
+        rawTitle: String = "",
+        rawBody: String = ""
+    ) {
+        ensureChannels(context)
+        val redactForOwner = isOwnerNotificationPrivacyActive(context)
+        val actor = preferredActorLabel(actorUid, actorName, actorHandle)
+        val lowerType = type.lowercase()
+
+        val title = when {
+            redactForOwner -> "X Flox"
+            rawTitle.isNotBlank() && !looksLikeRawUidOrHex(rawTitle, actorUid) -> rawTitle
+            lowerType.contains("unflox") || lowerType.contains("unfollow") -> "$actor unfloxed you"
+            lowerType.contains("flox_back") || lowerType == "follow_back" -> "$actor Floxed you back! ⚡"
+            lowerType.contains("flox") || lowerType == "follow" -> "$actor started Floxing you!"
+            lowerType.contains("like") -> "$actor liked your post ❤️"
+            lowerType.contains("comment") -> "$actor commented on your post 💬"
+            lowerType.contains("blue_tick") || lowerType.contains("verified") -> "Blue Tick Unlocked! ✓"
+            else -> "$actor on X FLOX"
+        }
+        val body = when {
+            redactForOwner -> "New activity • Owner check required"
+            rawBody.isNotBlank() && !looksLikeRawUidOrHex(rawBody, actorUid) -> rawBody
+            lowerType.contains("blue_tick") || lowerType.contains("verified") -> "Your X FLOX verified Blue Tick badge is now live!"
+            lowerType.contains("flox_back") || lowerType == "follow_back" -> "Mutual Flox ⚡! Chat & HD calls unlocked"
+            else -> "Tap to view in X FLOX"
+        }
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (actorUid.isNotBlank()) {
+                putExtra(EXTRA_OPEN_PROFILE_UID, actorUid)
+            }
+            putExtra(EXTRA_FROM_NOTIFICATION, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            (notifId.ifBlank { actorUid + type }.hashCode() + 5100),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(
+                if (redactForOwner) NotificationCompat.VISIBILITY_PRIVATE
+                else NotificationCompat.VISIBILITY_PUBLIC
+            )
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify((notifId.ifBlank { actorUid + type }.hashCode() and 0x7FFFF) + 3100, notification)
+        } catch (_: SecurityException) {
+        } catch (_: Throwable) {
+        }
+    }
 }

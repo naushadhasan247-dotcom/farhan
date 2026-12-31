@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SwipeRight
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Videocam
@@ -141,6 +142,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arshfaris.xflox.ads.AdManager
+import com.arshfaris.xflox.model.effectiveXfxId
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.ui.components.Cyber3DNeonBadge
 import com.arshfaris.xflox.ui.components.CyberGlassPillToggle
@@ -602,6 +604,13 @@ fun ProfileSettingsScreen(
                                         FounderCrownVerifiedBadge(size = 18.dp)
                                     } else if (profile.isVipActive) {
                                         GlowingVipTickBadge(size = 18.dp)
+                                    } else if (profile.faceVerified) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Verified,
+                                            contentDescription = "Verified Blue Tick",
+                                            tint = Color(0xFF38BDF8),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                                 if (isOwnerProfile) {
@@ -613,10 +622,11 @@ fun ProfileSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    val xfxIdLabel = profile.effectiveXfxId
                                     Surface(
                                         onClick = {
-                                            clipboardManager.setText(AnnotatedString(profile.shortCode))
-                                            viewModel.postStatusMessage("Copied ${profile.shortCode}")
+                                            clipboardManager.setText(AnnotatedString(xfxIdLabel))
+                                            viewModel.postStatusMessage("Copied $xfxIdLabel")
                                         },
                                         shape = RoundedCornerShape(12.dp),
                                         color = Color(0xB80E1220),
@@ -626,7 +636,7 @@ fun ProfileSettingsScreen(
                                             .testTag("copy_id_button")
                                     ) {
                                         Text(
-                                            text = "ID: ${profile.shortCode}  •  ${com.arshfaris.xflox.model.tr("Copy")}",
+                                            text = "XFX ID: $xfxIdLabel  •  ${com.arshfaris.xflox.model.tr("Copy")}",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = IridescentChromePalette.ChromeCyan,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -658,6 +668,12 @@ fun ProfileSettingsScreen(
                         realFloxersOverride = floxers.size
                     )
                 )
+                val totalFloxingText = formatCompactCount(
+                    viewModel.totalFloxingFor(
+                        user = profile,
+                        localFloxingCount = floxing.size
+                    )
+                )
                 IridescentLiquidWavePodRow(
                     pods = listOf(
                         OrganicTelemetryPodData(
@@ -676,7 +692,7 @@ fun ProfileSettingsScreen(
                         ),
                         OrganicTelemetryPodData(
                             label = "FLOXING",
-                            value = formatCompactCount(floxing.size),
+                            value = totalFloxingText,
                             accent = IridescentChromePalette.ChromeMagenta,
                             testTag = "profile_floxing_button",
                             onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWING }
@@ -1087,8 +1103,8 @@ fun ProfileSettingsScreen(
                 vaultState = vaultState,
                 secretMediaVaultState = secretMediaVaultState,
                 securityShieldState = securityShieldState,
-                floxersCount = floxers.size,
-                floxingCount = floxing.size,
+                floxersCount = viewModel.totalFloxersFor(user = profile, realFloxersOverride = floxers.size).toInt(),
+                floxingCount = viewModel.totalFloxingFor(user = profile, localFloxingCount = floxing.size).toInt(),
                 visitorsCount = profileVisitors.size,
                 myApps = myApps,
                 isAdminUser = isAdminUser,

@@ -79,6 +79,7 @@ import coil.compose.AsyncImage
 import com.arshfaris.xflox.model.FollowStatus
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.computeChatId
+import com.arshfaris.xflox.model.effectiveXfxId
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.ui.components.ChatVideoThumbnail
@@ -135,7 +136,7 @@ fun UnfollowConfirmDialog(
                     size = 42.dp
                 )
                 Text(
-                    text = "Unfollow $label?",
+                    text = "Unfloxer $label?",
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -145,7 +146,7 @@ fun UnfollowConfirmDialog(
         },
         text = {
             Text(
-                text = "Your Floxing count and their Floxers count will update immediately. Private chat & HD calls require mutual follow-back.",
+                text = "Your Floxing count and their Floxers count will update immediately. Private chat & HD calls require mutual Flox.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -159,7 +160,7 @@ fun UnfollowConfirmDialog(
                     .heightIn(min = 48.dp)
                     .testTag("confirm_unfollow_button")
             ) {
-                Text("Unfollow", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Unfloxer", color = Color.White, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -195,6 +196,10 @@ fun FloxersFloxingSheet(
         viewModel.observeFloxingForUser(targetUid)
     }.collectAsStateWithLifecycle(initialValue = emptySet())
 
+    LaunchedEffect(targetUid) {
+        viewModel.refreshConnectionsFromCustomServer(targetUid)
+    }
+
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var searchQuery by remember { mutableStateOf("") }
     var pendingUnfollowUser by remember { mutableStateOf<UserProfile?>(null) }
@@ -207,7 +212,7 @@ fun FloxersFloxingSheet(
             .map { uid ->
                 usersByUid[uid] ?: UserProfile(
                     uid = uid,
-                    displayName = uid.take(10),
+                    displayName = "Xflox User",
                     handle = ""
                 )
             }
@@ -215,7 +220,7 @@ fun FloxersFloxingSheet(
                 searchQuery.isBlank() ||
                     user.displayName.contains(searchQuery, ignoreCase = true) ||
                     user.handle.contains(searchQuery, ignoreCase = true) ||
-                    user.shortCode.contains(searchQuery, ignoreCase = true)
+                    user.effectiveXfxId.contains(searchQuery, ignoreCase = true)
             }
             .sortedBy { it.displayName.lowercase() }
     }
@@ -315,8 +320,16 @@ fun FloxersFloxingSheet(
                                 .testTag("connections_tab_floxers"),
                             onClick = { mode = ConnectionsSheetMode.FOLLOWERS }
                         )
+                        val targetTotalFloxing = if (targetProfile != null) {
+                            viewModel.totalFloxingFor(
+                                user = targetProfile,
+                                localFloxingCount = targetFloxing.size
+                            )
+                        } else {
+                            targetFloxing.size.toLong()
+                        }
                         ConnectionsModeTab(
-                            label = "Floxing (${targetFloxing.size})",
+                            label = "Floxing (${formatCompactCount(targetTotalFloxing)})",
                             selected = mode == ConnectionsSheetMode.FOLLOWING,
                             modifier = Modifier
                                 .weight(1f)
@@ -470,7 +483,7 @@ fun FloxersFloxingSheet(
                                             floxerCountsMap = floxerCountsMap
                                         )
                                         Text(
-                                            text = "${user.handle.trim().removePrefix("@").ifBlank { user.shortCode }} • ${formatCompactCount(cardTotalFloxers)} floxers",
+                                            text = "@${user.handle.trim().removePrefix("@").ifBlank { user.effectiveXfxId }} • ${formatCompactCount(cardTotalFloxers)} floxers",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonCyan,
                                             maxLines = 1,
@@ -478,13 +491,13 @@ fun FloxersFloxingSheet(
                                         )
                                         if (!isSelf && followStatus == FollowStatus.FOLLOW_BACK) {
                                             Text(
-                                                text = "Follows you",
+                                                text = "Floxes you",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = NeonOrange
                                             )
                                         } else if (!isSelf && followStatus == FollowStatus.MUTUAL) {
                                             Text(
-                                                text = "Mutual friends",
+                                                text = "Mutual Flox",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = NeonMint
                                             )
@@ -564,12 +577,13 @@ fun OtherUserProfileDialog(
 
     LaunchedEffect(targetUid) {
         viewModel.logProfileVisit(targetUid)
+        viewModel.refreshConnectionsFromCustomServer(targetUid)
     }
 
     val user = remember(allUsers, targetUid) {
         allUsers.firstOrNull { it.uid == targetUid } ?: UserProfile(
             uid = targetUid,
-            displayName = targetUid.take(10),
+            displayName = "Xflox Creator",
             handle = ""
         )
     }
@@ -690,10 +704,10 @@ fun OtherUserProfileDialog(
                             com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge(size = 20.dp)
                         } else if (user.isVipActive) {
                             com.arshfaris.xflox.ui.components.GlowingVipTickBadge(size = 20.dp)
-                        } else {
+                        } else if (user.faceVerified) {
                             Icon(
                                 imageVector = Icons.Rounded.Verified,
-                                contentDescription = null,
+                                contentDescription = "Verified Blue Tick",
                                 tint = Color(0xFF38BDF8),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -804,23 +818,22 @@ fun OtherUserProfileDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (user.shortCode.isNotBlank()) {
-                                        Surface(
-                                            onClick = {
-                                                clipboardManager.setText(AnnotatedString(user.shortCode))
-                                                viewModel.postStatusMessage("Copied ${user.shortCode}")
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = Color(0xB80E1220),
-                                            border = BorderStroke(1.dp, IridescentChromePalette.ChromeSubtleBorderBrush)
-                                        ) {
-                                            Text(
-                                                text = "ID: ${user.shortCode}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = IridescentChromePalette.ChromeCyan,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            )
-                                        }
+                                    val xfxIdLabel = user.effectiveXfxId
+                                    Surface(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(xfxIdLabel))
+                                            viewModel.postStatusMessage("Copied $xfxIdLabel")
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xB80E1220),
+                                        border = BorderStroke(1.dp, IridescentChromePalette.ChromeSubtleBorderBrush)
+                                    ) {
+                                        Text(
+                                            text = "XFX ID: $xfxIdLabel",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = IridescentChromePalette.ChromeCyan,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
                                     }
                                     if (!isSelf && followStatus == FollowStatus.FOLLOW_BACK) {
                                         Surface(
@@ -828,7 +841,7 @@ fun OtherUserProfileDialog(
                                             color = NeonOrange.copy(alpha = 0.16f)
                                         ) {
                                             Text(
-                                                text = "Floxs you",
+                                                text = "Floxes you",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = NeonOrange,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -840,7 +853,7 @@ fun OtherUserProfileDialog(
                                             color = NeonMint.copy(alpha = 0.16f)
                                         ) {
                                             Text(
-                                                text = "Mutual",
+                                                text = "Mutual Flox",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = NeonMint,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -866,6 +879,10 @@ fun OtherUserProfileDialog(
                     user = user,
                     realFloxersOverride = targetFloxers.size
                 )
+                val totalFloxingCount = viewModel.totalFloxingFor(
+                    user = user,
+                    localFloxingCount = targetFloxing.size
+                )
                 IridescentLiquidWavePodRow(
                     pods = listOf(
                         OrganicTelemetryPodData(
@@ -884,7 +901,7 @@ fun OtherUserProfileDialog(
                         ),
                         OrganicTelemetryPodData(
                             label = com.arshfaris.xflox.model.tr("floxing").uppercase(),
-                            value = formatCompactCount(targetFloxing.size),
+                            value = formatCompactCount(totalFloxingCount),
                             accent = IridescentChromePalette.ChromeMagenta,
                             testTag = "other_profile_floxing_button",
                             onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
@@ -916,7 +933,7 @@ fun OtherUserProfileDialog(
                                     onDismiss()
                                     onOpenChat(targetUid)
                                 } else {
-                                    viewModel.postStatusMessage("Follow each other first to unlock private messages & HD calls.")
+                                    viewModel.postStatusMessage("Flox each other to unlock chat & HD calls.")
                                 }
                             },
                             modifier = Modifier
