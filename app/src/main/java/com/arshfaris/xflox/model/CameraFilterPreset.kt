@@ -128,6 +128,27 @@ enum class CameraFilterPreset(
         previewSwatchBottom = Color(0xFFEA580C)
     ),
 
+    NATURAL_HD(
+        displayName = "Natural HD",
+        category = FilterCategory.BEAUTY_GLOW,
+        // Clean editorial clarity + balanced warm skin luminance & subtle soft glow
+        matrixValues = floatArrayOf(
+            1.10f, 0.03f, 0.01f, 0f, 10f,
+            0.02f, 1.09f, 0.02f, 0f, 9f,
+            0.01f, 0.02f, 1.08f, 0f, 8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFFF8F0),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFF67E8F9),
+        vignetteAlpha = 0.04f,
+        bloomColor = Color(0xFFFFFFFF),
+        bloomAlpha = 0.22f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFF8FAFC),
+        previewSwatchBottom = Color(0xFF38BDF8)
+    ),
+
     CYBER_NEON_VIOLET(
         displayName = "Cyber Violet",
         category = FilterCategory.NEON_AR,
@@ -261,7 +282,7 @@ enum class CameraFilterPreset(
     ),
 
     SOFT_PEACH(
-        displayName = "Soft Peach",
+        displayName = "Peach Glow",
         category = FilterCategory.BEAUTY_GLOW,
         // Dreamy pink/peach beauty glow with smooth skin softening
         matrixValues = floatArrayOf(
@@ -727,12 +748,16 @@ enum class CameraFilterPreset(
             if (clean.equals("Gingham", ignoreCase = true)) return VINTAGE_1998
             if (clean.equals("Valencia", ignoreCase = true)) return GOLDEN_HOUR
             if (clean.equals("Moon", ignoreCase = true)) return NOIR_PRO
-            if (clean.equals("VHS 90s Camcorder", ignoreCase = true) || clean.equals("Vintage 1998 Film", ignoreCase = true)) return VHS_90S_CAMCORDER
+            if (clean.equals("VHS 90s Camcorder", ignoreCase = true) || clean.equals("Vintage 1998 Film", ignoreCase = true) || clean.equals("Vintage 90s", ignoreCase = true)) return VHS_90S_CAMCORDER
             if (clean.equals("Neon Cyberpunk Night", ignoreCase = true) || clean.equals("Cyberpunk Neon 2077", ignoreCase = true)) return NEON_CYBERPUNK_NIGHT
             if (clean.equals("Golden Sunset Cinematic", ignoreCase = true) || clean.equals("Golden Hour Pro", ignoreCase = true)) return GOLDEN_SUNSET_CINEMATIC
             if (clean.equals("Glitch & RGB Split", ignoreCase = true)) return GLITCH_RGB_SPLIT
             if (clean.equals("Film Grain 35mm", ignoreCase = true)) return FILM_GRAIN_35MM
             if (clean.equals("Tokyo Night", ignoreCase = true)) return TOKYO
+            if (clean.equals("Soft Peach", ignoreCase = true) || clean.equals("Peach Glow", ignoreCase = true)) return SOFT_PEACH
+            if (clean.equals("Natural HD", ignoreCase = true)) return NATURAL_HD
+            if (clean.equals("Moody Dark", ignoreCase = true)) return AESTHETIC_MOODY
+            if (clean.equals("B&W Noir", ignoreCase = true)) return NOIR_PRO
             return entries.firstOrNull {
                 it.displayName.equals(clean, ignoreCase = true) || it.name.equals(clean, ignoreCase = true)
             } ?: ORIGINAL

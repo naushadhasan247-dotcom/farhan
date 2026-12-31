@@ -92,22 +92,23 @@ import com.arshfaris.xflox.model.formatCompactCount
 import com.arshfaris.xflox.model.isVipActive
 import com.arshfaris.xflox.ui.components.GlowingVipTickBadge
 import com.arshfaris.xflox.ui.components.GoldenCrownGlyph
+import com.arshfaris.xflox.ui.components.IridescentChromePalette
+import com.arshfaris.xflox.ui.components.IridescentLiquidWavePodRow
+import com.arshfaris.xflox.ui.components.IridescentObsidianBackdrop
 import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
+import com.arshfaris.xflox.ui.components.OrganicTelemetryPodData
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
-import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonDanger
-import com.arshfaris.xflox.ui.theme.NeonGold
-import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.viewmodel.XfloxViewModel
 
-private val SovereignCarbonBg = Color(0xFF06080F)
-private val SovereignGlassCard = Color(0xD90B101D)
-private val SovereignGold = Color(0xFFFFD60A)
-private val SovereignGoldSoft = Color(0xFFF59E0B)
-private val SovereignCyan = Color(0xFF00F0FF)
+private val SovereignCarbonBg = Color(0xFF060811)
+private val SovereignGlassCard = Color(0xE00C1020)
+private val SovereignGold = Color(0xFFD946EF)
+private val SovereignGoldSoft = Color(0xFFA855F7)
+private val SovereignCyan = Color(0xFF00F5FF)
 private val SovereignEmerald = Color(0xFF22C55E)
 
 @Composable
@@ -193,12 +194,9 @@ fun SovereignAdminCoreDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF0A0906), SovereignCarbonBg, Color(0xFF040710))
-                    )
-                )
+                .background(SovereignCarbonBg)
         ) {
+            IridescentObsidianBackdrop(modifier = Modifier.fillMaxSize())
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -206,7 +204,7 @@ fun SovereignAdminCoreDialog(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header: Gold Crown-Reactor Emblem, XFLOX SOVEREIGN CORE, OWNER pill
+                // Header: Iridescent Crown Emblem, XFLOX SOVEREIGN, // OWNER PANEL
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -215,34 +213,38 @@ fun SovereignAdminCoreDialog(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .shadow(16.dp, CircleShape, ambientColor = SovereignGold, spotColor = SovereignGold)
+                            .shadow(16.dp, CircleShape, ambientColor = SovereignCyan, spotColor = SovereignGold)
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
-                                    listOf(SovereignGold.copy(alpha = 0.28f), Color(0xFF141108))
+                                    listOf(SovereignCyan.copy(alpha = 0.24f), Color(0xFF141129))
                                 )
                             )
-                            .border(1.6.dp, ObsidianGoldPalette.GoldLinearBrush, CircleShape),
+                            .border(1.8.dp, IridescentChromePalette.ChromeSweepBrush, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         GoldenCrownGlyph(modifier = Modifier.size(24.dp))
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "XFLOX SOVEREIGN CORE",
+                            text = "XFLOX SOVEREIGN",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = 1.1.sp
+                                letterSpacing = 1.2.sp
                             ),
-                            color = SovereignGold,
+                            color = IridescentChromePalette.TextCrisp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(SovereignGold.copy(alpha = 0.14f))
-                                .border(1.dp, SovereignGold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(SovereignCyan.copy(alpha = 0.16f), SovereignGold.copy(alpha = 0.16f))
+                                    )
+                                )
+                                .border(1.dp, IridescentChromePalette.ChromeSubtleBorderBrush, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 9.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -251,15 +253,16 @@ fun SovereignAdminCoreDialog(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (isRealtimeConnected) SovereignEmerald else SovereignGold)
+                                    .background(if (isRealtimeConnected) SovereignEmerald else SovereignCyan)
                             )
                             Text(
-                                text = "OWNER • ${AppConfig.FOUNDER_ADMIN_EMAIL}",
+                                text = "// OWNER PANEL",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
                                 ),
-                                color = ObsidianGoldPalette.GoldLight,
+                                color = IridescentChromePalette.ChromeIce,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -287,37 +290,34 @@ fun SovereignAdminCoreDialog(
                     }
                 }
 
-                // 3-Card Telemetry Row (Real live Firebase / Supabase counts)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SovereignTelemetryCard(
-                        label = "ACTIVE USERS",
-                        value = formatCompactCount(activeUsersCount.toLong()),
-                        accent = SovereignCyan,
-                        modifier = Modifier.weight(1f)
+                // 3-Pod Organic Liquid-Chrome Silk Wave Telemetry Row (Real live Firebase / Supabase counts)
+                IridescentLiquidWavePodRow(
+                    pods = listOf(
+                        OrganicTelemetryPodData(
+                            label = "ACTIVE USERS",
+                            value = formatCompactCount(activeUsersCount.toLong()),
+                            accent = SovereignCyan
+                        ),
+                        OrganicTelemetryPodData(
+                            label = "REELS LIVE",
+                            value = formatCompactCount(allReels.size.toLong()),
+                            accent = SovereignGold
+                        ),
+                        OrganicTelemetryPodData(
+                            label = "AD SHIELD",
+                            value = if (adShieldMode == OwnerAdShieldMode.ADS_OFF) "ADS OFF" else "LIVE",
+                            accent = SovereignEmerald,
+                            compactValue = true,
+                            badgeIcon = Icons.Rounded.Shield
+                        )
                     )
-                    SovereignTelemetryCard(
-                        label = "REELS LIVE",
-                        value = formatCompactCount(allReels.size.toLong()),
-                        accent = SovereignGold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SovereignTelemetryCard(
-                        label = "AD SHIELD",
-                        value = "PROTECTED",
-                        accent = SovereignEmerald,
-                        compactValue = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                )
 
-                // Owner Ad Shield Bar (1-click toggle: TEST ADS ONLY vs ADS OFF)
+                // Owner Ad Shield Bar (1-click toggle: LIVE ADS vs ADS OFF — real production AdMob only)
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = SovereignGlassCard,
-                    border = BorderStroke(1.dp, SovereignEmerald.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.1.dp, IridescentChromePalette.ChromeSubtleBorderBrush),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -349,9 +349,9 @@ fun SovereignAdminCoreDialog(
                                 )
                                 Text(
                                     text = if (adShieldMode == OwnerAdShieldMode.ADS_OFF) {
-                                        "Live ads blocked • Hidden"
+                                        "Production ads paused • Hidden"
                                     } else {
-                                        "Live ads blocked • Google Test Ads"
+                                        "Live production AdMob active"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = TextSecondary,
@@ -362,11 +362,11 @@ fun SovereignAdminCoreDialog(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SovereignShieldChip(
-                                label = "TEST ADS ONLY",
-                                selected = adShieldMode == OwnerAdShieldMode.TEST_ADS_ONLY,
+                                label = "LIVE ADS",
+                                selected = adShieldMode == OwnerAdShieldMode.LIVE_ADS,
                                 accent = SovereignCyan,
                                 testTag = "owner_shield_test_ads",
-                                onClick = { viewModel.setOwnerAdShieldMode(OwnerAdShieldMode.TEST_ADS_ONLY) }
+                                onClick = { viewModel.setOwnerAdShieldMode(OwnerAdShieldMode.LIVE_ADS) }
                             )
                             SovereignShieldChip(
                                 label = "ADS OFF",
@@ -379,21 +379,16 @@ fun SovereignAdminCoreDialog(
                     }
                 }
 
-                // 5-Tab Switcher: USERS | AD WATCHERS | REELS STUDIO | MODERATION | VAULT
+                // 5-Tab Floating Iridescent Pill Switcher: USERS | AD WATCHERS | REELS STUDIO | MOD | VAULT
                 LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0A0F1C))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val tabs = listOf(
                         0 to "USERS",
                         4 to "LIVE AD WATCHERS",
                         1 to "REELS STUDIO",
-                        2 to "MODERATION",
+                        2 to "MOD",
                         3 to "VAULT"
                     )
                     items(tabs, key = { it.first }) { (tabIdx, title) ->
@@ -401,23 +396,29 @@ fun SovereignAdminCoreDialog(
                         Box(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     if (selected) {
                                         Brush.horizontalGradient(
-                                            listOf(SovereignGold.copy(alpha = 0.24f), SovereignCyan.copy(alpha = 0.16f))
+                                            listOf(SovereignCyan.copy(alpha = 0.28f), SovereignGold.copy(alpha = 0.30f))
                                         )
                                     } else {
-                                        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xCC0D1120), Color(0xCC0D1120))
+                                        )
                                     }
                                 )
                                 .border(
-                                    width = if (selected) 1.dp else 0.dp,
-                                    color = if (selected) SovereignGold.copy(alpha = 0.72f) else Color.Transparent,
-                                    shape = RoundedCornerShape(10.dp)
+                                    width = if (selected) 1.3.dp else 1.dp,
+                                    brush = if (selected) {
+                                        IridescentChromePalette.ChromeBorderBrush
+                                    } else {
+                                        Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.10f)))
+                                    },
+                                    shape = RoundedCornerShape(999.dp)
                                 )
                                 .clickable { activeTab = tabIdx }
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = 16.dp)
                                 .testTag("sovereign_tab_$tabIdx"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -426,9 +427,9 @@ fun SovereignAdminCoreDialog(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
-                                    letterSpacing = 0.3.sp
+                                    letterSpacing = 0.5.sp
                                 ),
-                                color = if (selected) SovereignGold else TextSecondary,
+                                color = if (selected) IridescentChromePalette.TextCrisp else TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1477,9 +1478,19 @@ private fun SovereignGlassCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = SovereignGlassCard,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(
+            width = 1.1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    borderColor.copy(alpha = 0.85f),
+                    IridescentChromePalette.ChromeSilver.copy(alpha = 0.25f),
+                    IridescentChromePalette.ChromeMagenta.copy(alpha = 0.50f)
+                )
+            )
+        ),
+        shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         content()

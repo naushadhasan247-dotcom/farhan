@@ -152,13 +152,14 @@ object MediaVideoFilterBaker {
             working.recycle()
         }
 
-        // 3. Draw AR overlays (all live Snapchat-style AR lenses including Butterfly Crown, Anime, Devil Horns, Flower Crown, Thug Life, 24K Gold)
-        if (hasAr && faces.isNotEmpty()) {
+        // 3. Draw AR overlays (all live Snapchat-style AR lenses including Butterfly Aura, Glitch Matrix, Devil Horns, Flower Crown, Thug Life, 24K Gold)
+        if (hasAr) {
+            val bakeFaces = if (faces.isNotEmpty()) faces else listOf(ArFaceCanvasRenderer.centeredFallbackFace(targetW, targetH))
             ArFaceCanvasRenderer.drawArEffectsOnCanvas(
                 canvas = canvas,
                 canvasW = targetW.toFloat(),
                 canvasH = targetH.toFloat(),
-                faces = faces,
+                faces = bakeFaces,
                 filter = arFilter,
                 animPhase = 0.25f,
                 centerCropMatch = false
@@ -411,17 +412,16 @@ object MediaVideoFilterBaker {
             val animPhase = ((presentationTimeUs / 1_600_000.0) % 1.0).toFloat()
             if (arFilter != ArFaceFilter.NONE) {
                 val activeFaces = resolveFacesAtTime(presentationTimeUs)
-                if (activeFaces.isNotEmpty()) {
-                    ArFaceCanvasRenderer.drawArEffectsOnCanvas(
-                        canvas = overlayCanvas,
-                        canvasW = width.toFloat(),
-                        canvasH = height.toFloat(),
-                        faces = activeFaces,
-                        filter = arFilter,
-                        animPhase = animPhase,
-                        centerCropMatch = false
-                    )
-                }
+                    .ifEmpty { listOf(ArFaceCanvasRenderer.centeredFallbackFace(width, height)) }
+                ArFaceCanvasRenderer.drawArEffectsOnCanvas(
+                    canvas = overlayCanvas,
+                    canvasW = width.toFloat(),
+                    canvasH = height.toFloat(),
+                    faces = activeFaces,
+                    filter = arFilter,
+                    animPhase = animPhase,
+                    centerCropMatch = false
+                )
             }
 
             if (hasColor) {

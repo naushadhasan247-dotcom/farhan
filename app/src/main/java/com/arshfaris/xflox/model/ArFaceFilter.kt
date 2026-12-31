@@ -64,9 +64,9 @@ enum class ArFaceFilter(
         requiresBitmapWarp = true
     ),
     BUTTERFLY_CROWN(
-        displayName = "Golden Butterfly Crown",
+        displayName = "Butterfly Aura",
         shortLabel = "Butterfly",
-        description = "Flapping golden butterflies in a luminous royal tiara",
+        description = "Flapping golden butterflies in a luminous aura tiara",
         accentColor = Color(0xFFFFD54F),
         badgeTop = Color(0xFFFFF59D),
         badgeBottom = Color(0xFFB45309)
@@ -190,5 +190,13 @@ enum class ArFaceFilter(
         accentColor = Color(0xFFF5D06F),
         badgeTop = Color(0xFFFFF3B0),
         badgeBottom = Color(0xFFA67C23)
+    ),
+    GLITCH_MATRIX(
+        displayName = "Glitch Matrix",
+        shortLabel = "Matrix",
+        description = "Digital RGB glitch scanlines, cyber reticle & floating matrix code aura",
+        accentColor = Color(0xFF00F5FF),
+        badgeTop = Color(0xFF00F5FF),
+        badgeBottom = Color(0xFF0F172A)
     )
 }

@@ -39,20 +39,17 @@ class PooledReelPlayer internal constructor(
         val params = trackSelector.buildUponParameters().apply {
             when {
                 preferredQualityHeight > 0 -> {
-                    val maxW = when (preferredQualityHeight) {
-                        480 -> 480
-                        720 -> 720
-                        1080 -> 1080
-                        else -> Int.MAX_VALUE
-                    }
-                    val maxH = when (preferredQualityHeight) {
-                        480 -> 854
-                        720 -> 1280
-                        1080 -> 1920
-                        else -> Int.MAX_VALUE
+                    val (maxW, maxH, maxBps) = when (preferredQualityHeight) {
+                        144 -> Triple(144, 256, 220_000)
+                        240 -> Triple(240, 426, 420_000)
+                        360 -> Triple(360, 640, 750_000)
+                        480 -> Triple(480, 854, 1_200_000)
+                        720 -> Triple(720, 1280, 2_800_000)
+                        1080 -> Triple(1080, 1920, Int.MAX_VALUE)
+                        else -> Triple(Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE)
                     }
                     setMaxVideoSize(maxW, maxH)
-                    setMaxVideoBitrate(Int.MAX_VALUE)
+                    setMaxVideoBitrate(maxBps)
                 }
                 forceSaver -> {
                     val maxW = if (profile.isDataSaverActive) profile.maxVideoWidth else 540
@@ -68,6 +65,11 @@ class PooledReelPlayer internal constructor(
             }
         }.build()
         trackSelector.parameters = params
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.5f, 2.0f)
+        runCatching { player.setPlaybackSpeed(safe) }
     }
 
     fun prepareMedia(

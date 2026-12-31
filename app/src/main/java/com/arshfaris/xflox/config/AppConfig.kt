@@ -72,6 +72,10 @@ object AppConfig {
         get() = BuildConfig.SUPABASE_ANON_KEY.trim()
     const val SUPABASE_MEDIA_BUCKET: String = "media"
 
+    // Custom Self-Owned Server URL for Mobile OTP & Global Country Auth (injected via GitHub Secrets -> BuildConfig)
+    val CUSTOM_SERVER_URL: String
+        get() = BuildConfig.CUSTOM_SERVER_URL.trim().trimEnd('/')
+
     // GitHub Releases Auto-Update repository slug (format: owner/repo, injected via Secrets / CI)
     const val DEFAULT_GITHUB_RELEASES_REPO: String = "naushadhasan247-dotcom/xflox-updates"
     val GITHUB_RELEASES_REPO: String
@@ -271,6 +275,13 @@ object AppConfig {
             !SUPABASE_URL.contains(' ') &&
             SUPABASE_ANON_KEY.length >= 20 &&
             !SUPABASE_ANON_KEY.contains(' ')
+
+    fun isCustomServerConfigured(): Boolean {
+        val url = CUSTOM_SERVER_URL
+        return url.isConfiguredValue("your-server", "placeholder") &&
+            (url.startsWith("https://") || url.startsWith("http://")) &&
+            !url.contains(' ')
+    }
 
     fun isGitHubReleasesConfigured(repoOverride: String = GITHUB_RELEASES_REPO): Boolean {
         val candidate = repoOverride.trim()

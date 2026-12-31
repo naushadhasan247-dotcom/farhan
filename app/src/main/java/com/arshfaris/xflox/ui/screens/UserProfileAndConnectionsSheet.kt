@@ -85,7 +85,13 @@ import com.arshfaris.xflox.ui.components.ChatVideoThumbnail
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.IridescentChromePalette
+import com.arshfaris.xflox.ui.components.IridescentLiquidChromeAvatarRing
+import com.arshfaris.xflox.ui.components.IridescentLiquidWavePodRow
+import com.arshfaris.xflox.ui.components.IridescentObsidianBackdrop
+import com.arshfaris.xflox.ui.components.IridescentObsidianCard
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
+import com.arshfaris.xflox.ui.components.OrganicTelemetryPodData
 import com.arshfaris.xflox.ui.components.TypingBubbleOverlayHost
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
@@ -634,10 +640,11 @@ fun OtherUserProfileDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(animatedBg)
+                .background(IridescentChromePalette.ObsidianBgTop)
                 .safeDrawingPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
+            IridescentObsidianBackdrop(modifier = Modifier.fillMaxSize())
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -694,7 +701,7 @@ fun OtherUserProfileDialog(
                     }
                 }
 
-                // Avatar + Clickable Stats Row
+                // Avatar + Identity Frosted Dark-Obsidian Card
                 var profilePresenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
                 LaunchedEffect(user.uid, user.isOnline, user.lastSeen, user.showOnlineStatus) {
                     while (true) {
@@ -704,196 +711,186 @@ fun OtherUserProfileDialog(
                 }
                 val visiblePresence = viewModel.resolveVisiblePresenceFor(user, profilePresenceNowMs)
 
-                Row(
+                IridescentObsidianCard(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    cornerRadius = 26.dp,
+                    borderWidth = 1.25.dp,
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    if (isTargetFounder) {
-                        Box(contentAlignment = Alignment.Center) {
-                            com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
-                                avatarSize = 78.dp,
-                                ringWidth = 3.dp
-                            ) {
-                                UserAvatar(
-                                    photoUrl = user.photoUrl,
-                                    displayName = user.displayName,
-                                    size = 78.dp
-                                )
-                            }
-                            if (visiblePresence.visible && visiblePresence.isOnline) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(animatedBg)
-                                        .padding(3.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E))
-                                )
-                            }
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = 2.5.dp,
-                                    brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
-                                    shape = CircleShape
-                                )
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            UserAvatar(
-                                photoUrl = user.photoUrl,
-                                displayName = user.displayName,
-                                size = 78.dp
-                            )
-                            if (visiblePresence.visible && visiblePresence.isOnline) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(CosmicBgTop)
-                                        .padding(3.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E))
-                                )
-                            }
-                        }
-                    }
-
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = user.displayName.ifBlank { "Xflox Creator" },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (isTargetFounder) com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldBright else TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (isTargetFounder) {
-                            com.arshfaris.xflox.ui.components.FounderTitlePill()
-                        } else if (isFollowedByFounder) {
-                            com.arshfaris.xflox.ui.components.FollowedByFounderBadge()
-                        }
-                        if (visiblePresence.visible && visiblePresence.label.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (visiblePresence.isOnline) Color(0xFF22C55E)
-                                            else TextSecondary.copy(alpha = 0.6f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isTargetFounder) {
+                                    com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing(
+                                        avatarSize = 76.dp,
+                                        ringWidth = 3.dp
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = user.photoUrl,
+                                            displayName = user.displayName,
+                                            size = 76.dp
                                         )
-                                )
+                                    }
+                                } else {
+                                    IridescentLiquidChromeAvatarRing(avatarSize = 76.dp) {
+                                        UserAvatar(
+                                            photoUrl = user.photoUrl,
+                                            displayName = user.displayName,
+                                            size = 76.dp
+                                        )
+                                    }
+                                }
+                                if (visiblePresence.visible && visiblePresence.isOnline) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(IridescentChromePalette.ObsidianBgTop)
+                                            .padding(3.dp)
+                                            .clip(CircleShape)
+                                            .background(IridescentChromePalette.EmeraldGlow)
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Text(
-                                    text = visiblePresence.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (visiblePresence.isOnline) Color(0xFF22C55E) else TextSecondary,
+                                    text = user.displayName.ifBlank { "Xflox Creator" },
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = IridescentChromePalette.TextCrisp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (isTargetFounder) {
+                                    com.arshfaris.xflox.ui.components.FounderTitlePill()
+                                } else if (isFollowedByFounder) {
+                                    com.arshfaris.xflox.ui.components.FollowedByFounderBadge()
+                                }
+                                if (visiblePresence.visible && visiblePresence.label.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (visiblePresence.isOnline) IridescentChromePalette.EmeraldGlow
+                                                    else TextSecondary.copy(alpha = 0.6f)
+                                                )
+                                        )
+                                        Text(
+                                            text = visiblePresence.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (visiblePresence.isOnline) IridescentChromePalette.EmeraldGlow else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (user.shortCode.isNotBlank()) {
+                                        Surface(
+                                            onClick = {
+                                                clipboardManager.setText(AnnotatedString(user.shortCode))
+                                                viewModel.postStatusMessage("Copied ${user.shortCode}")
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xB80E1220),
+                                            border = BorderStroke(1.dp, IridescentChromePalette.ChromeSubtleBorderBrush)
+                                        ) {
+                                            Text(
+                                                text = "ID: ${user.shortCode}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = IridescentChromePalette.ChromeCyan,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                    if (!isSelf && followStatus == FollowStatus.FOLLOW_BACK) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = NeonOrange.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "Floxs you",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = NeonOrange,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    } else if (!isSelf && isMutual) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = NeonMint.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "Mutual",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = NeonMint,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            val totalFloxersCount = viewModel.totalFloxersFor(
-                                user = user,
-                                realFloxersOverride = targetFloxers.size
-                            )
-                            ClickableStatBlock(
-                                countText = formatCompactCount(userPosts.size + userReels.size),
-                                label = com.arshfaris.xflox.model.tr("posts"),
-                                testTag = "other_profile_posts_stat",
-                                onClick = { selectedTab = 0 }
-                            )
-                            ClickableStatBlock(
-                                countText = formatCompactCount(totalFloxersCount),
-                                label = com.arshfaris.xflox.model.tr("floxers"),
-                                testTag = "other_profile_floxers_button",
-                                onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWERS }
-                            )
-                            ClickableStatBlock(
-                                countText = formatCompactCount(targetFloxing.size),
-                                label = com.arshfaris.xflox.model.tr("floxing"),
-                                testTag = "other_profile_floxing_button",
-                                onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
+
+                        if (user.bio.isNotBlank()) {
+                            Text(
+                                text = user.bio,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = IridescentChromePalette.TextSoft
                             )
                         }
                     }
                 }
 
-                // Bio + Status Badge + Short Code
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (user.bio.isNotBlank()) {
-                        Text(
-                            text = user.bio,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
+                // 3 Curved Organic Telemetry Pods (keeping floxers/floxing branding!)
+                val totalFloxersCount = viewModel.totalFloxersFor(
+                    user = user,
+                    realFloxersOverride = targetFloxers.size
+                )
+                IridescentLiquidWavePodRow(
+                    pods = listOf(
+                        OrganicTelemetryPodData(
+                            label = com.arshfaris.xflox.model.tr("posts").uppercase(),
+                            value = formatCompactCount(userPosts.size + userReels.size),
+                            accent = IridescentChromePalette.ChromeCyan,
+                            testTag = "other_profile_posts_stat",
+                            onClick = { selectedTab = 0 }
+                        ),
+                        OrganicTelemetryPodData(
+                            label = com.arshfaris.xflox.model.tr("floxers").uppercase(),
+                            value = formatCompactCount(totalFloxersCount),
+                            accent = IridescentChromePalette.ChromeViolet,
+                            testTag = "other_profile_floxers_button",
+                            onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWERS }
+                        ),
+                        OrganicTelemetryPodData(
+                            label = com.arshfaris.xflox.model.tr("floxing").uppercase(),
+                            value = formatCompactCount(targetFloxing.size),
+                            accent = IridescentChromePalette.ChromeMagenta,
+                            testTag = "other_profile_floxing_button",
+                            onClick = { connectionsMode = ConnectionsSheetMode.FOLLOWING }
                         )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (user.shortCode.isNotBlank()) {
-                            Surface(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(user.shortCode))
-                                    viewModel.postStatusMessage("Copied ${user.shortCode}")
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.5f))
-                            ) {
-                                Text(
-                                    text = "ID: ${user.shortCode}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = NeonCyan,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                        if (!isSelf && followStatus == FollowStatus.FOLLOW_BACK) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = NeonOrange.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = "Follows you",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = NeonOrange,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        } else if (!isSelf && isMutual) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = NeonMint.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = "Mutual Friends",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = NeonMint,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                    )
+                )
 
                 // Follow / Follow Back / Floxing + Message buttons
                 if (!isSelf) {

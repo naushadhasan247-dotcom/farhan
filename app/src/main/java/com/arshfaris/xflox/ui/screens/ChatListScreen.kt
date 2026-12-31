@@ -23,9 +23,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
@@ -83,8 +86,12 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +99,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -201,6 +209,8 @@ fun ChatListScreen(
     var inspectedProfileUid by remember { mutableStateOf<String?>(null) }
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
     var activeSharedMediaPeer by remember { mutableStateOf<UserProfile?>(null) }
+    var contextMenuPeer by remember { mutableStateOf<UserProfile?>(null) }
+    var pendingClearChatPeer by remember { mutableStateOf<UserProfile?>(null) }
     var showNoteEditorDialog by remember { mutableStateOf(false) }
     var inspectedFriendNote by remember { mutableStateOf<com.arshfaris.xflox.model.UserNote?>(null) }
     val selfUid = currentUser.uid.ifBlank { viewModel.currentUserId }
@@ -471,7 +481,41 @@ fun ChatListScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    @OptIn(ExperimentalFoundationApi::class)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    val hostActivity = context as? FragmentActivity
+                                    if (hostActivity != null && VaultBiometricHelper.canAuthenticateOwner(context)) {
+                                        VaultBiometricHelper.authenticateOwner(
+                                            activity = hostActivity,
+                                            title = "Verify Owner",
+                                            subtitle = "Confirm identity to reveal hidden chats",
+                                            onAuthenticated = {
+                                                wristFlickUnlocked = true
+                                                viewModel.unlockVaultFromStealthOwnerCheck()
+                                            },
+                                            onFailureOrError = {
+                                                if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                                    showVaultGate = true
+                                                }
+                                            }
+                                        )
+                                    } else if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                                        showVaultGate = true
+                                    } else {
+                                        wristFlickUnlocked = true
+                                        viewModel.unlockVaultFromStealthOwnerCheck()
+                                    }
+                                }
+                            )
+                            .padding(vertical = 2.dp)
+                            .testTag("chat_list_stealth_header_trigger")
+                    ) {
                         Text(
                             text = currentUser.handle.trim().removePrefix("@").let { if (it.isNotBlank()) "@$it" else "Messages" },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
@@ -916,7 +960,7 @@ fun ChatListScreen(
 
             val showPrivateVaultSection = when {
                 isStealthPrivateModeArmed -> lockedPeers.isNotEmpty() && isPrivateChatsStealthRevealed
-                else -> lockedPeers.isNotEmpty() || isDecoyVaultMode
+                else -> (lockedPeers.isNotEmpty() && isVaultUnlocked) || isDecoyVaultMode
             }
             if (isStealthPrivateModeArmed) {
                 item(key = "stealth_private_chats_section") {
@@ -1137,11 +1181,16 @@ fun ChatListScreen(
                     val isMutual = status == FollowStatus.MUTUAL && !isBlocked
 
                     val isPeerFounder = com.arshfaris.xflox.ui.components.isFounderAdminProfile(peer)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                    @OptIn(ExperimentalFoundationApi::class)
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable { onOpenChat(peer.uid) }
+                            .combinedClickable(
+                                onClick = { onOpenChat(peer.uid) },
+                                onLongClick = { contextMenuPeer = peer }
+                            )
                             .testTag("chat_list_item_${peer.uid}"),
                         borderBrush = when {
                             isPeerFounder -> com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldLinearBrush
@@ -1377,6 +1426,47 @@ fun ChatListScreen(
                             }
                         }
                     }
+                    DropdownMenu(
+                        expanded = contextMenuPeer?.uid == peer.uid,
+                        onDismissRequest = { contextMenuPeer = null },
+                        modifier = Modifier.background(Color(0xFF0E1424))
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Hide Chat (Stealth Mode)", color = ChatCyberCyan) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = ChatCyberCyan)
+                            },
+                            modifier = Modifier.testTag("chat_long_press_hide_${peer.uid}"),
+                            onClick = {
+                                contextMenuPeer = null
+                                viewModel.setChatLocked(peer.uid, true)
+                                viewModel.lockVaultSession()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Shared Media", color = TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = NeonViolet)
+                            },
+                            onClick = {
+                                contextMenuPeer = null
+                                activeSharedMediaPeer = peer
+                            }
+                        )
+                        HorizontalDivider(color = GlassBorderLight)
+                        DropdownMenuItem(
+                            text = { Text("Clear Chat", color = NeonDanger) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = NeonDanger)
+                            },
+                            modifier = Modifier.testTag("chat_long_press_clear_${peer.uid}"),
+                            onClick = {
+                                contextMenuPeer = null
+                                pendingClearChatPeer = peer
+                            }
+                        )
+                    }
+                    }
                 }
             }
             }
@@ -1425,6 +1515,37 @@ fun ChatListScreen(
                     pendingUnfollowPeer = null
                 },
                 onDismiss = { pendingUnfollowPeer = null }
+            )
+        }
+
+        val clearPeer = pendingClearChatPeer
+        if (clearPeer != null) {
+            AlertDialog(
+                onDismissRequest = { pendingClearChatPeer = null },
+                containerColor = Color(0xFF0E1424),
+                title = { Text("Clear Chat History?", color = TextPrimary) },
+                text = {
+                    Text(
+                        "All messages, photos, and media with ${clearPeer.displayName.ifBlank { "this user" }} will be permanently deleted.",
+                        color = TextSecondary
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearChatHistory(clearPeer.uid)
+                            pendingClearChatPeer = null
+                        },
+                        modifier = Modifier.testTag("chat_list_confirm_clear_button")
+                    ) {
+                        Text("Clear All", color = NeonDanger)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingClearChatPeer = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
             )
         }
 

@@ -73,6 +73,8 @@ class UserPreferencesStore(private val context: Context) {
         val OWNER_AD_SHIELD_MODE = stringPreferencesKey("owner_ad_shield_mode")
         val OWNER_CROWN_LAYOUT = stringPreferencesKey("owner_crown_layout")
         val VIDEO_REELS_QUALITY = stringPreferencesKey("video_reels_quality")
+        val REELS_HIGH_QUALITY_WIFI = booleanPreferencesKey("reels_high_quality_wifi")
+        val REELS_PLAYBACK_SPEED = floatPreferencesKey("reels_playback_speed")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
         val PRIVATE_ACCOUNT_ENABLED = booleanPreferencesKey("private_account_enabled")
         val PUSH_EMAIL_SMS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("push_email_sms_notifications_enabled")
@@ -129,9 +131,11 @@ class UserPreferencesStore(private val context: Context) {
                 flatTableAutoHideEnabled = prefs[Keys.FLAT_TABLE_AUTO_HIDE_ENABLED] ?: true,
                 wristFlickPrivateRevealEnabled = prefs[Keys.WRIST_FLICK_PRIVATE_REVEAL_ENABLED] ?: true,
                 ownerGhostModeEnabled = prefs[Keys.OWNER_GHOST_MODE_ENABLED] ?: false,
-                ownerAdShieldMode = prefs[Keys.OWNER_AD_SHIELD_MODE] ?: "TEST_ADS_ONLY",
+                ownerAdShieldMode = prefs[Keys.OWNER_AD_SHIELD_MODE] ?: "LIVE_ADS",
                 ownerCrownLayout = prefs[Keys.OWNER_CROWN_LAYOUT] ?: "DIAMOND_GOLD",
-                videoReelsQuality = prefs[Keys.VIDEO_REELS_QUALITY] ?: if (prefs[Keys.DATA_SAVER] == true) "DATA_SAVER_480P" else "AUTO",
+                videoReelsQuality = prefs[Keys.VIDEO_REELS_QUALITY] ?: if (prefs[Keys.DATA_SAVER] == true) "480P" else "AUTO",
+                reelsHighQualityOnWifi = prefs[Keys.REELS_HIGH_QUALITY_WIFI] ?: true,
+                reelsPlaybackSpeed = (prefs[Keys.REELS_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
                 privateAccountEnabled = prefs[Keys.PRIVATE_ACCOUNT_ENABLED] ?: true,
                 pushEmailSmsNotificationsEnabled = prefs[Keys.PUSH_EMAIL_SMS_NOTIFICATIONS_ENABLED] ?: true
             )
@@ -180,14 +184,27 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setVideoReelsQuality(mode: String) {
         val safe = when (mode.uppercase()) {
-            "DATA_SAVER_480P" -> "DATA_SAVER_480P"
-            "HIGH_1080P" -> "HIGH_1080P"
+            "1080P", "HIGH_1080P" -> "1080P"
+            "720P" -> "720P"
+            "480P", "DATA_SAVER_480P" -> "480P"
+            "360P" -> "360P"
+            "240P" -> "240P"
+            "144P" -> "144P"
             else -> "AUTO"
         }
         context.xfloxDataStore.edit {
             it[Keys.VIDEO_REELS_QUALITY] = safe
-            it[Keys.DATA_SAVER] = (safe == "DATA_SAVER_480P")
+            it[Keys.DATA_SAVER] = (safe == "144P" || safe == "240P" || safe == "360P")
         }
+    }
+
+    suspend fun setReelsHighQualityOnWifi(enabled: Boolean) {
+        context.xfloxDataStore.edit { it[Keys.REELS_HIGH_QUALITY_WIFI] = enabled }
+    }
+
+    suspend fun setReelsPlaybackSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.5f, 2.0f)
+        context.xfloxDataStore.edit { it[Keys.REELS_PLAYBACK_SPEED] = safe }
     }
 
     suspend fun setOwnerCrownLayout(layoutKey: String) {
@@ -577,6 +594,27 @@ class UserPreferencesStore(private val context: Context) {
         val key = stringSetPreferencesKey("deleted_msg_ids_$safeUid")
         context.xfloxDataStore.edit { prefs ->
             prefs[key] = prefs[key].orEmpty() + cleanId
+        }
+    }
+
+    fun observeChatClearedAt(uid: String, chatId: String): Flow<Long> {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val safeChatId = chatId.trim().ifBlank { "default" }
+        val key = longPreferencesKey("chat_cleared_at_${safeUid}_$safeChatId")
+        return context.xfloxDataStore.data
+            .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+            .map { prefs -> prefs[key] ?: 0L }
+    }
+
+    suspend fun setChatClearedAt(uid: String, chatId: String, timestampMs: Long) {
+        val safeUid = uid.trim().ifBlank { "default" }
+        val safeChatId = chatId.trim().ifBlank { "default" }
+        val key = longPreferencesKey("chat_cleared_at_${safeUid}_$safeChatId")
+        context.xfloxDataStore.edit { prefs ->
+            val current = prefs[key] ?: 0L
+            if (timestampMs > current) {
+                prefs[key] = timestampMs
+            }
         }
     }
 

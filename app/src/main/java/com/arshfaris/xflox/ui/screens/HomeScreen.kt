@@ -126,7 +126,7 @@ import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.UserAvatar
-import com.arshfaris.xflox.ui.components.XfloxAnalogWatch3D
+import com.arshfaris.xflox.ui.components.XfloxDigitalWatch3DCapsule
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
@@ -301,25 +301,22 @@ fun HomeScreen(
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter)
         ) {
-            // 1. FIXED PINNED HEADER: Electric Neon "X FLOX" Logo + Live 3D Watch | Music, Search, Notifications & Avatar
+            // 1. FIXED PINNED HEADER: Electric Neon "X FLOX" + Premium 3D Digital Watch Capsule | Music, Search, Notifications & Avatar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("home_fixed_header"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                    Row(
-                        modifier = Modifier.padding(start = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.Start
                     ) {
-                        XfloxAnalogWatch3D(
-                            size = 48.dp,
-                            modifier = Modifier.testTag("home_live_watch"),
-                            contentDescription = "X Flox live 1 to 12 analog watch"
-                        )
                         Text(
                             text = "X FLOX",
                             style = TextStyle(
@@ -330,16 +327,25 @@ fun HomeScreen(
                                         Color(0xFF7EA6D6)
                                     )
                                 ),
-                                fontSize = 23.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 2.6.sp
-                            )
+                                letterSpacing = 2.0.sp
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 2.dp)
+                        )
+                        XfloxDigitalWatch3DCapsule(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 186.dp)
+                                .testTag("home_live_watch"),
+                            contentDescription = "X Flox 3D digital watch. Tap to speak time, date, and day."
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         val musicState by com.arshfaris.xflox.media.MusicPlayerController.state.collectAsStateWithLifecycle()
                         IconButton(

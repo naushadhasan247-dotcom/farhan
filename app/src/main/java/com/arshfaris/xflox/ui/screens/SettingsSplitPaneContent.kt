@@ -211,7 +211,7 @@ internal fun SettingsSplitPaneContent(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back to profile",
-                        tint = OrigamiObsidianPalette.TextWhite
+                        tint = OrigamiObsidianPalette.WarmGold
                     )
                 }
 
@@ -239,7 +239,7 @@ internal fun SettingsSplitPaneContent(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 1.4.sp
                         ),
-                        color = OrigamiObsidianPalette.TextMuted,
+                        color = OrigamiObsidianPalette.VioletLight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
@@ -253,7 +253,7 @@ internal fun SettingsSplitPaneContent(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search settings",
-                        tint = OrigamiObsidianPalette.TextSilver
+                        tint = OrigamiObsidianPalette.WarmGold
                     )
                 }
             }

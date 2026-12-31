@@ -142,8 +142,13 @@ class LocalOfflineCacheStore(context: Context) {
     }
 
     suspend fun saveChatMessages(chatId: String, messages: List<ChatMessage>) = withContext(Dispatchers.IO) {
-        if (chatId.isBlank() || messages.isEmpty()) return@withContext
+        if (chatId.isBlank()) return@withContext
         runCatching {
+            val file = safeFile("chat_$chatId")
+            if (messages.isEmpty()) {
+                if (file.exists()) file.delete()
+                return@runCatching
+            }
             val arr = JSONArray()
             messages.takeLast(120).forEach { m ->
                 arr.put(
@@ -163,7 +168,23 @@ class LocalOfflineCacheStore(context: Context) {
                     }
                 )
             }
-            safeFile("chat_$chatId").writeText(arr.toString())
+            file.writeText(arr.toString())
+        }
+    }
+
+    suspend fun clearChatMessages(chatId: String) = withContext(Dispatchers.IO) {
+        if (chatId.isBlank()) return@withContext
+        runCatching {
+            val file = safeFile("chat_$chatId")
+            if (file.exists()) file.delete()
+        }
+    }
+
+    suspend fun removeChatMessage(chatId: String, msgId: String) = withContext(Dispatchers.IO) {
+        if (chatId.isBlank() || msgId.isBlank()) return@withContext
+        runCatching {
+            val remaining = loadChatMessages(chatId).filterNot { it.id == msgId }
+            saveChatMessages(chatId, remaining)
         }
     }
 

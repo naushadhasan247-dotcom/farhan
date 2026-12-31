@@ -72,6 +72,34 @@ object ArFaceCanvasRenderer {
         return hypot(re.x - le.x, re.y - le.y).coerceAtLeast(48f)
     }
 
+    fun centeredFallbackFace(frameW: Int = 720, frameH: Int = 1280): TrackedFaceState {
+        return TrackedFaceState(
+            trackingId = -1,
+            frameWidth = frameW,
+            frameHeight = frameH,
+            leftEye = PointF(0.39f, 0.39f),
+            rightEye = PointF(0.61f, 0.39f),
+            noseTip = PointF(0.50f, 0.45f),
+            mouthCenter = PointF(0.50f, 0.51f),
+            mouthBottom = PointF(0.50f, 0.535f),
+            leftCheek = PointF(0.36f, 0.46f),
+            rightCheek = PointF(0.64f, 0.46f),
+            foreheadCenter = PointF(0.50f, 0.285f),
+            crownCenter = PointF(0.50f, 0.23f),
+            leftTemple = PointF(0.30f, 0.35f),
+            rightTemple = PointF(0.70f, 0.35f),
+            faceCenter = PointF(0.50f, 0.43f),
+            faceWidthNorm = 0.44f,
+            faceHeightNorm = 0.34f,
+            eyeDistanceNorm = 0.22f,
+            rollDeg = 0f,
+            yawDeg = 0f,
+            mouthOpenRatio = 0.04f,
+            smilingProb = 0.65f,
+            eyesOpenProb = 1f
+        )
+    }
+
     fun drawArEffectsOnCanvas(
         canvas: Canvas,
         canvasW: Float,
@@ -81,16 +109,20 @@ object ArFaceCanvasRenderer {
         animPhase: Float,
         centerCropMatch: Boolean = true
     ) {
-        if (filter == ArFaceFilter.NONE || faces.isEmpty()) return
+        if (filter == ArFaceFilter.NONE) return
+        val renderFaces = if (faces.isNotEmpty()) faces else listOf(centeredFallbackFace())
 
-        for (face in faces) {
+        for (face in renderFaces) {
             when (filter) {
                 ArFaceFilter.CUTE_PUPPY -> drawPuppyFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.CYBER_VISOR -> drawCyberVisorFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.HEART_CROWN -> drawHeartCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.SPARKLE_GLAM -> drawSparkleGlamFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.BIG_EYES -> drawBigEyesComicShimmer(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
-                ArFaceFilter.BUTTERFLY_CROWN -> ArFaceExtendedRenderers.drawButterflyCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.BUTTERFLY_CROWN -> {
+                    ArFaceExtendedRenderers.drawButterflyCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                    drawButterflyAuraParticles(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                }
                 ArFaceFilter.ANIME_FACE -> ArFaceExtendedRenderers.drawAnimeFaceFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.DEVIL_HORNS -> ArFaceExtendedRenderers.drawDevilHornsFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.FLOWER_CROWN -> ArFaceExtendedRenderers.drawFlowerCrownFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
@@ -106,6 +138,7 @@ object ArFaceCanvasRenderer {
                 ArFaceFilter.GLOWING_EYES -> ArFaceAccessoriesRenderer.drawGlowingEyesFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.PARTICLE_AURA -> ArFaceAccessoriesRenderer.drawParticleAuraFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.GOLD_BEAUTY_24K -> drawGoldBeauty24kFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
+                ArFaceFilter.GLITCH_MATRIX -> drawGlitchMatrixFilter(canvas, canvasW, canvasH, face, animPhase, centerCropMatch)
                 ArFaceFilter.NONE -> Unit
             }
         }
@@ -602,5 +635,139 @@ object ArFaceCanvasRenderer {
             }
         }
         return Bitmap.createBitmap(dstPixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun drawButterflyAuraParticles(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val fc = mapNormPointToCanvas(face.faceCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = eyeSpanPx(face, canvasW, canvasH, cropMatch)
+        val orbitRx = span * 1.48f
+        val orbitRy = span * 1.18f
+        val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (i in 0 until 10) {
+            val angle = (animPhase * 2f * PI + i * (2f * PI / 10.0)).toFloat()
+            val px = fc.x + cos(angle) * orbitRx
+            val py = fc.y + sin(angle) * orbitRy - span * 0.16f + sin(angle * 2f) * (span * 0.08f)
+            val pulse = 0.55f + 0.45f * sin((animPhase * 4f * PI + i).toFloat())
+            val isCyan = i % 3 == 0
+            val isMagenta = i % 3 == 1
+            val colorInt = when {
+                isCyan -> Color.rgb(0, 245, 255)
+                isMagenta -> Color.rgb(255, 118, 224)
+                else -> Color.rgb(255, 224, 130)
+            }
+            particlePaint.color = Color.argb((180 * pulse).toInt().coerceIn(45, 220), Color.red(colorInt), Color.green(colorInt), Color.blue(colorInt))
+            canvas.drawCircle(px, py, maxOf(2.5f, span * 0.038f * pulse), particlePaint)
+            if (i % 2 == 0) {
+                drawFourPointStar(canvas, px, py, span * 0.095f * pulse, colorInt)
+            }
+        }
+    }
+
+    private fun drawGlitchMatrixFilter(
+        canvas: Canvas,
+        canvasW: Float,
+        canvasH: Float,
+        face: TrackedFaceState,
+        animPhase: Float,
+        cropMatch: Boolean
+    ) {
+        val le = mapNormPointToCanvas(face.leftEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val re = mapNormPointToCanvas(face.rightEye, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val fc = mapNormPointToCanvas(face.faceCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val fh = mapNormPointToCanvas(face.foreheadCenter, face.frameWidth, face.frameHeight, canvasW, canvasH, cropMatch)
+        val span = hypot(re.x - le.x, re.y - le.y).coerceAtLeast(48f)
+
+        // 1. Floating neon matrix digital rain columns framing the face
+        val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = maxOf(14f, span * 0.14f)
+            typeface = android.graphics.Typeface.MONOSPACE
+            isFakeBoldText = true
+        }
+        val glyphs = arrayOf("0", "1", "X", "F", "7", "A", "9", "Z")
+        val colOffsets = floatArrayOf(-1.62f, -1.24f, 1.24f, 1.62f)
+        for ((ci, ox) in colOffsets.withIndex()) {
+            val baseX = fc.x + ox * span
+            for (r in 0 until 7) {
+                val fall = ((animPhase + ci * 0.19f + r * 0.14f) % 1f)
+                val py = fh.y - span * 0.55f + fall * span * 2.45f
+                val alpha = (sin(fall * PI).toFloat() * 210f).toInt().coerceIn(0, 220)
+                val isCyan = (ci + r) % 2 == 0
+                glyphPaint.color = if (isCyan) {
+                    Color.argb(alpha, 0, 245, 255)
+                } else {
+                    Color.argb(alpha, 255, 0, 148)
+                }
+                val ch = glyphs[(r + ci * 3 + (animPhase * 8f).toInt()) % glyphs.size]
+                canvas.drawText(ch, baseX, py, glyphPaint)
+            }
+        }
+
+        // 2. RGB split horizontal glitch bars sweeping across the face
+        val barPaint = Paint()
+        val glitchShift = sin(animPhase * 6f * PI.toFloat()) * (span * 0.12f)
+        val barRects = listOf(
+            -0.36f to 0.055f,
+            0.04f to 0.042f,
+            0.48f to 0.048f
+        )
+        for ((idx, pair) in barRects.withIndex()) {
+            val by = fc.y + pair.first * span
+            val bh = maxOf(3f, pair.second * span)
+            val bw = span * 2.25f
+            barPaint.color = Color.argb(72, 0, 245, 255)
+            canvas.drawRect(fc.x - bw * 0.5f + glitchShift * (idx + 1) * 0.4f, by, fc.x + bw * 0.5f + glitchShift * (idx + 1) * 0.4f, by + bh, barPaint)
+            barPaint.color = Color.argb(66, 255, 0, 127)
+            canvas.drawRect(fc.x - bw * 0.5f - glitchShift * (idx + 1) * 0.4f, by + bh * 0.4f, fc.x + bw * 0.5f - glitchShift * (idx + 1) * 0.4f, by + bh * 1.35f, barPaint)
+        }
+
+        // 3. Holo AR targeting brackets around eyes & face frame
+        val boxW = span * 1.25f
+        val boxH = span * 1.38f
+        val cornerLen = span * 0.28f
+        val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(2.8f, span * 0.036f)
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(225, 0, 245, 255)
+            maskFilter = BlurMaskFilter(maxOf(2f, span * 0.03f), BlurMaskFilter.Blur.SOLID)
+        }
+        canvas.save()
+        canvas.translate(fc.x, fc.y)
+        canvas.rotate(face.rollDeg)
+        val l = -boxW
+        val r = boxW
+        val t = -boxH * 0.85f
+        val b = boxH * 0.72f
+        // Top-left & Bottom-right cyan, Top-right & Bottom-left magenta
+        canvas.drawLine(l, t, l + cornerLen, t, bracketPaint)
+        canvas.drawLine(l, t, l, t + cornerLen, bracketPaint)
+        canvas.drawLine(r, b, r - cornerLen, b, bracketPaint)
+        canvas.drawLine(r, b, r, b - cornerLen, bracketPaint)
+        bracketPaint.color = Color.argb(225, 255, 0, 148)
+        canvas.drawLine(r, t, r - cornerLen, t, bracketPaint)
+        canvas.drawLine(r, t, r, t + cornerLen, bracketPaint)
+        canvas.drawLine(l, b, l + cornerLen, b, bracketPaint)
+        canvas.drawLine(l, b, l, b - cornerLen, bracketPaint)
+        canvas.restore()
+
+        // 4. Dual eye cyber reticle rings with RGB offset
+        val ringR = span * 0.24f
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(2f, span * 0.025f)
+        }
+        for (eye in listOf(le, re)) {
+            ringPaint.color = Color.argb(190, 0, 245, 255)
+            canvas.drawCircle(eye.x + glitchShift * 0.14f, eye.y, ringR, ringPaint)
+            ringPaint.color = Color.argb(165, 255, 0, 127)
+            canvas.drawCircle(eye.x - glitchShift * 0.14f, eye.y, ringR * 0.78f, ringPaint)
+        }
     }
 }

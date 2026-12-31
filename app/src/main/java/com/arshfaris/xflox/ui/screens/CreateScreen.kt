@@ -175,7 +175,6 @@ import com.arshfaris.xflox.ui.components.BeatSyncDialog
 import com.arshfaris.xflox.ui.components.CameraProFxRail
 import com.arshfaris.xflox.ui.components.FilterCategoryTabsRow
 import com.arshfaris.xflox.ui.components.FilterCarouselRow
-import com.arshfaris.xflox.ui.components.FilterIntensitySliderBar
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GreenScreenPickerRow
 import com.arshfaris.xflox.ui.components.InstagramFilterAtmosphereOverlay
@@ -242,8 +241,6 @@ fun CreateScreen(
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var selectedCategory by remember { mutableStateOf(FilterCategory.ALL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
-    var showSwipeIntensityBadge by remember { mutableStateOf(false) }
-    var swipeBadgeTimestamp by remember { mutableLongStateOf(0L) }
     var snapseedAdjustments by remember { mutableStateOf(com.arshfaris.xflox.model.SnapseedAdjustments()) }
     var showSnapseedSliders by remember { mutableStateOf(false) }
     var selectedArFilter by remember { mutableStateOf(ArFaceFilter.NONE) }
@@ -265,6 +262,10 @@ fun CreateScreen(
     var isStudioRecording by remember { mutableStateOf(false) }
     var isFinalizingVideo by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableLongStateOf(0L) }
+    var timerSeconds by remember { mutableIntStateOf(0) }
+    var countdownRemaining by remember { mutableIntStateOf(0) }
+    var timerJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var captureSpeed by remember { mutableFloatStateOf(1f) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var pendingSystemPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingSystemVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -344,6 +345,7 @@ fun CreateScreen(
 
     DisposableEffect(aiGreenScreenEngine, faceArEngine) {
         onDispose {
+            timerJob?.cancel()
             aiGreenScreenEngine.close()
             faceArEngine.close()
             twinPart1FreezeBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
@@ -1103,6 +1105,7 @@ fun CreateScreen(
             showSnapseedSliders = showSnapseedSliders,
             selectedCategory = selectedCategory,
             selectedArFilter = selectedArFilter,
+            captureSpeed = captureSpeed,
             liveFacesFallback = trackedFaces,
             faceArEngine = faceArEngine,
             onSelectCategory = { selectedCategory = it },
@@ -1338,14 +1341,6 @@ fun CreateScreen(
                                 }
                                 dragAccumulator = 0f
                             }
-
-                            // Vertical drag for light/filter intensity adjustment
-                            if (kotlin.math.abs(dragAmount.y) > 0.5f) {
-                                val delta = -dragAmount.y * 0.0035f
-                                filterIntensity = (filterIntensity + delta).coerceIn(0f, 1f)
-                                showSwipeIntensityBadge = true
-                                swipeBadgeTimestamp = System.currentTimeMillis()
-                            }
                         }
                     )
                 }
@@ -1512,28 +1507,6 @@ fun CreateScreen(
                 )
             }
 
-            if (showSwipeIntensityBadge && selectedFilter != CameraFilterPreset.ORIGINAL) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.75f))
-                        .border(1.dp, selectedFilter.glowAccent, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${(filterIntensity * 100).toInt()}%",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = selectedFilter.glowAccent
-                    )
-                }
-                LaunchedEffect(swipeBadgeTimestamp) {
-                    delay(900L)
-                    showSwipeIntensityBadge = false
-                }
-            }
-
             if (isFinalizingVideo) {
                 Box(
                     modifier = Modifier
@@ -1589,10 +1562,13 @@ fun CreateScreen(
             }
         }
 
+        // Non-overlapping vertical HUD layout: Top Bar -> Flexible Rail Area -> Bottom Deck
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
         // Top Translucent Gradient Protection + Floating Studio HUD
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
@@ -1756,7 +1732,7 @@ fun CreateScreen(
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = "${selectedFilter.displayName} • ${(filterIntensity * 100).toInt()}%",
+                                text = selectedFilter.displayName,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                                 maxLines = 1
@@ -1775,6 +1751,28 @@ fun CreateScreen(
                                 text = selectedArFilter.displayName,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = selectedArFilter.accentColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (captureSpeed != 1f) {
+                        val spLabel = when {
+                            captureSpeed < 0.75f -> "0.5x"
+                            captureSpeed > 1.75f -> "2x"
+                            captureSpeed > 1.25f -> "1.5x"
+                            else -> "1x"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .border(1.dp, NeonMagenta.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = spLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = NeonMagenta,
                                 maxLines = 1
                             )
                         }
@@ -1815,36 +1813,88 @@ fun CreateScreen(
             }
         }
 
-        // Right-edge Floating Pro FX Rail (Twin Clone, AI Green Screen, Beat-Sync)
-        CameraProFxRail(
-            twinActive = twinStage != TwinCloneStage.OFF,
-            greenScreenActive = greenScreenMode != GreenScreenMode.OFF || showGreenScreenPicker,
-            onToggleTwin = {
-                if (twinStage == TwinCloneStage.OFF) {
-                    twinStage = TwinCloneStage.READY_PART_1
-                    viewModel.postStatusMessage("Twin Clone ON: Record Part 1 in the highlighted half!")
-                } else {
-                    resetTwinClonePart1()
-                    twinStage = TwinCloneStage.OFF
-                }
-            },
-            onToggleGreenScreen = {
-                showGreenScreenPicker = !showGreenScreenPicker
-            },
-            onOpenBeatSync = {
-                if (!isRecording) {
-                    showBeatSyncDialog = true
-                }
-            },
+        // Flexible middle layer guarantees right-side FX rail NEVER overlaps the bottom intensity slider or deck
+        Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp, bottom = 72.dp)
-        )
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (countdownRemaining > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(2.5.dp, NeonCyan, CircleShape)
+                        .clickable {
+                            timerJob?.cancel()
+                            countdownRemaining = 0
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$countdownRemaining",
+                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                }
+            }
+
+            // Right-edge Floating Pro FX Rail (Twin, AI BG, Beat, Timer, Speed) cleanly stacked with 12.dp spacing
+            CameraProFxRail(
+                twinActive = twinStage != TwinCloneStage.OFF,
+                greenScreenActive = greenScreenMode != GreenScreenMode.OFF || showGreenScreenPicker,
+                timerSeconds = timerSeconds,
+                captureSpeed = captureSpeed,
+                onToggleTwin = {
+                    if (twinStage == TwinCloneStage.OFF) {
+                        twinStage = TwinCloneStage.READY_PART_1
+                        viewModel.postStatusMessage("Twin Clone ON: Record Part 1 in the highlighted half!")
+                    } else {
+                        resetTwinClonePart1()
+                        twinStage = TwinCloneStage.OFF
+                    }
+                },
+                onToggleGreenScreen = {
+                    showGreenScreenPicker = !showGreenScreenPicker
+                },
+                onOpenBeatSync = {
+                    if (!isRecording) {
+                        showBeatSyncDialog = true
+                    }
+                },
+                onCycleTimer = {
+                    if (!isRecording) {
+                        timerJob?.cancel()
+                        countdownRemaining = 0
+                        timerSeconds = when (timerSeconds) {
+                            0 -> 3
+                            3 -> 10
+                            else -> 0
+                        }
+                    }
+                },
+                onCycleSpeed = {
+                    if (!isRecording) {
+                        captureSpeed = when {
+                            captureSpeed < 0.75f -> 1f
+                            captureSpeed < 1.25f -> 1.5f
+                            captureSpeed < 1.75f -> 2f
+                            else -> 0.5f
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .verticalScroll(rememberScrollState())
+                    .padding(end = 10.dp, bottom = 12.dp)
+            )
+        }
 
         // Floating Bottom Filter Studio + Gallery / Shutter / Photo-Video Deck over Full-Screen Viewfinder
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
@@ -1856,7 +1906,7 @@ fun CreateScreen(
                     )
                 )
                 .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 106.dp),
+                .padding(top = 12.dp, bottom = 106.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (showSnapseedSliders) {
@@ -1864,12 +1914,6 @@ fun CreateScreen(
                     adjustments = snapseedAdjustments,
                     onAdjustmentsChange = { snapseedAdjustments = it },
                     onClose = { showSnapseedSliders = false }
-                )
-            } else if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
-                FilterIntensitySliderBar(
-                    preset = selectedFilter,
-                    intensity = filterIntensity,
-                    onIntensityChange = { filterIntensity = it }
                 )
             }
 
@@ -1904,9 +1948,9 @@ fun CreateScreen(
                 ) {
                     if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
                         Text(
-                            text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Point at face",
+                            text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Preview AR",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else TextSecondary
+                            color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else NeonCyan
                         )
                     }
                     val tuneActive = showSnapseedSliders || !snapseedAdjustments.isDefault
@@ -2035,7 +2079,24 @@ fun CreateScreen(
                             else Color.White
                         )
                         .clickable {
-                            if (isVideoMode) toggleVideoRecording() else takePhoto()
+                            if (countdownRemaining > 0) {
+                                timerJob?.cancel()
+                                countdownRemaining = 0
+                            } else if (isRecording) {
+                                toggleVideoRecording()
+                            } else if (timerSeconds > 0) {
+                                timerJob?.cancel()
+                                timerJob = scope.launch {
+                                    for (sec in timerSeconds downTo 1) {
+                                        countdownRemaining = sec
+                                        delay(1000L)
+                                    }
+                                    countdownRemaining = 0
+                                    if (isVideoMode) toggleVideoRecording() else takePhoto()
+                                }
+                            } else {
+                                if (isVideoMode) toggleVideoRecording() else takePhoto()
+                            }
                         }
                         .testTag("camera_shutter_button"),
                     contentAlignment = Alignment.Center
@@ -2100,6 +2161,7 @@ fun CreateScreen(
                 }
             }
         }
+        }
     }
 
     if (showBeatSyncDialog) {
@@ -2139,6 +2201,7 @@ private fun CaptureReviewComposer(
     showSnapseedSliders: Boolean,
     selectedCategory: FilterCategory,
     selectedArFilter: ArFaceFilter,
+    captureSpeed: Float = 1f,
     liveFacesFallback: List<TrackedFaceState>,
     faceArEngine: FaceArEngine,
     onSelectCategory: (FilterCategory) -> Unit,
@@ -2343,8 +2406,9 @@ private fun CaptureReviewComposer(
                         playWhenReady = true
                     }
                 }
-                LaunchedEffect(player, supportsMusic, musicAudioUrl) {
+                LaunchedEffect(player, supportsMusic, musicAudioUrl, captureSpeed) {
                     player.volume = if (supportsMusic && musicAudioUrl.isNotBlank()) 0.2f else 1f
+                    player.setPlaybackSpeed(captureSpeed.coerceIn(0.5f, 2f))
                 }
                 DisposableEffect(player) {
                     onDispose { player.release() }
@@ -2407,12 +2471,6 @@ private fun CaptureReviewComposer(
                     adjustments = snapseedAdjustments,
                     onAdjustmentsChange = onSnapseedChange,
                     onClose = onToggleSnapseed
-                )
-            } else if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS && selectedFilter != CameraFilterPreset.ORIGINAL) {
-                FilterIntensitySliderBar(
-                    preset = selectedFilter,
-                    intensity = filterIntensity,
-                    onIntensityChange = onIntensityChange
                 )
             }
 

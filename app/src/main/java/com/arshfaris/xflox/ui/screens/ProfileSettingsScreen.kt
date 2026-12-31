@@ -153,8 +153,16 @@ import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GlowingVipTickBadge
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
+import com.arshfaris.xflox.ui.components.IridescentChromePalette
+import com.arshfaris.xflox.ui.components.IridescentChromePillButton
+import com.arshfaris.xflox.ui.components.IridescentLiquidChromeAvatarRing
+import com.arshfaris.xflox.ui.components.IridescentLiquidWavePodRow
+import com.arshfaris.xflox.ui.components.IridescentObsidianBackdrop
+import com.arshfaris.xflox.ui.components.IridescentObsidianCard
+import com.arshfaris.xflox.ui.components.IridescentSmokedGlassPillButton
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
+import com.arshfaris.xflox.ui.components.OrganicTelemetryPodData
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.isFounderAdminEmail
 import com.arshfaris.xflox.ui.components.isFounderAdminProfile
@@ -385,12 +393,12 @@ fun ProfileSettingsScreen(
     val isOwnerProfile = isFounderAdminProfile(profile) || isAdminUser
     val isFollowedByFounder = !isOwnerProfile && profile.uid in founderFloxingUids
     val animatedObsidianBg by animateColorAsState(
-        targetValue = if (isOwnerProfile && !showAllSettings) ObsidianGoldPalette.ObsidianBg.copy(alpha = 0.72f) else Color.Transparent,
+        targetValue = if (!showAllSettings) IridescentChromePalette.ObsidianBgTop.copy(alpha = 0.88f) else Color.Transparent,
         animationSpec = tween(durationMillis = 420),
         label = "ownProfileObsidianBg"
     )
     val animatedHeaderAccent by animateColorAsState(
-        targetValue = if (isOwnerProfile && !showAllSettings) ObsidianGoldPalette.GoldLight else TextPrimary,
+        targetValue = if (!showAllSettings) IridescentChromePalette.TextCrisp else TextPrimary,
         animationSpec = tween(durationMillis = 420),
         label = "ownProfileGoldHeader"
     )
@@ -407,6 +415,9 @@ fun ProfileSettingsScreen(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (!showAllSettings) {
+                IridescentObsidianBackdrop(modifier = Modifier.fillMaxSize())
+            }
             if (!showAllSettings) {
             // Instagram-inspired Clean Profile View with Explicit Settings Gear & Arrow
             Column(
@@ -511,207 +522,187 @@ fun ProfileSettingsScreen(
                     }
                 }
 
-                // Avatar + Stats Row (Instagram layout)
-                Row(
+                // Soft 3D Dark-Obsidian Frosted Glass Profile Hero Card
+                IridescentObsidianCard(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    cornerRadius = 26.dp,
+                    borderWidth = 1.25.dp,
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clickable { showStoryCreator = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isOwnerProfile) {
-                            FounderAnimatedGoldAvatarRing(avatarSize = 78.dp) {
-                                UserAvatar(
-                                    photoUrl = profile.photoUrl,
-                                    displayName = profile.displayName,
-                                    size = 78.dp
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(88.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = 2.5.dp,
-                                        brush = Brush.sweepGradient(listOf(NeonCyan, NeonMagenta, NeonOrange, NeonViolet, NeonCyan)),
-                                        shape = CircleShape
-                                    )
-                                    .padding(4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                UserAvatar(
-                                    photoUrl = profile.photoUrl,
-                                    displayName = profile.displayName,
-                                    size = 78.dp
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isOwnerProfile) {
-                                        ObsidianGoldPalette.GoldLinearBrush
-                                    } else {
-                                        Brush.linearGradient(listOf(NeonCyan, NeonMagenta))
-                                    }
-                                )
-                                .border(2.dp, CosmicBgTop, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add story",
-                                tint = if (isOwnerProfile) Color(0xFF1A1204) else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = profile.displayName.ifBlank { "X Flox User" },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (isOwnerProfile) ObsidianGoldPalette.GoldLight else TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (isOwnerProfile) {
-                                FounderCrownVerifiedBadge(size = 18.dp)
-                            } else if (profile.isVipActive) {
-                                GlowingVipTickBadge(size = 18.dp)
-                            }
-                        }
-                        if (isOwnerProfile) {
-                            FounderTitlePill()
-                        } else if (isFollowedByFounder) {
-                            FollowedByFounderBadge()
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            val totalFloxersText = formatCompactCount(
-                                viewModel.totalFloxersFor(
-                                    user = profile,
-                                    realFloxersOverride = floxers.size
-                                )
-                            )
-                            ProfileStatColumn(
-                                countText = formatCompactCount(myPosts.size + myReels.size),
-                                label = "posts",
-                                testTag = "profile_posts_stat",
-                                onClick = {
-                                    selectedProfileTab = 0
+                            Box(
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clickable { showStoryCreator = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isOwnerProfile) {
+                                    FounderAnimatedGoldAvatarRing(avatarSize = 76.dp) {
+                                        UserAvatar(
+                                            photoUrl = profile.photoUrl,
+                                            displayName = profile.displayName,
+                                            size = 76.dp
+                                        )
+                                    }
+                                } else {
+                                    IridescentLiquidChromeAvatarRing(avatarSize = 76.dp) {
+                                        UserAvatar(
+                                            photoUrl = profile.photoUrl,
+                                            displayName = profile.displayName,
+                                            size = 76.dp
+                                        )
+                                    }
                                 }
-                            )
-                            ProfileStatColumn(
-                                countText = totalFloxersText,
-                                label = "floxers",
-                                testTag = "profile_floxers_button",
-                                onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWERS }
-                            )
-                            ProfileStatColumn(
-                                countText = formatCompactCount(floxing.size),
-                                label = "floxing",
-                                testTag = "profile_floxing_button",
-                                onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWING }
-                            )
-                        }
-                    }
-                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(IridescentChromePalette.ChromeLinearBrush)
+                                        .border(2.dp, IridescentChromePalette.ObsidianBgTop, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add story",
+                                        tint = Color(0xFF060811),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
 
-                // Bio + Copyable X Flox ID Chip
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (profile.bio.isNotBlank()) {
-                        Text(
-                            text = profile.bio,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(profile.shortCode))
-                                viewModel.postStatusMessage("Copied ${profile.shortCode}")
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .heightIn(min = 32.dp)
-                                .testTag("copy_id_button")
-                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = profile.displayName.ifBlank { "X Flox User" },
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 18.sp
+                                        ),
+                                        color = IridescentChromePalette.TextCrisp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isOwnerProfile) {
+                                        FounderCrownVerifiedBadge(size = 18.dp)
+                                    } else if (profile.isVipActive) {
+                                        GlowingVipTickBadge(size = 18.dp)
+                                    }
+                                }
+                                if (isOwnerProfile) {
+                                    FounderTitlePill()
+                                } else if (isFollowedByFounder) {
+                                    FollowedByFounderBadge()
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(profile.shortCode))
+                                            viewModel.postStatusMessage("Copied ${profile.shortCode}")
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xB80E1220),
+                                        border = BorderStroke(1.dp, IridescentChromePalette.ChromeSubtleBorderBrush),
+                                        modifier = Modifier
+                                            .heightIn(min = 32.dp)
+                                            .testTag("copy_id_button")
+                                    ) {
+                                        Text(
+                                            text = "ID: ${profile.shortCode}  •  ${com.arshfaris.xflox.model.tr("Copy")}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = IridescentChromePalette.ChromeCyan,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = prefs.accountType.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = IridescentChromePalette.ChromeMagenta
+                                    )
+                                }
+                            }
+                        }
+
+                        if (profile.bio.isNotBlank()) {
                             Text(
-                                text = "ID: ${profile.shortCode}  •  ${com.arshfaris.xflox.model.tr("Copy")}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = NeonCyan,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                text = profile.bio,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = IridescentChromePalette.TextSoft
                             )
                         }
-                        Text(
-                            text = prefs.accountType.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NeonOrange
-                        )
                     }
                 }
 
-                // Action Buttons Row: Edit Profile | Share Profile | Views (Eye) | Settings ->
+                // 3 Curved Organic Telemetry Pods connected by Liquid-Chrome Silk Wave (keeping floxers/floxing!)
+                val totalFloxersText = formatCompactCount(
+                    viewModel.totalFloxersFor(
+                        user = profile,
+                        realFloxersOverride = floxers.size
+                    )
+                )
+                IridescentLiquidWavePodRow(
+                    pods = listOf(
+                        OrganicTelemetryPodData(
+                            label = "POSTS",
+                            value = formatCompactCount(myPosts.size + myReels.size),
+                            accent = IridescentChromePalette.ChromeCyan,
+                            testTag = "profile_posts_stat",
+                            onClick = { selectedProfileTab = 0 }
+                        ),
+                        OrganicTelemetryPodData(
+                            label = "FLOXERS",
+                            value = totalFloxersText,
+                            accent = IridescentChromePalette.ChromeViolet,
+                            testTag = "profile_floxers_button",
+                            onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWERS }
+                        ),
+                        OrganicTelemetryPodData(
+                            label = "FLOXING",
+                            value = formatCompactCount(floxing.size),
+                            accent = IridescentChromePalette.ChromeMagenta,
+                            testTag = "profile_floxing_button",
+                            onClick = { connectionsSheetMode = ConnectionsSheetMode.FOLLOWING }
+                        )
+                    )
+                )
+
+                // Action Buttons Row: Edit Profile (Iridescent Chrome Pill) | Share Profile (Smoked Glass) | Views | Settings ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
+                    IridescentChromePillButton(
+                        text = com.arshfaris.xflox.model.tr("Edit profile"),
                         onClick = { showEditDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("edit_profile_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GlassBorderLight),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.08f)
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) {
-                        Text(com.arshfaris.xflox.model.tr("Edit profile"), color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
+                        modifier = Modifier.weight(1f),
+                        testTag = "edit_profile_button"
+                    )
 
-                    OutlinedButton(
+                    IridescentSmokedGlassPillButton(
+                        text = com.arshfaris.xflox.model.tr("Share profile"),
                         onClick = { shareProfileInvite() },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("share_profile_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GlassBorderLight),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.08f)
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) {
-                        Text(com.arshfaris.xflox.model.tr("Share profile"), color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
+                        modifier = Modifier.weight(1f),
+                        testTag = "share_profile_button"
+                    )
 
                     OutlinedButton(
                         onClick = { showProfileVisitorsDialog = true },

@@ -658,6 +658,8 @@ data class UserAppPreferences(
     val showLikeShareCounts: Boolean = true,
     val dataSaverEnabled: Boolean = false,
     val videoReelsQuality: String = "AUTO",
+    val reelsHighQualityOnWifi: Boolean = true,
+    val reelsPlaybackSpeed: Float = 1.0f,
     val allowDownloads: Boolean = true,
     val highContrastCaptions: Boolean = false,
     val languageLabel: String = "English (Auto-Translate)",
@@ -700,7 +702,7 @@ data class UserAppPreferences(
     val flatTableAutoHideEnabled: Boolean = true,
     val wristFlickPrivateRevealEnabled: Boolean = true,
     val ownerGhostModeEnabled: Boolean = false,
-    val ownerAdShieldMode: String = "TEST_ADS_ONLY",
+    val ownerAdShieldMode: String = "LIVE_ADS",
     val ownerCrownLayout: String = "DIAMOND_GOLD",
     val privateAccountEnabled: Boolean = true,
     val pushEmailSmsNotificationsEnabled: Boolean = true

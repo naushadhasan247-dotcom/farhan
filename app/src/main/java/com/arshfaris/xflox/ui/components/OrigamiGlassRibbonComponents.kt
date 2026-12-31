@@ -66,25 +66,26 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 internal object OrigamiObsidianPalette {
-    val BgTop = Color(0xFF101116)
-    val BgMid = Color(0xFF13121B)
-    val BgBottom = Color(0xFF0A0A0F)
+    val BgTop = Color(0xFF060811)
+    val BgMid = Color(0xFF0B0E1A)
+    val BgBottom = Color(0xFF05070E)
 
-    val GlassTop = Color(0xEC2B2D39)
-    val GlassMid = Color(0xEB1B1D26)
-    val GlassBottom = Color(0xF0111219)
+    val GlassTop = Color(0xEC181D31)
+    val GlassMid = Color(0xEB0E1222)
+    val GlassBottom = Color(0xF0080B14)
 
-    val WarmGoldLight = Color(0xFFFFE3A3)
-    val WarmGold = Color(0xFFE6BA67)
-    val WarmGoldDeep = Color(0xFF9F7131)
+    // Mapped to Electric Iridescent Chrome (Cyan -> Violet -> Magenta) for cohesive dark-obsidian styling
+    val WarmGoldLight = Color(0xFF9BF6FF)
+    val WarmGold = Color(0xFF00F5FF)
+    val WarmGoldDeep = Color(0xFF0EA5E9)
 
-    val VioletLight = Color(0xFFD8B4FE)
+    val VioletLight = Color(0xFFF0ABFC)
     val NeonViolet = Color(0xFFA855F7)
-    val DeepViolet = Color(0xFF5B21B6)
+    val DeepViolet = Color(0xFFD946EF)
 
-    val TextWhite = Color(0xFFF6F7FB)
-    val TextSilver = Color(0xFFB3B6C6)
-    val TextMuted = Color(0xFF8C8FA1)
+    val TextWhite = Color(0xFFF8FAFC)
+    val TextSilver = Color(0xFFB4BCD0)
+    val TextMuted = Color(0xFF838CA5)
 }
 
 internal enum class OrigamiRibbonSide {
@@ -115,33 +116,33 @@ internal fun OrigamiObsidianBackdrop(modifier: Modifier = Modifier) {
             )
         )
 
-        // Subtle warm-gold top-left origami plane glow
+        // Subtle electric cyan top-left volumetric glow
         drawCircle(
             brush = Brush.radialGradient(
-                0.0f to OrigamiObsidianPalette.WarmGold.copy(alpha = 0.08f),
+                0.0f to OrigamiObsidianPalette.WarmGold.copy(alpha = 0.11f),
                 0.55f to OrigamiObsidianPalette.WarmGoldDeep.copy(alpha = 0.03f),
                 1.0f to Color.Transparent,
                 center = Offset(w * 0.14f, h * 0.16f),
-                radius = w * 0.65f
+                radius = w * 0.68f
             ),
             center = Offset(w * 0.14f, h * 0.16f),
-            radius = w * 0.65f
+            radius = w * 0.68f
         )
 
-        // Subtle deep-violet right plane glow
+        // Subtle luminous magenta-violet right volumetric glow
         drawCircle(
             brush = Brush.radialGradient(
-                0.0f to OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.09f),
-                0.6f to OrigamiObsidianPalette.DeepViolet.copy(alpha = 0.04f),
+                0.0f to OrigamiObsidianPalette.DeepViolet.copy(alpha = 0.12f),
+                0.55f to OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.04f),
                 1.0f to Color.Transparent,
                 center = Offset(w * 0.88f, h * 0.42f),
-                radius = w * 0.72f
+                radius = w * 0.74f
             ),
             center = Offset(w * 0.88f, h * 0.42f),
-            radius = w * 0.72f
+            radius = w * 0.74f
         )
 
-        // Subtle deep background origami wave sweep behind the ribbon cascade
+        // Subtle liquid chrome silk wave ribbon sweeps behind the card cascade
         val bgRibbon1 = Path().apply {
             moveTo(0f, h * 0.34f)
             cubicTo(w * 0.36f, h * 0.30f, w * 0.62f, h * 0.42f, w, h * 0.37f)
@@ -153,9 +154,9 @@ internal fun OrigamiObsidianBackdrop(modifier: Modifier = Modifier) {
             path = bgRibbon1,
             brush = Brush.linearGradient(
                 listOf(
-                    Color(0xFF1A1B24).copy(alpha = 0.45f),
-                    Color(0xFF232030).copy(alpha = 0.32f),
-                    Color(0xFF12131A).copy(alpha = 0.50f)
+                    Color(0xFF0E1729).copy(alpha = 0.46f),
+                    Color(0xFF1E1432).copy(alpha = 0.36f),
+                    Color(0xFF0B0E18).copy(alpha = 0.52f)
                 )
             )
         )
@@ -171,9 +172,9 @@ internal fun OrigamiObsidianBackdrop(modifier: Modifier = Modifier) {
             path = bgRibbon2,
             brush = Brush.linearGradient(
                 listOf(
-                    Color(0xFF1C1B26).copy(alpha = 0.42f),
-                    Color(0xFF262332).copy(alpha = 0.30f),
-                    Color(0xFF111218).copy(alpha = 0.46f)
+                    Color(0xFF12182C).copy(alpha = 0.44f),
+                    Color(0xFF231336).copy(alpha = 0.34f),
+                    Color(0xFF090C16).copy(alpha = 0.48f)
                 )
             )
         )
@@ -241,10 +242,10 @@ internal fun OrigamiFoldedHeroPolygonCard(
             drawPath(
                 path = heroShell,
                 brush = Brush.linearGradient(
-                    0.0f to Color(0xFF2E313E),
-                    0.42f to Color(0xFF1D1F29),
-                    0.82f to Color(0xFF252035),
-                    1.0f to Color(0xFF14151D)
+                    0.0f to Color(0xFF17223B),
+                    0.42f to Color(0xFF0E1324),
+                    0.82f to Color(0xFF1E1334),
+                    1.0f to Color(0xFF090C16)
                 )
             )
 
@@ -353,19 +354,19 @@ internal fun OrigamiFoldedHeroPolygonCard(
             drawPath(
                 path = leftWing,
                 brush = Brush.verticalGradient(
-                    listOf(Color(0xF2282A36), Color(0xF5161821))
+                    listOf(Color(0xF2141E33), Color(0xF50A0E1A))
                 )
             )
             drawPath(
                 path = leftWing,
                 brush = Brush.horizontalGradient(
                     listOf(
-                        OrigamiObsidianPalette.WarmGold.copy(alpha = 0.72f),
-                        Color.White.copy(alpha = 0.20f),
-                        OrigamiObsidianPalette.WarmGold.copy(alpha = 0.45f)
+                        OrigamiObsidianPalette.WarmGold.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = 0.30f),
+                        OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.65f)
                     )
                 ),
-                style = Stroke(width = 1.1.dp.toPx(), join = StrokeJoin.Round)
+                style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round)
             )
 
             // Bottom-right stepped folded ribbon wing ("ACTIVITY STATUS")
@@ -382,19 +383,19 @@ internal fun OrigamiFoldedHeroPolygonCard(
             drawPath(
                 path = rightWing,
                 brush = Brush.verticalGradient(
-                    listOf(Color(0xF42A273B), Color(0xF615141F))
+                    listOf(Color(0xF41E1638), Color(0xF60A0B18))
                 )
             )
             drawPath(
                 path = rightWing,
                 brush = Brush.horizontalGradient(
                     listOf(
-                        OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.52f),
-                        Color.White.copy(alpha = 0.20f),
-                        OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.85f)
+                        OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.68f),
+                        Color.White.copy(alpha = 0.28f),
+                        OrigamiObsidianPalette.DeepViolet.copy(alpha = 0.92f)
                     )
                 ),
-                style = Stroke(width = 1.15.dp.toPx(), join = StrokeJoin.Round)
+                style = Stroke(width = 1.3.dp.toPx(), join = StrokeJoin.Round)
             )
         }
 
@@ -665,29 +666,29 @@ private fun DrawScope.drawOrigamiRibbonShell(
         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
     )
 
-    // Metallic gold-to-violet edge bevel
+    // Luminous iridescent cyan-violet-magenta chrome edge bevel
     drawPath(
         path = bodyPath,
         brush = Brush.linearGradient(
             colors = if (isLeft) {
                 listOf(
-                    OrigamiObsidianPalette.WarmGoldLight.copy(alpha = 0.62f),
-                    Color.White.copy(alpha = 0.22f),
-                    accentEdge.copy(alpha = 0.45f),
-                    OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.35f)
+                    OrigamiObsidianPalette.WarmGold.copy(alpha = 0.88f),
+                    Color.White.copy(alpha = 0.32f),
+                    accentEdge.copy(alpha = 0.65f),
+                    OrigamiObsidianPalette.DeepViolet.copy(alpha = 0.78f)
                 )
             } else {
                 listOf(
-                    OrigamiObsidianPalette.WarmGoldLight.copy(alpha = 0.72f),
-                    Color.White.copy(alpha = 0.24f),
-                    accentEdge.copy(alpha = 0.55f),
-                    OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.45f)
+                    OrigamiObsidianPalette.WarmGold.copy(alpha = 0.82f),
+                    Color.White.copy(alpha = 0.32f),
+                    OrigamiObsidianPalette.NeonViolet.copy(alpha = 0.76f),
+                    OrigamiObsidianPalette.DeepViolet.copy(alpha = 0.90f)
                 )
             },
             start = if (isLeft) Offset(0f, 0f) else Offset(0f, h * 0.2f),
             end = Offset(w, h)
         ),
-        style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 }
 
@@ -835,17 +836,19 @@ internal fun OrigamiGoldRingAvatar(
             }
             .clip(CircleShape)
             .background(
-                Brush.linearGradient(
+                Brush.sweepGradient(
                     listOf(
-                        OrigamiObsidianPalette.WarmGoldLight,
                         OrigamiObsidianPalette.WarmGold,
-                        OrigamiObsidianPalette.WarmGoldDeep
+                        OrigamiObsidianPalette.WarmGoldLight,
+                        OrigamiObsidianPalette.NeonViolet,
+                        OrigamiObsidianPalette.DeepViolet,
+                        OrigamiObsidianPalette.WarmGold
                     )
                 )
             )
-            .padding(2.6.dp)
+            .padding(2.8.dp)
             .clip(CircleShape)
-            .background(Color(0xFF14151D)),
+            .background(Color(0xFF060811)),
         contentAlignment = Alignment.Center
     ) {
         UserAvatar(
@@ -879,9 +882,9 @@ internal fun OrigamiGoldenVerifiedBadge(size: Dp = 20.dp) {
                 path = seal,
                 brush = Brush.linearGradient(
                     listOf(
-                        OrigamiObsidianPalette.WarmGoldLight,
-                        OrigamiObsidianPalette.WarmGold,
-                        OrigamiObsidianPalette.WarmGoldDeep
+                        IridescentChromePalette.ChromeCyan,
+                        IridescentChromePalette.ChromeViolet,
+                        IridescentChromePalette.ChromeMagenta
                     )
                 )
             )
@@ -889,7 +892,7 @@ internal fun OrigamiGoldenVerifiedBadge(size: Dp = 20.dp) {
         Icon(
             imageVector = Icons.Rounded.Check,
             contentDescription = "Verified",
-            tint = Color(0xFF1A1200),
+            tint = Color.White,
             modifier = Modifier.size(size * 0.56f)
         )
     }
@@ -957,7 +960,7 @@ internal fun OrigamiGlowingWaveBellGraphic(modifier: Modifier = Modifier) {
             Icon(
                 imageVector = Icons.Rounded.Notifications,
                 contentDescription = null,
-                tint = OrigamiObsidianPalette.WarmGoldLight,
+                tint = IridescentChromePalette.WarmGold,
                 modifier = Modifier.size(20.dp)
             )
         }

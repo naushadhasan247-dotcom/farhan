@@ -118,6 +118,7 @@ android {
     val agoraAppId = readSecret("AGORA_APP_ID")
     val zegoAppId = readSecret("ZEGO_APP_ID")
     val zegoAppSign = readSecret("ZEGO_APP_SIGN")
+    val customServerUrl = readSecret("CUSTOM_SERVER_URL").trimEnd('/')
     buildConfigField("String", "ADMOB_BANNER_ID", "\"${escapeBuildConfigString(admobBannerId)}\"")
     buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"${escapeBuildConfigString(admobInterstitialId)}\"")
     buildConfigField("String", "ADMOB_REWARDED_ID", "\"${escapeBuildConfigString(admobRewardedId)}\"")
@@ -128,6 +129,7 @@ android {
     buildConfigField("String", "ADMIN_EMAILS", "\"${escapeBuildConfigString(adminEmails)}\"")
     buildConfigField("String", "ZEGO_APP_ID", "\"${escapeBuildConfigString(zegoAppId)}\"")
     buildConfigField("String", "ZEGO_APP_SIGN", "\"${escapeBuildConfigString(zegoAppSign)}\"")
+    buildConfigField("String", "CUSTOM_SERVER_URL", "\"${escapeBuildConfigString(customServerUrl)}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -211,6 +213,7 @@ secrets {
   ignoreList.add("ADMIN_EMAILS")
   ignoreList.add("ZEGO_APP_ID")
   ignoreList.add("ZEGO_APP_SIGN")
+  ignoreList.add("CUSTOM_SERVER_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

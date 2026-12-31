@@ -162,6 +162,7 @@ import com.arshfaris.xflox.ui.components.ReelsGoldSeekBar
 import com.arshfaris.xflox.ui.components.ReelsHandsFreeController
 import com.arshfaris.xflox.ui.components.ReelsLiquidGoldTopBar
 import com.arshfaris.xflox.ui.components.ReelsMicroArcCluster
+import com.arshfaris.xflox.ui.components.ReelsQualityPlaybackSheet
 import com.arshfaris.xflox.ui.components.Speed2xHudBadge
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.WhatsAppExportProgressPill
@@ -226,6 +227,7 @@ fun ReelsScreen(
     var commentsTargetReel by remember { mutableStateOf<ReelItem?>(null) }
     var shareTargetReel by remember { mutableStateOf<ReelItem?>(null) }
     var showUploadChoiceDialog by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
     var pendingGalleryVideoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingGalleryCaption by remember { mutableStateOf("") }
     var pendingGalleryFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
@@ -601,6 +603,8 @@ fun ReelsScreen(
                     showLikeCount = prefs.showLikeShareCounts,
                     dataSaverEnabled = dataSaverActive,
                     videoReelsQuality = prefs.videoReelsQuality,
+                    reelsHighQualityOnWifi = prefs.reelsHighQualityOnWifi,
+                    reelsPlaybackSpeed = prefs.reelsPlaybackSpeed,
                     streamingProfile = streamingProfile,
                     deviceProfile = deviceProfile,
                     followStatus = followStatus,
@@ -701,7 +705,8 @@ fun ReelsScreen(
                 selectedTab = activeFeedTab,
                 onSelectTab = { activeFeedTab = it },
                 onBackHome = onBackHome,
-                onOpenCreate = { showUploadChoiceDialog = true }
+                onOpenCreate = { showUploadChoiceDialog = true },
+                onOpenQualitySettings = { showQualitySheet = true }
             )
         }
 
@@ -899,6 +904,24 @@ fun ReelsScreen(
                     Text("Close", color = TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showQualitySheet && !isInPipMode) {
+        ReelsQualityPlaybackSheet(
+            selectedQuality = prefs.videoReelsQuality,
+            highQualityOnWifi = prefs.reelsHighQualityOnWifi,
+            playbackSpeed = prefs.reelsPlaybackSpeed,
+            onSelectQuality = { qualityKey ->
+                viewModel.setVideoReelsQuality(qualityKey)
+            },
+            onToggleHighQualityOnWifi = { enabled ->
+                viewModel.setReelsHighQualityOnWifi(enabled)
+            },
+            onSelectPlaybackSpeed = { speed ->
+                viewModel.setReelsPlaybackSpeed(speed)
+            },
+            onDismiss = { showQualitySheet = false }
         )
     }
 
@@ -1261,6 +1284,8 @@ private fun ReelVideoPage(
     showLikeCount: Boolean,
     dataSaverEnabled: Boolean,
     videoReelsQuality: String = "AUTO",
+    reelsHighQualityOnWifi: Boolean = true,
+    reelsPlaybackSpeed: Float = 1.0f,
     streamingProfile: StreamingProfile,
     deviceProfile: DevicePerformanceProfile,
     followStatus: FollowStatus,
@@ -1354,14 +1379,19 @@ private fun ReelVideoPage(
                 }
             }
 
-            LaunchedEffect(pooledVideo, streamingProfile, dataSaverEnabled, videoReelsQuality) {
+            LaunchedEffect(pooledVideo, streamingProfile, dataSaverEnabled, videoReelsQuality, reelsHighQualityOnWifi) {
+                val isOnWifi = streamingProfile.tier == com.arshfaris.xflox.sync.NetworkGenerationTier.WIFI
                 val qualityHeight = when (videoReelsQuality.uppercase()) {
-                    "DATA_SAVER_480P" -> 480
-                    "HIGH_1080P" -> 1080
-                    else -> 0
+                    "1080P", "HIGH_1080P" -> 1080
+                    "720P" -> 720
+                    "480P", "DATA_SAVER_480P" -> 480
+                    "360P" -> 360
+                    "240P" -> 240
+                    "144P" -> 144
+                    else -> if (reelsHighQualityOnWifi && isOnWifi) 1080 else 0
                 }
-                val forceManualSaver = videoReelsQuality.equals("DATA_SAVER_480P", ignoreCase = true) ||
-                    (videoReelsQuality.equals("AUTO", ignoreCase = true) && dataSaverEnabled)
+                val forceManualSaver = videoReelsQuality.uppercase() in setOf("144P", "240P", "360P") ||
+                    (videoReelsQuality.equals("AUTO", ignoreCase = true) && dataSaverEnabled && !(reelsHighQualityOnWifi && isOnWifi))
                 pooledVideo.applyStreamingProfile(
                     profile = streamingProfile,
                     manualDataSaver = forceManualSaver,
@@ -1403,9 +1433,9 @@ private fun ReelVideoPage(
                 pooledAudio?.player?.volume = if (isMuted) 0f else 1f
             }
 
-            // Long-press 2x speed control
-            LaunchedEffect(pooledVideo, pooledAudio, isFastForward2x) {
-                val speed = if (isFastForward2x) 2.0f else 1.0f
+            // Dynamic playback speed control + long-press 2x boost
+            LaunchedEffect(pooledVideo, pooledAudio, isFastForward2x, reelsPlaybackSpeed) {
+                val speed = if (isFastForward2x) 2.0f else reelsPlaybackSpeed.coerceIn(0.5f, 2.0f)
                 pooledVideo.player.playbackParameters = PlaybackParameters(speed)
                 pooledAudio?.player?.playbackParameters = PlaybackParameters(speed)
             }

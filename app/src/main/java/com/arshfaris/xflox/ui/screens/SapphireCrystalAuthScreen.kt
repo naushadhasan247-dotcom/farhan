@@ -132,6 +132,7 @@ internal fun SapphireCrystalAuthView(
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
     onPasswordlessOtpClick: () -> Unit = {},
+    onMobileOtpClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
     errorMessage: String? = null,
@@ -854,6 +855,40 @@ internal fun SapphireCrystalAuthView(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0x660B1E2E),
+                                            Color(0x8815293E),
+                                            Color(0x660B1E2E)
+                                        )
+                                    )
+                                )
+                                .clickable(enabled = !isLoading) { onMobileOtpClick() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("mobile_otp_login_button")
+                        ) {
+                            Text(
+                                text = "Mobile Number OTP (+91 / Global)",
+                                style = TextStyle(
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    letterSpacing = 0.3.sp,
+                                    color = NeonCyan
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

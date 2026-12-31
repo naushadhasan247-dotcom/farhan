@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,15 +63,19 @@ import com.arshfaris.xflox.ui.theme.NeonMagenta
 fun CameraProFxRail(
     twinActive: Boolean,
     greenScreenActive: Boolean,
+    timerSeconds: Int = 0,
+    captureSpeed: Float = 1f,
     onToggleTwin: () -> Unit,
     onToggleGreenScreen: () -> Unit,
     onOpenBeatSync: () -> Unit = {},
+    onCycleTimer: () -> Unit = {},
+    onCycleSpeed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(
             onClick = onToggleTwin,
@@ -159,6 +165,78 @@ fun CameraProFxRail(
                 )
                 Text(
                     text = "Beat",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+
+        val timerActive = timerSeconds > 0
+        Surface(
+            onClick = onCycleTimer,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("camera_timer_toggle"),
+            shape = CircleShape,
+            color = if (timerActive) NeonCyan.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.58f),
+            border = BorderStroke(
+                1.dp,
+                if (timerActive) Color.White else NeonCyan.copy(alpha = 0.65f)
+            )
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = "Cycle capture timer",
+                    tint = if (timerActive) Color.Black else Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (timerActive) "${timerSeconds}s" else "Timer",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (timerActive) Color.Black else Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+
+        val speedActive = captureSpeed != 1f
+        val speedLabel = when {
+            captureSpeed < 0.75f -> "0.5x"
+            captureSpeed > 1.75f -> "2x"
+            captureSpeed > 1.25f -> "1.5x"
+            else -> "1x"
+        }
+        Surface(
+            onClick = onCycleSpeed,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("camera_speed_toggle"),
+            shape = CircleShape,
+            color = if (speedActive) NeonMagenta.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.58f),
+            border = BorderStroke(
+                1.dp,
+                if (speedActive) Color.White else NeonMagenta.copy(alpha = 0.65f)
+            )
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Speed,
+                    contentDescription = "Cycle video speed",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (speedActive) speedLabel else "Speed",
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,

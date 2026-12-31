@@ -1503,6 +1503,8 @@ class SupabaseAuthService {
                 msg.contains("over_email_send_rate_limit", ignoreCase = true) ->
                 "Too many email requests. Please wait a minute and try again."
             msg.contains("Unable to resolve host", ignoreCase = true) ||
+                msg.contains("UnknownHostException", ignoreCase = true) ||
+                msg.contains("No address associated", ignoreCase = true) ||
                 msg.contains("Failed to connect", ignoreCase = true) ->
                 "No internet connection. Please check your network and try again."
             msg.contains("token has expired", ignoreCase = true) ||

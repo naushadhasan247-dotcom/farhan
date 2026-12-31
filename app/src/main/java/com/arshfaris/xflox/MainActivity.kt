@@ -1111,9 +1111,15 @@ private fun AuthenticatedXfloxShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
-        val msg = statusMessage
+        val msg = statusMessage?.trim()
         if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+            val isRawHostError = msg.contains("Unable to resolve host", ignoreCase = true) ||
+                msg.contains("UnknownHostException", ignoreCase = true) ||
+                msg.contains("supabase.co", ignoreCase = true) ||
+                msg.contains("No address associated with hostname", ignoreCase = true)
+            if (!isRawHostError) {
+                snackbarHostState.showSnackbar(msg)
+            }
             viewModel.clearStatusMessage()
         }
     }

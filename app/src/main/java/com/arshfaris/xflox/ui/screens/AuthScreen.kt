@@ -125,6 +125,8 @@ fun AuthScreen(
 
     // Create Account dialog state (sends 6-digit Email OTP)
     var showCreateAccountDialog by remember { mutableStateOf(false) }
+    var showMobileOtpDialog by remember { mutableStateOf(false) }
+    var mobileOtpResetMode by remember { mutableStateOf(false) }
     var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
     var signUpEmailInput by remember { mutableStateOf("") }
@@ -427,6 +429,12 @@ fun AuthScreen(
             infoMessage = null
             passwordlessEmailError = null
             showPasswordlessEmailDialog = true
+        },
+        onMobileOtpClick = {
+            errorMessage = null
+            infoMessage = null
+            mobileOtpResetMode = false
+            showMobileOtpDialog = true
         },
         onBiometricClick = {
             val activity = context as? FragmentActivity
@@ -1179,13 +1187,57 @@ fun AuthScreen(
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !isSendingReset,
-                    onClick = { showForgotDialog = false }
-                ) {
-                    Text("Close", color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        enabled = !isSendingReset,
+                        onClick = {
+                            showForgotDialog = false
+                            mobileOtpResetMode = true
+                            showMobileOtpDialog = true
+                        },
+                        modifier = Modifier.testTag("forgot_password_mobile_button")
+                    ) {
+                        Text("Use Mobile (+91)", color = NeonCyan)
+                    }
+                    TextButton(
+                        enabled = !isSendingReset,
+                        onClick = { showForgotDialog = false }
+                    ) {
+                        Text("Close", color = TextSecondary)
+                    }
                 }
             }
+        )
+    }
+
+    if (showMobileOtpDialog) {
+        MobileOtpAuthDialog(
+            initialResetMode = mobileOtpResetMode,
+            onAuthenticated = { user ->
+                showMobileOtpDialog = false
+                val session = SupabaseSession(
+                    userId = user.userId,
+                    email = user.email,
+                    fullName = user.fullName.ifBlank { user.username },
+                    username = user.username,
+                    accessToken = user.token,
+                    avatarUrl = user.avatarUrl,
+                    emailConfirmed = true,
+                    provider = "mobile_otp",
+                    faceVerified = true,
+                    hasExplicitUsername = user.username.isNotBlank()
+                )
+                scope.launch {
+                    runCatching { sessionStore.saveSession(session) }
+                }
+                onSupabaseAuthSuccess(session)
+            },
+            onPasswordResetSuccess = { msg ->
+                showMobileOtpDialog = false
+                errorMessage = null
+                infoMessage = msg
+            },
+            onDismiss = { showMobileOtpDialog = false }
         )
     }
 
@@ -1468,6 +1520,7 @@ fun XfloxAuthScreen(
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
     onPasswordlessOtpClick: () -> Unit = {},
+    onMobileOtpClick: () -> Unit = {},
     onBiometricClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
@@ -1482,6 +1535,7 @@ fun XfloxAuthScreen(
         onCreateAccountClick = onCreateAccountClick,
         onForgotPasswordClick = onForgotPasswordClick,
         onPasswordlessOtpClick = onPasswordlessOtpClick,
+        onMobileOtpClick = onMobileOtpClick,
         isLoading = isLoading,
         isBiometricScanning = isBiometricScanning,
         errorMessage = errorMessage,

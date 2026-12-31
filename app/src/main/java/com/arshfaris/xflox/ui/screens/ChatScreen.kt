@@ -289,7 +289,7 @@ fun ChatScreen(
     val floxing by viewModel.floxing.collectAsStateWithLifecycle()
     val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
     val blockedByPeer by viewModel.blockedByActivePeer.collectAsStateWithLifecycle()
-    val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
+    val rawMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
     val mySettings by viewModel.myActiveChatSettings.collectAsStateWithLifecycle()
     val peerSettings by viewModel.peerActiveChatSettings.collectAsStateWithLifecycle()
     val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
@@ -310,6 +310,8 @@ fun ChatScreen(
 
     val isSelfChat = peerUid.isNotBlank() && peerUid == viewModel.currentUserId
     val isThisChatLocked = !isSelfChat && peerUid in vaultState.lockedPeerUids
+    val isStealthHidden = isThisChatLocked && !isVaultUnlocked
+    val messages = if (isStealthHidden) emptyList() else rawMessages
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
     val typingPeers by viewModel.typingPeers.collectAsStateWithLifecycle()
@@ -325,11 +327,16 @@ fun ChatScreen(
     val isPeerFounder = isFounderAdminProfile(peer)
     val isCurrentUserFounder = isFounderAdminProfile(currentUserProfile)
 
-    LaunchedEffect(peerUid, messages.size) {
-        viewModel.markChatReadIfAllowed(peerUid)
+    LaunchedEffect(peerUid, messages.size, isStealthHidden) {
+        if (!isStealthHidden) {
+            viewModel.markChatReadIfAllowed(peerUid)
+        }
     }
 
     var showVaultSetupForChat by remember { mutableStateOf(false) }
+    var showStealthPinDialog by remember { mutableStateOf(false) }
+    var stealthPinInput by remember { mutableStateOf("") }
+    var stealthPinError by remember { mutableStateOf<String?>(null) }
     var previewCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
     var activeMediaViewer by remember { mutableStateOf<MediaViewerPayload?>(null) }
     var viewingPeerStory by remember { mutableStateOf<com.arshfaris.xflox.model.StoryItem?>(null) }
@@ -382,16 +389,29 @@ fun ChatScreen(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    if (isThisChatLocked && !isVaultUnlocked) {
-        ChatVaultLockScreen(
-            title = "Unlock ${peer.displayName}",
-            subtitle = "Protected by X Flox Security Vault",
-            targetPeerUid = peerUid,
-            viewModel = viewModel,
-            onUnlocked = {},
-            onBack = onBack
-        )
-        return
+    val triggerStealthOwnerUnlock: () -> Unit = {
+        val hostActivity = activity as? androidx.fragment.app.FragmentActivity
+        if (hostActivity != null && com.arshfaris.xflox.security.VaultBiometricHelper.canAuthenticateOwner(context)) {
+            com.arshfaris.xflox.security.VaultBiometricHelper.authenticateOwner(
+                activity = hostActivity,
+                title = "Verify Owner",
+                subtitle = "Confirm identity to unlock this chat",
+                onAuthenticated = { viewModel.unlockVaultFromStealthOwnerCheck() },
+                onFailureOrError = {
+                    if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+                        stealthPinInput = ""
+                        stealthPinError = null
+                        showStealthPinDialog = true
+                    }
+                }
+            )
+        } else if (vaultState.isConfigured && vaultState.pinHash.isNotBlank()) {
+            stealthPinInput = ""
+            stealthPinError = null
+            showStealthPinDialog = true
+        } else {
+            viewModel.unlockVaultFromStealthOwnerCheck()
+        }
     }
 
     // While inside a Private Chat with stealth mode active, auto-hide & return immediately
@@ -1004,7 +1024,9 @@ fun ChatScreen(
                             .size(48.dp)
                             .clip(CircleShape)
                             .clickable {
-                                if (peerActiveStory != null) {
+                                if (isStealthHidden) {
+                                    triggerStealthOwnerUnlock()
+                                } else if (peerActiveStory != null) {
                                     viewingPeerStory = peerActiveStory
                                 } else {
                                     showPeerProfileDialog = true
@@ -1090,7 +1112,13 @@ fun ChatScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { showPeerProfileDialog = true }
+                            .clickable {
+                                if (isStealthHidden) {
+                                    triggerStealthOwnerUnlock()
+                                } else {
+                                    showPeerProfileDialog = true
+                                }
+                            }
                             .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                             .testTag("chat_header_profile_button")
                     ) {
@@ -1131,6 +1159,7 @@ fun ChatScreen(
                             if (callsLocked) add("Calls Locked")
                         }
                         val subtitleText = when {
+                            isStealthHidden -> livePresenceText
                             isPeerTyping && isPeerFounder -> "Xflox Founder is typing..."
                             isPeerTyping -> "typing..."
                             activeBadges.isNotEmpty() && livePresenceText.isNotBlank() ->
@@ -1424,21 +1453,21 @@ fun ChatScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (isThisChatLocked) "Unhide Chat (Remove from Hidden)" else "Hide Chat",
-                                        color = if (isThisChatLocked) NeonMint else NeonCyan
+                                        text = if (isThisChatLocked && !isStealthHidden) "Unhide Chat (Remove from Hidden)" else "Hide Chat (Stealth Mode)",
+                                        color = if (isThisChatLocked && !isStealthHidden) NeonMint else NeonCyan
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isThisChatLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                        imageVector = if (isThisChatLocked && !isStealthHidden) Icons.Rounded.LockOpen else Icons.Rounded.VisibilityOff,
                                         null,
-                                        tint = if (isThisChatLocked) NeonMint else NeonCyan
+                                        tint = if (isThisChatLocked && !isStealthHidden) NeonMint else NeonCyan
                                     )
                                 },
                                 modifier = Modifier.testTag("chat_menu_lock_chat"),
                                 onClick = {
                                     menuExpanded = false
-                                    if (isThisChatLocked) {
+                                    if (isThisChatLocked && !isStealthHidden) {
                                         viewModel.setChatLocked(peerUid, false)
                                     } else {
                                         viewModel.setChatLocked(peerUid, true)
@@ -1701,7 +1730,8 @@ fun ChatScreen(
                                 )
                             }
                             Text(
-                                text = if (isSelfChat) "Send messages, voice notes, photos, or tap the call icons above."
+                                text = if (isStealthHidden) "No messages yet"
+                                else if (isSelfChat) "Send messages, voice notes, photos, or tap the call icons above."
                                 else if (isMutualUnlocked) "No messages yet. Say hello!"
                                 else "Chat unlocks once both users follow each other.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -2562,6 +2592,71 @@ fun ChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showStealthPinDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showStealthPinDialog = false
+                stealthPinInput = ""
+                stealthPinError = null
+            },
+            containerColor = GlassSurfaceElevated,
+            title = { Text("Enter PIN", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = stealthPinInput,
+                        onValueChange = {
+                            stealthPinInput = it.filter { ch -> ch.isDigit() }.take(8)
+                            stealthPinError = null
+                        },
+                        singleLine = true,
+                        placeholder = { Text("Vault PIN", color = TextSecondary) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stealth_pin_input")
+                    )
+                    if (!stealthPinError.isNullOrBlank()) {
+                        Text(
+                            text = stealthPinError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeonDanger
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            val outcome = viewModel.attemptPinUnlock(stealthPinInput)
+                            if (outcome.success && !outcome.isDecoy) {
+                                showStealthPinDialog = false
+                                stealthPinInput = ""
+                                stealthPinError = null
+                            } else {
+                                stealthPinError = "Incorrect PIN"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("stealth_pin_confirm_button")
+                ) {
+                    Text("Unlock", color = NeonCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showStealthPinDialog = false
+                        stealthPinInput = ""
+                        stealthPinError = null
+                    }
+                ) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

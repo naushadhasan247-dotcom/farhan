@@ -319,6 +319,60 @@ fun ForceUpdateGateScreen(
                             modifier = Modifier.testTag("force_update_title")
                         )
 
+                        when (val s = downloadState) {
+                            is ApkDownloadState.Downloading -> {
+                                val pct = (s.progress * 100f).toInt().coerceIn(0, 100)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    LinearProgressIndicator(
+                                        progress = { s.progress.coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp)),
+                                        color = NeonCyan,
+                                        trackColor = Color.White.copy(alpha = 0.14f)
+                                    )
+                                    Text(
+                                        text = if (s.totalBytes > 0L) {
+                                            "Downloading $pct% (${formatMegabytes(s.downloadedBytes)} / ${formatMegabytes(s.totalBytes)})"
+                                        } else {
+                                            "Downloading $pct%"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NeonCyan
+                                    )
+                                }
+                            }
+                            is ApkDownloadState.ReadyToInstall -> {
+                                Text(
+                                    text = "Ready to install",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonCyan
+                                )
+                            }
+                            is ApkDownloadState.NeedsInstallPermission -> {
+                                Text(
+                                    text = "Allow install permission to finish",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonMagenta,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            is ApkDownloadState.Error -> {
+                                Text(
+                                    text = "Update download failed. Tap Update to retry.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonMagenta,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            ApkDownloadState.Idle -> Unit
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)

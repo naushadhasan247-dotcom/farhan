@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.CrueltyFree
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -169,6 +170,23 @@ fun InstagramFilterAtmosphereOverlay(
                         colors = listOf(
                             smoothBloomColor.copy(alpha = smoothBloomAlpha),
                             smoothBloomColor.copy(alpha = smoothBloomAlpha * 0.35f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+    }
+    // Live skin-smoothing radiant keylight glow for Beauty & Glow presets
+    if (filter.isSoftSkin && alphaScale > 0.04f) {
+        val skinGlowAlpha = (0.14f * alphaScale).coerceIn(0f, 0.18f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFFBF7).copy(alpha = skinGlowAlpha),
+                            filter.glowAccent.copy(alpha = skinGlowAlpha * 0.32f),
                             Color.Transparent
                         )
                     )
@@ -363,7 +381,7 @@ fun LiveArFaceOverlayCanvas(
     centerCropMatch: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    if (arFilter == ArFaceFilter.NONE || faces.isEmpty()) return
+    if (arFilter == ArFaceFilter.NONE) return
 
     val infiniteTransition = rememberInfiniteTransition(label = "arFaceAnim")
     val animPhase by infiniteTransition.animateFloat(
@@ -736,6 +754,7 @@ fun ArLensCarouselRow(
                 ArFaceFilter.GLOWING_EYES -> Icons.Rounded.RemoveRedEye
                 ArFaceFilter.PARTICLE_AURA -> Icons.Rounded.BlurOn
                 ArFaceFilter.GOLD_BEAUTY_24K -> Icons.Rounded.AutoAwesome
+                ArFaceFilter.GLITCH_MATRIX -> Icons.Rounded.QrCodeScanner
             }
             Column(
                 modifier = Modifier

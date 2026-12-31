@@ -233,6 +233,8 @@ class XfloxViewModel(
         appContext?.let { com.arshfaris.xflox.data.LocalOfflineCacheStore(it) }
     private val _optimisticMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     private val _cachedOfflineMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    private val _localDeletedMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _localClearedChatTimestamps = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     private val _xaiMessages = MutableStateFlow(
         listOf(
@@ -690,13 +692,25 @@ class XfloxViewModel(
                     val rtdbFlow = repository.observeMessages(chatId).catch { emit(emptyList()) }
                     val sbFlow = supabaseRealtime?.observeMessages(chatId)?.catch { emit(emptyList()) }
                         ?: flowOf(emptyList())
+                    val persistedClearedFlow = preferencesStore.observeChatClearedAt(currentUserId, chatId)
+                        .catch { emit(0L) }
+                    val deletionFilterFlow = combine(
+                        deletedForMeMessageIds,
+                        _localDeletedMessageIds,
+                        persistedClearedFlow,
+                        _localClearedChatTimestamps
+                    ) { persistedDeleted, localDeleted, persistedClearedAt, localClearedMap ->
+                        val mergedDeleted = if (localDeleted.isEmpty()) persistedDeleted else persistedDeleted + localDeleted
+                        val localClearedAt = localClearedMap[chatId] ?: 0L
+                        mergedDeleted to maxOf(persistedClearedAt, localClearedAt)
+                    }
                     combine(
                         rtdbFlow,
                         sbFlow,
                         _cachedOfflineMessages,
                         _optimisticMessages,
-                        deletedForMeMessageIds
-                    ) { rtdbMsgs, sbMsgs, cachedMap, optimisticMap, deletedIds ->
+                        deletionFilterFlow
+                    ) { rtdbMsgs, sbMsgs, cachedMap, optimisticMap, (deletedIds, clearedAt) ->
                         val live = if (sbMsgs.isEmpty()) {
                             rtdbMsgs
                         } else if (supabaseRealtime?.isReady() == true) {
@@ -721,7 +735,9 @@ class XfloxViewModel(
                             }
                             merged.values.sortedBy { it.createdAt }
                         }
-                        if (deletedIds.isEmpty()) allMerged else allMerged.filterNot { it.id in deletedIds }
+                        allMerged.filter { msg ->
+                            msg.id !in deletedIds && (clearedAt <= 0L || msg.createdAt > clearedAt)
+                        }
                     }
                 }
             }
@@ -1787,6 +1803,14 @@ class XfloxViewModel(
         viewModelScope.launch { preferencesStore.setVideoReelsQuality(mode) }
     }
 
+    fun setReelsHighQualityOnWifi(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setReelsHighQualityOnWifi(enabled) }
+    }
+
+    fun setReelsPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { preferencesStore.setReelsPlaybackSpeed(speed) }
+    }
+
     fun setAllowDownloads(allowed: Boolean) {
         viewModelScope.launch { preferencesStore.setAllowDownloads(allowed) }
     }
@@ -2130,9 +2154,9 @@ class XfloxViewModel(
         viewModelScope.launch {
             preferencesStore.setOwnerAdShieldMode(mode.storageKey)
             _statusMessage.value = if (mode == com.arshfaris.xflox.ads.OwnerAdShieldMode.ADS_OFF) {
-                "Owner Ad Shield: ALL ADS OFF"
+                "Owner Ad Shield: ADS OFF (protected)"
             } else {
-                "Owner Ad Shield: Google TEST ADS ONLY"
+                "Owner Ad Shield: Real production AdMob enabled"
             }
         }
     }
@@ -2748,23 +2772,53 @@ class XfloxViewModel(
     }
 
     fun deleteMessageForMe(msgId: String) {
-        if (msgId.isBlank()) return
+        val cleanId = msgId.trim()
+        if (cleanId.isBlank()) return
+        val activePeer = _activeChatPeerUid.value
+        val chatId = activePeer?.takeIf { it.isNotBlank() }?.let { computeChatId(currentUserId, it) }
+        _localDeletedMessageIds.update { it + cleanId }
+        if (chatId != null) {
+            _optimisticMessages.update { map ->
+                val list = map[chatId] ?: return@update map
+                map + (chatId to list.filterNot { it.id == cleanId })
+            }
+            _cachedOfflineMessages.update { map ->
+                val list = map[chatId] ?: return@update map
+                map + (chatId to list.filterNot { it.id == cleanId })
+            }
+        }
         viewModelScope.launch {
-            preferencesStore.addDeletedMessageId(currentUserId, msgId)
+            preferencesStore.addDeletedMessageId(currentUserId, cleanId)
+            if (chatId != null) {
+                offlineCacheStore?.removeChatMessage(chatId, cleanId)
+            }
             _statusMessage.value = "Deleted for you"
         }
     }
 
     fun deleteMessageForEveryone(peerUid: String, msgId: String) {
+        val cleanId = msgId.trim()
+        if (cleanId.isBlank()) return
         val chatId = computeChatId(currentUserId, peerUid)
+        // Immediately hide locally & prune caches so deleted messages/media vanish right away
+        _localDeletedMessageIds.update { it + cleanId }
+        _optimisticMessages.update { map ->
+            val list = map[chatId] ?: return@update map
+            map + (chatId to list.filterNot { it.id == cleanId })
+        }
+        _cachedOfflineMessages.update { map ->
+            val list = map[chatId] ?: return@update map
+            map + (chatId to list.filterNot { it.id == cleanId })
+        }
         viewModelScope.launch {
-            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.deleteMessage(chatId, msgId)
-            val rtdbRes = repository.deleteMessage(chatId, msgId)
+            preferencesStore.addDeletedMessageId(currentUserId, cleanId)
+            offlineCacheStore?.removeChatMessage(chatId, cleanId)
+            val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.deleteMessage(chatId, cleanId)
+            val rtdbRes = repository.deleteMessage(chatId, cleanId)
             if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
-                preferencesStore.addDeletedMessageId(currentUserId, msgId)
                 _statusMessage.value = "Deleted for everyone"
             } else {
-                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Could not delete for everyone"
+                _statusMessage.value = "Removed locally; sync pending"
             }
         }
     }
@@ -3290,14 +3344,21 @@ class XfloxViewModel(
     }
 
     fun clearChatHistory(peerUid: String) {
+        val chatId = computeChatId(currentUserId, peerUid)
+        val clearedAt = System.currentTimeMillis()
+        // Immediately wipe local UI, optimistic, and offline memory caches
+        _localClearedChatTimestamps.update { it + (chatId to clearedAt) }
+        _optimisticMessages.update { it - chatId }
+        _cachedOfflineMessages.update { it - chatId }
         viewModelScope.launch {
-            val chatId = computeChatId(currentUserId, peerUid)
+            preferencesStore.setChatClearedAt(currentUserId, chatId, clearedAt)
+            offlineCacheStore?.clearChatMessages(chatId)
             val sbRes = supabaseRealtime?.takeIf { it.isReady() }?.clearChatHistory(chatId)
             val rtdbRes = repository.clearChatHistory(chatId)
             if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
                 _statusMessage.value = "Chat history cleared"
             } else {
-                _statusMessage.value = rtdbRes.exceptionOrNull()?.localizedMessage ?: "Failed to clear chat"
+                _statusMessage.value = "Chat cleared on this device"
             }
         }
     }
