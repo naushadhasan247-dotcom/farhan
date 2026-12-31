@@ -2,6 +2,9 @@ package com.arshfaris.xflox.data
 
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.model.AppNotification
+import com.arshfaris.xflox.model.FeedPost
+import com.arshfaris.xflox.model.ReelItem
+import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
 import kotlinx.coroutines.Dispatchers
@@ -431,6 +434,261 @@ class CustomBackendApiClient(
                     ?: "Password updated securely."
             }
         }
+    }
+
+    suspend fun publishPost(post: FeedPost): Result<FeedPost> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val payload = JSONObject()
+                .put("id", post.id)
+                .put("author_uid", post.authorUid)
+                .put("author_name", post.authorName)
+                .put("author_handle", post.authorHandle)
+                .put("author_photo_url", post.authorPhotoUrl)
+                .put("media_url", post.mediaUrl)
+                .put("is_video", post.isVideo)
+                .put("caption", post.caption)
+                .put("filter_name", post.filterName)
+                .put("created_at", post.createdAt)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/posts")
+                .withAuth()
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull()?.let { it.optJSONObject("post") ?: it }
+                if (obj != null && obj.has("media_url")) parseFeedPost(obj) else post
+            }
+        }
+    }
+
+    suspend fun fetchFeedPosts(): Result<List<FeedPost>> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val req = Request.Builder()
+                .url("$base/api/posts")
+                .withAuth()
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val arr = extractJsonArray(resp.body?.string().orEmpty(), "posts", "data", "items")
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val parsed = parseFeedPost(obj)
+                        if (parsed.mediaUrl.isNotBlank()) add(parsed)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun publishReel(reel: ReelItem): Result<ReelItem> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val payload = JSONObject()
+                .put("id", reel.id)
+                .put("author_uid", reel.authorUid)
+                .put("author_name", reel.authorName)
+                .put("author_photo_url", reel.authorPhotoUrl)
+                .put("video_url", reel.videoUrl)
+                .put("caption", reel.caption)
+                .put("filter_name", reel.filterName)
+                .put("music_title", reel.musicTitle)
+                .put("music_artist", reel.musicArtist)
+                .put("music_url", reel.musicUrl)
+                .put("music_start_ms", reel.musicStartMs)
+                .put("music_duration_ms", reel.musicDurationMs)
+                .put("music_artwork_url", reel.musicArtworkUrl)
+                .put("created_at", reel.createdAt)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/reels")
+                .withAuth()
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull()?.let { it.optJSONObject("reel") ?: it }
+                if (obj != null && obj.has("video_url")) parseReelItem(obj) else reel
+            }
+        }
+    }
+
+    suspend fun fetchReels(): Result<List<ReelItem>> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val req = Request.Builder()
+                .url("$base/api/reels")
+                .withAuth()
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val arr = extractJsonArray(resp.body?.string().orEmpty(), "reels", "data", "items")
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val parsed = parseReelItem(obj)
+                        if (parsed.videoUrl.isNotBlank()) add(parsed)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun publishStory(story: StoryItem): Result<StoryItem> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val payload = JSONObject()
+                .put("id", story.id)
+                .put("author_uid", story.authorUid)
+                .put("author_name", story.authorName)
+                .put("author_handle", story.authorHandle)
+                .put("author_photo_url", story.authorPhotoUrl)
+                .put("media_url", story.mediaUrl)
+                .put("is_video", story.isVideo)
+                .put("caption", story.caption)
+                .put("filter_name", story.filterName)
+                .put("audience", story.audience)
+                .put("music_title", story.musicTitle)
+                .put("music_artist", story.musicArtist)
+                .put("music_url", story.musicUrl)
+                .put("music_start_ms", story.musicStartMs)
+                .put("music_duration_ms", story.musicDurationMs)
+                .put("music_artwork_url", story.musicArtworkUrl)
+                .put("created_at", story.createdAt)
+                .put("expires_at", story.expiresAt)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/stories")
+                .withAuth()
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull()?.let { it.optJSONObject("story") ?: it }
+                if (obj != null && obj.has("media_url")) parseStoryItem(obj) else story
+            }
+        }
+    }
+
+    suspend fun fetchStories(): Result<List<StoryItem>> = withContext(Dispatchers.IO) {
+        val base = baseUrl() ?: return@withContext Result.failure(IllegalStateException("Custom server not configured"))
+        runCatching {
+            val req = Request.Builder()
+                .url("$base/api/stories")
+                .withAuth()
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val arr = extractJsonArray(resp.body?.string().orEmpty(), "stories", "data", "items")
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val parsed = parseStoryItem(obj)
+                        if (parsed.mediaUrl.isNotBlank()) add(parsed)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractJsonArray(raw: String, vararg keys: String): JSONArray {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            trimmed.startsWith("{") -> {
+                val root = JSONObject(trimmed)
+                keys.firstNotNullOfOrNull { root.optJSONArray(it) } ?: JSONArray()
+            }
+            else -> JSONArray()
+        }
+    }
+
+    private fun parseFeedPost(obj: JSONObject): FeedPost {
+        val uid = obj.optString("author_uid").ifBlank { obj.optString("user_id") }.trim()
+        val handle = obj.optString("author_handle").ifBlank { obj.optString("username") }.trim().removePrefix("@")
+        val name = UserIdentityPolicy.safePublicDisplayName(
+            obj.optString("author_name").ifBlank { obj.optString("full_name") }.trim(),
+            handle
+        )
+        return FeedPost(
+            id = obj.optString("id").trim(),
+            authorUid = uid,
+            supabaseUserId = uid,
+            authorName = name,
+            authorHandle = handle,
+            authorPhotoUrl = obj.optString("author_photo_url").ifBlank { obj.optString("avatar_url") }.trim(),
+            mediaUrl = obj.optString("media_url").trim(),
+            isVideo = obj.optBoolean("is_video", false),
+            caption = obj.optString("caption").trim(),
+            filterName = obj.optString("filter_name").ifBlank { "Original" },
+            createdAt = obj.optLong("created_at", System.currentTimeMillis())
+        )
+    }
+
+    private fun parseReelItem(obj: JSONObject): ReelItem {
+        val uid = obj.optString("author_uid").ifBlank { obj.optString("user_id") }.trim()
+        val handle = obj.optString("author_handle").ifBlank { obj.optString("username") }.trim().removePrefix("@")
+        val name = UserIdentityPolicy.safePublicDisplayName(
+            obj.optString("author_name").ifBlank { obj.optString("full_name") }.trim(),
+            handle
+        )
+        return ReelItem(
+            id = obj.optString("id").trim(),
+            authorUid = uid,
+            supabaseUserId = uid,
+            authorName = name,
+            authorPhotoUrl = obj.optString("author_photo_url").ifBlank { obj.optString("avatar_url") }.trim(),
+            videoUrl = obj.optString("video_url").ifBlank { obj.optString("media_url") }.trim(),
+            caption = obj.optString("caption").trim(),
+            filterName = obj.optString("filter_name").ifBlank { "Original" },
+            musicTitle = obj.optString("music_title").trim(),
+            musicArtist = obj.optString("music_artist").trim(),
+            musicUrl = obj.optString("music_url").trim(),
+            musicStartMs = obj.optLong("music_start_ms", 0L),
+            musicDurationMs = obj.optLong("music_duration_ms", 30_000L),
+            musicArtworkUrl = obj.optString("music_artwork_url").trim(),
+            createdAt = obj.optLong("created_at", System.currentTimeMillis())
+        )
+    }
+
+    private fun parseStoryItem(obj: JSONObject): StoryItem {
+        val uid = obj.optString("author_uid").ifBlank { obj.optString("user_id") }.trim()
+        val handle = obj.optString("author_handle").ifBlank { obj.optString("username") }.trim().removePrefix("@")
+        val name = UserIdentityPolicy.safePublicDisplayName(
+            obj.optString("author_name").ifBlank { obj.optString("full_name") }.trim(),
+            handle
+        )
+        val createdAt = obj.optLong("created_at", System.currentTimeMillis())
+        return StoryItem(
+            id = obj.optString("id").trim(),
+            authorUid = uid,
+            authorName = name,
+            authorHandle = handle,
+            authorPhotoUrl = obj.optString("author_photo_url").ifBlank { obj.optString("avatar_url") }.trim(),
+            mediaUrl = obj.optString("media_url").trim(),
+            isVideo = obj.optBoolean("is_video", false),
+            caption = obj.optString("caption").trim(),
+            filterName = obj.optString("filter_name").ifBlank { "Original" },
+            audience = obj.optString("audience").ifBlank { "PUBLIC" },
+            musicTitle = obj.optString("music_title").trim(),
+            musicArtist = obj.optString("music_artist").trim(),
+            musicUrl = obj.optString("music_url").trim(),
+            musicStartMs = obj.optLong("music_start_ms", 0L),
+            musicDurationMs = obj.optLong("music_duration_ms", 30_000L),
+            musicArtworkUrl = obj.optString("music_artwork_url").trim(),
+            createdAt = createdAt,
+            expiresAt = obj.optLong("expires_at", createdAt + 86_400_000L)
+        )
     }
 
     private fun parseUsersArray(raw: String, vararg keys: String): List<UserProfile> {

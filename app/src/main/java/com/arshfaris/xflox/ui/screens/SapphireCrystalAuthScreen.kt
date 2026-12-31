@@ -96,10 +96,18 @@ import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
 import com.arshfaris.xflox.ui.theme.PlusJakartaSansFamily
 import com.arshfaris.xflox.ui.theme.SpaceGroteskFamily
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import com.arshfaris.xflox.data.CountryDialOption
+import com.arshfaris.xflox.data.CustomServerAuthClient
 import kotlin.math.roundToInt
 
 private val ObsidianVoid = Color(0xFF010205)
@@ -128,6 +136,8 @@ internal fun SapphireCrystalAuthView(
     initialEmail: String = "",
     onGoogleSignIn: () -> Unit,
     onLoginClick: (email: String, password: String) -> Unit,
+    onMobilePasswordLogin: ((countryCode: String, phoneDigits: String, password: String) -> Unit)? = null,
+    onSendFreeMobileOtp: ((country: CountryDialOption, phoneDigits: String) -> Unit)? = null,
     onBiometricClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
@@ -138,11 +148,26 @@ internal fun SapphireCrystalAuthView(
     errorMessage: String? = null,
     infoMessage: String? = null
 ) {
+    var isMobileMode by remember { mutableStateOf(true) }
+    var countries by remember { mutableStateOf(CustomServerAuthClient.GLOBAL_COUNTRIES) }
+    var selectedCountry by remember { mutableStateOf(CustomServerAuthClient.DEFAULT_COUNTRY) }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    var mobileDigits by remember { mutableStateOf("") }
+    var mobileFocused by remember { mutableStateOf(false) }
+
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var emailFocused by remember { mutableStateOf(false) }
     var passwordFocused by remember { mutableStateOf(false) }
+
+    val authClient = remember { CustomServerAuthClient() }
+    LaunchedEffect(Unit) {
+        val loaded = authClient.fetchCountries()
+        if (loaded.isNotEmpty()) {
+            countries = loaded
+        }
+    }
 
     val isSmartPowerSave = LocalSmartPowerSaveActive.current
     val infiniteTransition = rememberInfiniteTransition(label = "sapphire_plate_sparkles")
@@ -289,6 +314,118 @@ internal fun SapphireCrystalAuthView(
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    // Segmented Mobile Number (Default) / Email Mode Tabs
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .padding(horizontal = 24.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xAA070D1C))
+                            .border(1.dp, NeonCyan.copy(alpha = 0.28f), RoundedCornerShape(50))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isMobileMode) {
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                NeonCyan.copy(alpha = 0.28f),
+                                                NeonMagenta.copy(alpha = 0.24f)
+                                            )
+                                        )
+                                    } else {
+                                        SolidColor(Color.Transparent)
+                                    }
+                                )
+                                .border(
+                                    width = if (isMobileMode) 1.dp else 0.dp,
+                                    color = if (isMobileMode) NeonCyan.copy(alpha = 0.72f) else Color.Transparent,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .clickable(enabled = !isLoading) { isMobileMode = true }
+                                .testTag("auth_mode_mobile_tab")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhoneAndroid,
+                                    contentDescription = "Mobile Number login tab",
+                                    tint = if (isMobileMode) NeonCyan else LiquidSilver,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Mobile Number",
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = if (isMobileMode) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = if (isMobileMode) IceDiamondWhite else LiquidSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (!isMobileMode) {
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                NeonCyan.copy(alpha = 0.28f),
+                                                NeonMagenta.copy(alpha = 0.24f)
+                                            )
+                                        )
+                                    } else {
+                                        SolidColor(Color.Transparent)
+                                    }
+                                )
+                                .border(
+                                    width = if (!isMobileMode) 1.dp else 0.dp,
+                                    color = if (!isMobileMode) NeonCyan.copy(alpha = 0.72f) else Color.Transparent,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .clickable(enabled = !isLoading) { isMobileMode = false }
+                                .testTag("auth_mode_email_tab")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Email,
+                                    contentDescription = "Email login tab",
+                                    tint = if (!isMobileMode) NeonCyan else LiquidSilver,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Email",
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = if (!isMobileMode) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = if (!isMobileMode) IceDiamondWhite else LiquidSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
                     // 3D Photorealistic Crystal & Brilliant-Cut Diamond Canvas Container
                     BoxWithConstraints(
                         modifier = Modifier
@@ -413,7 +550,7 @@ internal fun SapphireCrystalAuthView(
                             )
                         }
 
-                        // 3. Real Interactive Email Input aligned cleanly inside upper diamond-beveled glass slot
+                        // 3. Real Interactive Mobile Number (+91 default) or Email Input aligned cleanly inside upper diamond-beveled glass slot
                         val emailW = pwDp * 0.62f
                         val emailH = maxOf(48.dp, phDp * 0.046f)
                         Row(
@@ -429,49 +566,115 @@ internal fun SapphireCrystalAuthView(
                                     )
                                 }
                                 .graphicsLayer { rotationZ = DECK_ANGLE_DEG }
-                                .padding(horizontal = 8.dp)
+                                .padding(horizontal = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Email,
-                                contentDescription = "Email or Username",
-                                tint = if (emailFocused) Color.White else Color(0xFFD8E6F7),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (email.isEmpty()) {
+                            if (isMobileMode) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isLoading) { showCountryPicker = true }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("login_country_code_picker")
+                                ) {
                                     Text(
-                                        text = "Email or Username",
+                                        text = "${selectedCountry.flag} ${selectedCountry.dialCode}",
                                         fontFamily = PlusJakartaSansFamily,
-                                        fontWeight = FontWeight.Light,
-                                        color = Color(0xFFC2D4EA),
-                                        fontSize = 12.5.sp,
-                                        letterSpacing = 0.2.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = NeonCyan,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDropDown,
+                                        contentDescription = "Select country code",
+                                        tint = NeonCyan,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                BasicTextField(
-                                    value = email,
-                                    onValueChange = { email = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontFamily = PlusJakartaSansFamily,
-                                        fontWeight = FontWeight.Light,
-                                        color = IceDiamondWhite,
-                                        fontSize = 13.sp
-                                    ),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                                    cursorBrush = SolidColor(SapphireGlow),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onFocusChanged { emailFocused = it.isFocused }
-                                        .typingLoveBubbleAnchor(email)
-                                        .testTag("email_input")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (mobileDigits.isEmpty()) {
+                                        Text(
+                                            text = "10-digit mobile",
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontWeight = FontWeight.Light,
+                                            color = Color(0xFFC2D4EA),
+                                            fontSize = 12.5.sp,
+                                            letterSpacing = 0.2.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = mobileDigits,
+                                        onValueChange = { raw ->
+                                            mobileDigits = raw.filter { it.isDigit() }.take(15)
+                                        },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontWeight = FontWeight.Light,
+                                            color = IceDiamondWhite,
+                                            fontSize = 13.sp
+                                        ),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        cursorBrush = SolidColor(SapphireGlow),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { mobileFocused = it.isFocused }
+                                            .typingLoveBubbleAnchor(mobileDigits)
+                                            .testTag("login_mobile_input")
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Email,
+                                    contentDescription = "Email or Username",
+                                    tint = if (emailFocused) Color.White else Color(0xFFD8E6F7),
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (email.isEmpty()) {
+                                        Text(
+                                            text = "Email or Username",
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontWeight = FontWeight.Light,
+                                            color = Color(0xFFC2D4EA),
+                                            fontSize = 12.5.sp,
+                                            letterSpacing = 0.2.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = email,
+                                        onValueChange = { email = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontWeight = FontWeight.Light,
+                                            color = IceDiamondWhite,
+                                            fontSize = 13.sp
+                                        ),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                                        cursorBrush = SolidColor(SapphireGlow),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { emailFocused = it.isFocused }
+                                            .typingLoveBubbleAnchor(email)
+                                            .testTag("email_input")
+                                    )
+                                }
                             }
                         }
 
@@ -615,7 +818,11 @@ internal fun SapphireCrystalAuthView(
                                     interactionSource = signInInteraction,
                                     indication = null
                                 ) {
-                                    onLoginClick(email.trim(), password)
+                                    if (isMobileMode && onMobilePasswordLogin != null) {
+                                        onMobilePasswordLogin(selectedCountry.dialCode, mobileDigits, password)
+                                    } else {
+                                        onLoginClick(email.trim(), password)
+                                    }
                                 }
                                 .testTag("email_auth_submit_button")
                         ) {
@@ -812,44 +1019,56 @@ internal fun SapphireCrystalAuthView(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
-                                            Color(0x66121C33),
-                                            Color(0x881A2744),
-                                            Color(0x66121C33)
+                                            NeonCyan.copy(alpha = 0.20f),
+                                            NeonMagenta.copy(alpha = 0.18f),
+                                            NeonCyan.copy(alpha = 0.20f)
                                         )
                                     )
                                 )
-                                .clickable(enabled = !isLoading) { onPasswordlessOtpClick() }
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .testTag("passwordless_otp_button")
+                                .border(
+                                    BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable(enabled = !isLoading) {
+                                    if (onSendFreeMobileOtp != null) {
+                                        onSendFreeMobileOtp(selectedCountry, mobileDigits)
+                                    } else {
+                                        onMobileOtpClick()
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                .testTag("send_free_inapp_otp_button")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Email,
+                                    imageVector = Icons.Rounded.Sms,
                                     contentDescription = null,
                                     tint = NeonCyan,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Continue with Email Code (No Password)",
+                                    text = "Send Free In-App OTP (${selectedCountry.dialCode})",
                                     style = TextStyle(
                                         fontFamily = SpaceGroteskFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
                                         letterSpacing = 0.3.sp,
-                                        color = DiamondIceBlue
+                                        color = IceDiamondWhite
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -857,41 +1076,66 @@ internal fun SapphireCrystalAuthView(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        if (!isMobileMode) {
+                            Spacer(modifier = Modifier.height(6.dp))
 
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0x660B1E2E),
-                                            Color(0x8815293E),
-                                            Color(0x660B1E2E)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0x66121C33),
+                                                Color(0x881A2744),
+                                                Color(0x66121C33)
+                                            )
                                         )
                                     )
-                                )
-                                .clickable(enabled = !isLoading) { onMobileOtpClick() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .testTag("mobile_otp_login_button")
-                        ) {
-                            Text(
-                                text = "Mobile Number OTP (+91 / Global)",
-                                style = TextStyle(
-                                    fontFamily = SpaceGroteskFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    letterSpacing = 0.3.sp,
-                                    color = NeonCyan
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                    .clickable(enabled = !isLoading) { onPasswordlessOtpClick() }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("passwordless_otp_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Email,
+                                        contentDescription = null,
+                                        tint = NeonCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Continue with Email Code (No Password)",
+                                        style = TextStyle(
+                                            fontFamily = SpaceGroteskFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                            letterSpacing = 0.3.sp,
+                                            color = DiamondIceBlue
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            }
+
+            if (showCountryPicker) {
+                GlobalCountryPickerDialog(
+                    countries = countries,
+                    selected = selectedCountry,
+                    onSelect = { chosen ->
+                        selectedCountry = chosen
+                        showCountryPicker = false
+                    },
+                    onDismiss = { showCountryPicker = false }
+                )
             }
 
             // FOREGROUND FULL-PERIMETER PLATINUM, VIOLET & DIAMOND TRAVELING EDGE RAILS

@@ -30,6 +30,12 @@ data class MobileOtpPollResult(
     val otpCode: String
 )
 
+data class EmailOtpDispatchResult(
+    val email: String,
+    val expiresInSeconds: Int,
+    val message: String
+)
+
 data class CustomMobileAuthUser(
     val userId: String,
     val xfxId: String = "",
@@ -148,10 +154,12 @@ class CustomServerAuthClient {
         }
     }
 
-    suspend fun checkMobileOtp(fullPhone: String): MobileOtpPollResult? = withContext(Dispatchers.IO) {
+    suspend fun checkOtp(identifier: String): MobileOtpPollResult? = withContext(Dispatchers.IO) {
         val base = baseUrlOrError().getOrNull() ?: return@withContext null
+        val cleanId = identifier.trim()
+        if (cleanId.isBlank()) return@withContext null
         runCatching {
-            val encoded = URLEncoder.encode(fullPhone.trim(), "UTF-8")
+            val encoded = URLEncoder.encode(cleanId, "UTF-8")
             val req = Request.Builder()
                 .url("$base/api/auth/check-otp/$encoded")
                 .get()
@@ -159,10 +167,16 @@ class CustomServerAuthClient {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 val json = JSONObject(resp.body?.string().orEmpty())
-                val code = json.optString("otp_code").trim()
-                if (json.optBoolean("found", false) && code.length == 6 && code.all { it.isDigit() }) {
+                val code = json.optString("otp_code")
+                    .ifBlank { json.optString("otp") }
+                    .ifBlank { json.optString("code") }
+                    .filter { it.isDigit() }
+                if (json.optBoolean("found", code.length == 6) && code.length == 6) {
                     MobileOtpPollResult(
-                        fullPhone = json.optString("full_phone").ifBlank { fullPhone },
+                        fullPhone = json.optString("full_phone")
+                            .ifBlank { json.optString("email") }
+                            .ifBlank { json.optString("identifier") }
+                            .ifBlank { cleanId },
                         otpCode = code
                     )
                 } else {
@@ -170,6 +184,252 @@ class CustomServerAuthClient {
                 }
             }
         }.getOrNull()
+    }
+
+    suspend fun checkMobileOtp(fullPhone: String): MobileOtpPollResult? = checkOtp(fullPhone)
+
+    suspend fun sendEmailOtp(email: String): Result<EmailOtpDispatchResult> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        val cleanEmail = email.trim().lowercase()
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        runCatching {
+            val payload = JSONObject()
+                .put("email", cleanEmail)
+                .put("identifier", cleanEmail)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/auth/send-email-otp")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Could not send email OTP right now."
+                    throw IllegalStateException(errMsg)
+                }
+                EmailOtpDispatchResult(
+                    email = json?.optString("email")?.takeIf { it.isNotBlank() } ?: cleanEmail,
+                    expiresInSeconds = json?.optInt("expires_in_seconds", 300) ?: 300,
+                    message = json?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "6-digit OTP generated for $cleanEmail."
+                )
+            }
+        }
+    }
+
+    suspend fun verifyEmailOtp(
+        email: String,
+        otp: String
+    ): Result<CustomMobileAuthUser> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        val cleanEmail = email.trim().lowercase()
+        if (!cleanEmail.contains("@")) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        val cleanOtp = otp.filter { it.isDigit() }
+        if (cleanOtp.length != 6) {
+            return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code."))
+        }
+        runCatching {
+            val payload = JSONObject()
+                .put("email", cleanEmail)
+                .put("identifier", cleanEmail)
+                .put("otp", cleanOtp)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/auth/verify-email-otp")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Invalid or expired OTP code."
+                    throw IllegalStateException(errMsg)
+                }
+                parseAuthUser(raw = raw, fallbackEmail = cleanEmail)
+            }
+        }
+    }
+
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<CustomMobileAuthUser> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        val cleanToken = idToken.trim()
+        if (cleanToken.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Google ID token missing."))
+        }
+        runCatching {
+            val payload = JSONObject()
+                .put("id_token", cleanToken)
+                .put("idToken", cleanToken)
+                .toString()
+            val req = Request.Builder()
+                .url("$base/api/auth/google")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Google Sign-In failed on custom server."
+                    throw IllegalStateException(errMsg)
+                }
+                parseAuthUser(raw = raw)
+            }
+        }
+    }
+
+    private fun parseAuthUser(raw: String, fallbackPhone: String = "", fallbackEmail: String = ""): CustomMobileAuthUser {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+        val token = json.optString("token")
+            .ifBlank { json.optString("access_token") }
+        val userObj = json.optJSONObject("user") ?: json
+        val userId = userObj.optString("id")
+            .ifBlank { userObj.optString("user_id") }
+            .ifBlank { fallbackPhone.ifBlank { fallbackEmail } }
+        val phoneVal = userObj.optString("full_phone")
+            .ifBlank { userObj.optString("phone") }
+            .ifBlank { fallbackPhone }
+        return CustomMobileAuthUser(
+            userId = userId,
+            xfxId = userObj.optString("xfx_id").ifBlank { userObj.optString("xfxId") },
+            username = userObj.optString("username").trim().removePrefix("@")
+                .ifBlank { "user_${userId.takeLast(6)}" },
+            fullName = userObj.optString("full_name").ifBlank { userObj.optString("display_name") },
+            fullPhone = phoneVal,
+            email = userObj.optString("email").ifBlank { fallbackEmail },
+            avatarUrl = userObj.optString("avatar_url").ifBlank { userObj.optString("photo_url") },
+            token = token,
+            isVerified = userObj.optBoolean("is_verified", false),
+            requireAdForUsernameChange = userObj.optBoolean("require_ad_for_username_change", false)
+        )
+    }
+
+    suspend fun loginWithPassword(
+        identifier: String,
+        password: String,
+        countryCode: String? = null,
+        phoneDigits: String? = null
+    ): Result<CustomMobileAuthUser> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        if (password.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter your password."))
+        }
+        val cleanId = identifier.trim()
+        val normalizedPhone = if (!countryCode.isNullOrBlank() && !phoneDigits.isNullOrBlank()) {
+            normalizePhone(countryCode, phoneDigits)
+        } else null
+        if (cleanId.isBlank() && normalizedPhone == null) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid mobile number or email."))
+        }
+        runCatching {
+            val payloadJson = JSONObject().put("password", password)
+            if (normalizedPhone != null) {
+                val (cc, fullPhone) = normalizedPhone
+                payloadJson
+                    .put("country_code", cc)
+                    .put("phone", phoneDigits!!.filter { it.isDigit() })
+                    .put("full_phone", fullPhone)
+                    .put("identifier", fullPhone)
+            } else {
+                payloadJson.put("identifier", cleanId)
+                if (cleanId.contains("@") && !cleanId.startsWith("@")) {
+                    payloadJson.put("email", cleanId.lowercase())
+                } else if (cleanId.startsWith("+")) {
+                    payloadJson.put("full_phone", cleanId)
+                } else {
+                    payloadJson.put("username", cleanId.removePrefix("@").lowercase())
+                }
+            }
+            val req = Request.Builder()
+                .url("$base/api/auth/login")
+                .post(payloadJson.toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Invalid credentials. Please check your details and try again."
+                    throw IllegalStateException(errMsg)
+                }
+                parseAuthUser(
+                    raw = raw,
+                    fallbackPhone = normalizedPhone?.second.orEmpty(),
+                    fallbackEmail = if (cleanId.contains("@") && !cleanId.startsWith("@")) cleanId.lowercase() else ""
+                )
+            }
+        }
+    }
+
+    suspend fun registerAccount(
+        fullName: String,
+        username: String,
+        password: String,
+        countryCode: String? = null,
+        phoneDigits: String? = null,
+        email: String? = null
+    ): Result<CustomMobileAuthUser> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        val cleanName = fullName.trim()
+        val cleanUsername = username.trim().removePrefix("@").lowercase()
+        if (cleanName.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter your full name."))
+        }
+        if (!Regex("^[a-z0-9_]{3,24}$").matches(cleanUsername)) {
+            return@withContext Result.failure(IllegalArgumentException("Username must be 3-24 letters, numbers, or underscores."))
+        }
+        if (password.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        }
+        val normalizedPhone = if (!countryCode.isNullOrBlank() && !phoneDigits.isNullOrBlank()) {
+            normalizePhone(countryCode, phoneDigits)
+                ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid mobile number."))
+        } else null
+        val cleanEmail = email?.trim()?.lowercase().orEmpty()
+        if (normalizedPhone == null && cleanEmail.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a mobile number or email address."))
+        }
+        runCatching {
+            val payloadJson = JSONObject()
+                .put("full_name", cleanName)
+                .put("username", cleanUsername)
+                .put("password", password)
+            if (normalizedPhone != null) {
+                val (cc, fullPhone) = normalizedPhone
+                payloadJson
+                    .put("country_code", cc)
+                    .put("phone", phoneDigits!!.filter { it.isDigit() })
+                    .put("full_phone", fullPhone)
+            }
+            if (cleanEmail.isNotBlank()) {
+                payloadJson.put("email", cleanEmail)
+            }
+            val req = Request.Builder()
+                .url("$base/api/auth/register")
+                .post(payloadJson.toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Registration failed."
+                    throw IllegalStateException(errMsg)
+                }
+                parseAuthUser(
+                    raw = raw,
+                    fallbackPhone = normalizedPhone?.second.orEmpty(),
+                    fallbackEmail = cleanEmail
+                )
+            }
+        }
     }
 
     suspend fun verifyMobileOtp(
@@ -204,21 +464,80 @@ class CustomServerAuthClient {
                         ?: "Invalid or expired OTP code."
                     throw IllegalStateException(errMsg)
                 }
-                val token = json?.optString("token").orEmpty()
-                val userObj = json?.optJSONObject("user") ?: JSONObject()
-                val userId = userObj.optString("id").ifBlank { fullPhone }
-                CustomMobileAuthUser(
-                    userId = userId,
-                    xfxId = userObj.optString("xfx_id"),
-                    username = userObj.optString("username").ifBlank { "user_${userId.takeLast(6)}" },
-                    fullName = userObj.optString("full_name"),
-                    fullPhone = userObj.optString("full_phone").ifBlank { fullPhone },
-                    email = userObj.optString("email"),
-                    avatarUrl = userObj.optString("avatar_url"),
-                    token = token,
-                    isVerified = userObj.optBoolean("is_verified", false),
-                    requireAdForUsernameChange = userObj.optBoolean("require_ad_for_username_change", false)
-                )
+                parseAuthUser(raw = raw, fallbackPhone = fullPhone)
+            }
+        }
+    }
+
+    suspend fun resetPasswordUnified(
+        countryCode: String? = null,
+        phoneDigits: String? = null,
+        email: String? = null,
+        otp: String = "",
+        newPassword: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
+        val normalizedPhone = if (!countryCode.isNullOrBlank() && !phoneDigits.isNullOrBlank()) {
+            normalizePhone(countryCode, phoneDigits)
+                ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid mobile number."))
+        } else null
+        val cleanOtp = otp.filter { it.isDigit() }
+        val cleanEmail = email?.trim()?.lowercase().orEmpty()
+        if (normalizedPhone == null && cleanEmail.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter your registered mobile number or email."))
+        }
+        if (cleanOtp.length != 6) {
+            return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code."))
+        }
+        if (newPassword.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        }
+        runCatching {
+            val payload = JSONObject().apply {
+                if (normalizedPhone != null) {
+                    put("country_code", normalizedPhone.first)
+                    put("phone", phoneDigits!!.filter { it.isDigit() })
+                    put("full_phone", normalizedPhone.second)
+                    put("otp", cleanOtp)
+                    put("new_password", newPassword)
+                }
+                if (cleanEmail.isNotBlank()) {
+                    put("email", cleanEmail)
+                    if (newPassword.isNotBlank()) put("new_password", newPassword)
+                    if (cleanOtp.isNotBlank()) put("otp", cleanOtp)
+                }
+            }.toString()
+            val primaryReq = Request.Builder()
+                .url("$base/api/auth/reset-password")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(primaryReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (resp.isSuccessful) {
+                    return@runCatching json?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "Password updated successfully."
+                }
+                if (resp.code == 404 && normalizedPhone != null) {
+                    val fallbackReq = Request.Builder()
+                        .url("$base/api/auth/reset-password-mobile")
+                        .post(payload.toRequestBody(jsonMediaType))
+                        .build()
+                    httpClient.newCall(fallbackReq).execute().use { fbResp ->
+                        val fbRaw = fbResp.body?.string().orEmpty()
+                        val fbJson = runCatching { JSONObject(fbRaw) }.getOrNull()
+                        if (!fbResp.isSuccessful) {
+                            val errMsg = fbJson?.optString("error")?.takeIf { it.isNotBlank() }
+                                ?: "Password reset failed."
+                            throw IllegalStateException(errMsg)
+                        }
+                        return@runCatching fbJson?.optString("message")?.takeIf { it.isNotBlank() }
+                            ?: "Password updated successfully."
+                    }
+                }
+                val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Password reset failed."
+                throw IllegalStateException(errMsg)
             }
         }
     }
@@ -228,43 +547,12 @@ class CustomServerAuthClient {
         phone: String,
         otp: String,
         newPassword: String
-    ): Result<String> = withContext(Dispatchers.IO) {
-        val base = baseUrlOrError().getOrElse { return@withContext Result.failure(it) }
-        val normalized = normalizePhone(countryCode, phone)
-            ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid mobile number."))
-        val cleanOtp = otp.filter { it.isDigit() }
-        if (cleanOtp.length != 6) {
-            return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code."))
-        }
-        if (newPassword.length < 6) {
-            return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
-        }
-        val (cc, fullPhone) = normalized
-        runCatching {
-            val payload = JSONObject()
-                .put("country_code", cc)
-                .put("phone", phone.filter { it.isDigit() })
-                .put("full_phone", fullPhone)
-                .put("otp", cleanOtp)
-                .put("new_password", newPassword)
-                .toString()
-            val req = Request.Builder()
-                .url("$base/api/auth/reset-password-mobile")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Password reset failed."
-                    throw IllegalStateException(errMsg)
-                }
-                json?.optString("message")?.takeIf { it.isNotBlank() }
-                    ?: "Password updated successfully."
-            }
-        }
-    }
+    ): Result<String> = resetPasswordUnified(
+        countryCode = countryCode,
+        phoneDigits = phone,
+        otp = otp,
+        newPassword = newPassword
+    )
 
     companion object {
         // India (+91) pinned first as the default country, followed by all world countries.

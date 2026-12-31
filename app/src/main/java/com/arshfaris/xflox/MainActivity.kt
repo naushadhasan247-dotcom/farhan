@@ -117,6 +117,7 @@ import com.arshfaris.xflox.model.ContactEdgeColorPreset
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
 import com.arshfaris.xflox.notifications.FlashAlertManager
 import com.arshfaris.xflox.notifications.NotificationHelper
+import com.arshfaris.xflox.notifications.RealtimeSocketForegroundService
 import com.arshfaris.xflox.rtc.AgoraCallManager
 import com.arshfaris.xflox.security.ChatVaultStore
 import com.arshfaris.xflox.sync.NetworkConnectivityMonitor
@@ -720,6 +721,16 @@ fun XfloxAppRoot(
             val initialEmail = sbSession.email.takeIf { it.isNotBlank() }
                 ?: verifiedFirebaseUser?.email.orEmpty()
 
+            LaunchedEffect(sessionId, sbSession.accessToken) {
+                if (AppConfig.isCustomServerConfigured() && sessionId.isNotBlank()) {
+                    RealtimeSocketForegroundService.start(
+                        context = context,
+                        userId = sessionId,
+                        accessToken = sbSession.accessToken
+                    )
+                }
+            }
+
             key(sessionId) {
                 AuthenticatedXfloxShell(
                     sessionUserId = sessionId,
@@ -744,6 +755,7 @@ fun XfloxAppRoot(
                                 runCatching { SupabaseAuthService().signOut(tokenToRevoke) }
                                 supabaseSession = nextSession
                             } else {
+                                RealtimeSocketForegroundService.stop(context)
                                 supabaseSession = null
                                 AuthHelper.signOut(
                                     credentialManager = credentialManager,
@@ -759,6 +771,7 @@ fun XfloxAppRoot(
                         val tokenToRevoke = currentSess?.accessToken.orEmpty()
                         val uidToRemove = currentSess?.userId.orEmpty()
                         externalAuthNotice = suspendedMsg
+                        RealtimeSocketForegroundService.stop(context)
                         supabaseSession = null
                         scope.launch {
                             if (uidToRemove.isNotBlank()) {

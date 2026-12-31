@@ -46,13 +46,29 @@ data class CustomSocketMessageEvent(
     val text: String
 )
 
+data class CustomOtpSocketEvent(
+    val fullPhone: String,
+    val otpCode: String
+)
+
+data class CustomSocketCallEvent(
+    val callId: String,
+    val channelName: String,
+    val callerUid: String,
+    val calleeUid: String,
+    val callerName: String,
+    val callerPhotoUrl: String,
+    val isVideo: Boolean,
+    val status: String
+)
+
 /**
  * Lightweight Engine.IO v4 / Socket.IO v4 WebSocket client using OkHttp.
  * Connects to `${CUSTOM_SERVER_URL}/socket.io/?EIO=4&transport=websocket` when configured.
  */
 class CustomSocketIoClient(
-    private val apiClient: CustomBackendApiClient,
-    private val tokenProvider: () -> String
+    private val apiClient: CustomBackendApiClient? = null,
+    private val tokenProvider: () -> String = { "" }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wsClient = OkHttpClient.Builder()
@@ -76,10 +92,18 @@ class CustomSocketIoClient(
     private val _incomingMessageEvents = MutableSharedFlow<CustomSocketMessageEvent>(extraBufferCapacity = 32)
     val incomingMessageEvents: SharedFlow<CustomSocketMessageEvent> = _incomingMessageEvents.asSharedFlow()
 
+    private val _otpEvents = MutableSharedFlow<CustomOtpSocketEvent>(extraBufferCapacity = 16)
+    val otpEvents: SharedFlow<CustomOtpSocketEvent> = _otpEvents.asSharedFlow()
+
+    private val _incomingCallEvents = MutableSharedFlow<CustomSocketCallEvent>(extraBufferCapacity = 16)
+    val incomingCallEvents: SharedFlow<CustomSocketCallEvent> = _incomingCallEvents.asSharedFlow()
+
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var stopped = false
     private var retryDelayMs = 2_000L
+    @Volatile
+    private var pendingOtpPhone: String = ""
 
     fun start(userId: String = "") {
         if (!AppConfig.isCustomServerConfigured()) return
@@ -87,8 +111,42 @@ class CustomSocketIoClient(
         connectInternal(userId)
     }
 
+    fun subscribeOtp(fullPhone: String) {
+        val clean = fullPhone.trim()
+        if (clean.isBlank() || !AppConfig.isCustomServerConfigured()) return
+        pendingOtpPhone = clean
+        val activeWs = webSocket
+        if (_isConnected.value && activeWs != null) {
+            emitOtpSubscription(activeWs, clean)
+        } else {
+            stopped = false
+            connectInternal("")
+        }
+    }
+
+    private fun emitOtpSubscription(ws: WebSocket, identifier: String) {
+        runCatching {
+            val payloadObj = JSONObject()
+                .put("identifier", identifier)
+                .put("full_phone", identifier)
+                .put("phone", identifier)
+            if (identifier.contains("@")) {
+                payloadObj.put("email", identifier.lowercase())
+            }
+            val joinPayload = JSONArray()
+                .put("join")
+                .put(payloadObj)
+            ws.send("42$joinPayload")
+            val subPayload = JSONArray()
+                .put("subscribe_otp")
+                .put(payloadObj)
+            ws.send("42$subPayload")
+        }
+    }
+
     fun stop() {
         stopped = true
+        pendingOtpPhone = ""
         reconnectJob?.cancel()
         reconnectJob = null
         webSocket?.close(1000, "Session closed")
@@ -158,9 +216,17 @@ class CustomSocketIoClient(
             frame.startsWith("0") -> {
                 // Engine.IO open -> connect Socket.IO default namespace "/" with JWT auth payload
                 val token = tokenProvider().trim()
-                val connectFrame = if (token.isNotBlank()) {
-                    val auth = JSONObject().put("token", token)
+                val connectFrame = if (token.isNotBlank() || pendingOtpPhone.isNotBlank() || userId.isNotBlank()) {
+                    val auth = JSONObject()
+                    if (token.isNotBlank()) auth.put("token", token)
                     if (userId.isNotBlank()) auth.put("user_id", userId)
+                    if (pendingOtpPhone.isNotBlank()) {
+                        auth.put("full_phone", pendingOtpPhone)
+                        auth.put("identifier", pendingOtpPhone)
+                        if (pendingOtpPhone.contains("@")) {
+                            auth.put("email", pendingOtpPhone.lowercase())
+                        }
+                    }
                     "40$auth"
                 } else {
                     "40"
@@ -181,6 +247,10 @@ class CustomSocketIoClient(
                         ws.send("42$joinPayload")
                     }
                 }
+                val otpPhone = pendingOtpPhone
+                if (otpPhone.isNotBlank()) {
+                    emitOtpSubscription(ws, otpPhone)
+                }
             }
             frame.startsWith("42") -> {
                 val payload = frame.substring(2).trim()
@@ -196,6 +266,62 @@ class CustomSocketIoClient(
             val eventName = arr.optString(0).trim().lowercase()
             val data = arr.optJSONObject(1) ?: return
             when (eventName) {
+                "otp_received" -> {
+                    val identifier = data.optString("email")
+                        .ifBlank { data.optString("identifier") }
+                        .ifBlank { data.optString("full_phone") }
+                        .ifBlank { data.optString("phone") }
+                        .trim()
+                    val code = data.optString("otp_code")
+                        .ifBlank { data.optString("otp") }
+                        .ifBlank { data.optString("code") }
+                        .filter { it.isDigit() }
+                    if (code.length == 6) {
+                        _otpEvents.tryEmit(
+                            CustomOtpSocketEvent(
+                                fullPhone = identifier,
+                                otpCode = code
+                            )
+                        )
+                    }
+                }
+                "incoming_call", "call_invite", "call_ringing", "call_ended", "call_cancelled" -> {
+                    val callId = data.optString("call_id").ifBlank { data.optString("callId") }.trim()
+                    if (callId.isNotBlank()) {
+                        val rawStatus = data.optString("status").trim().lowercase()
+                        val resolvedStatus = rawStatus.ifBlank {
+                            when (eventName) {
+                                "call_ended", "call_cancelled" -> "ended"
+                                else -> "ringing"
+                            }
+                        }
+                        _incomingCallEvents.tryEmit(
+                            CustomSocketCallEvent(
+                                callId = callId,
+                                channelName = data.optString("channel_name")
+                                    .ifBlank { data.optString("channelName") }
+                                    .ifBlank { callId },
+                                callerUid = data.optString("caller_uid")
+                                    .ifBlank { data.optString("caller_id") }
+                                    .ifBlank { data.optString("callerUid") }
+                                    .trim(),
+                                calleeUid = data.optString("callee_uid")
+                                    .ifBlank { data.optString("callee_id") }
+                                    .ifBlank { data.optString("calleeUid") }
+                                    .trim(),
+                                callerName = data.optString("caller_name")
+                                    .ifBlank { data.optString("callerName") }
+                                    .ifBlank { "X Flox Caller" }
+                                    .trim(),
+                                callerPhotoUrl = data.optString("caller_photo_url")
+                                    .ifBlank { data.optString("callerPhotoUrl") }
+                                    .trim(),
+                                isVideo = data.optBoolean("is_video", data.optBoolean("videoCall", false)),
+                                status = resolvedStatus
+                            )
+                        )
+                    }
+                }
                 "profile_counts_updated" -> {
                     val uid = data.optString("user_id").ifBlank { data.optString("id") }.trim()
                     val username = data.optString("username").trim().removePrefix("@")
@@ -213,7 +339,7 @@ class CustomSocketIoClient(
                     }
                 }
                 "new_notification", "notification" -> {
-                    _notificationEvents.tryEmit(apiClient.parseNotification(data))
+                    apiClient?.let { _notificationEvents.tryEmit(it.parseNotification(data)) }
                 }
                 "verification_updated", "blue_tick_unlocked" -> {
                     val uid = data.optString("user_id").ifBlank { data.optString("id") }.trim()

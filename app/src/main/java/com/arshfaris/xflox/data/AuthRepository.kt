@@ -106,30 +106,15 @@ object AuthHelper {
     }
 
     /**
-     * Connects the 'G' icon button directly to Supabase OAuth
-     * (`supabase.auth.signInWithOAuth({ provider: 'google' })`).
-     * Reopens X Flox via `xflox://auth-callback`.
+     * Legacy method retained as a safe in-app guard; external browser OAuth redirects to supabase.co
+     * are permanently disabled so login always stays natively inside X Flox.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun launchSupabaseGoogleOAuth(
         context: Context,
         onError: (String) -> Unit
     ) {
-        val oauthUrl = SupabaseAuthService.buildGoogleOAuthUrl()
-        if (oauthUrl.isNullOrBlank()) {
-            onError("Supabase Auth is not configured yet. Please add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets.")
-            return
-        }
-        try {
-            val intent = android.content.Intent(
-                android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse(oauthUrl)
-            ).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Throwable) {
-            onError(e.localizedMessage ?: "No browser app found to open Google Sign-In.")
-        }
+        onError("Use native in-app Google Sign-In.")
     }
 
     fun onGoogleSignInClicked(
@@ -184,43 +169,99 @@ object AuthHelper {
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
 
-                    if (!AppConfig.isSupabaseConfigured()) {
-                        onAuthError(
-                            "Supabase Auth is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
-                        )
+                    // 1) Primary: Custom self-owned backend server (BuildConfig.CUSTOM_SERVER_URL)
+                    if (AppConfig.isCustomServerConfigured()) {
+                        val customClient = CustomServerAuthClient()
+                        val customRes = customClient.signInWithGoogleIdToken(token)
+                        val customUser = customRes.getOrNull()
+                        if (customUser != null) {
+                            val customSession = SupabaseSession(
+                                userId = customUser.userId,
+                                email = customUser.email,
+                                fullName = customUser.fullName.ifBlank { customUser.username },
+                                username = customUser.username,
+                                accessToken = customUser.token,
+                                avatarUrl = customUser.avatarUrl,
+                                emailConfirmed = true,
+                                provider = "google_custom",
+                                faceVerified = true,
+                                hasExplicitUsername = customUser.username.isNotBlank()
+                            )
+                            runCatching {
+                                Firebase.auth
+                                    .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                                    .await()
+                            }
+                            runCatching {
+                                SupabaseSessionStore(context.applicationContext).saveSession(customSession)
+                            }
+                            if (onSupabaseAuthSuccess != null) {
+                                onSupabaseAuthSuccess(customSession)
+                            } else {
+                                onAuthError("Unable to finalize session.")
+                            }
+                            return@launch
+                        }
+                    }
+
+                    if (AppConfig.isSupabaseConfigured()) {
+                        val supabaseAuth = SupabaseAuthService()
+                        val sbResult = supabaseAuth.signInWithGoogleIdToken(token)
+                        val sbSession = sbResult.getOrElse { err ->
+                            onAuthError(err.localizedMessage ?: "Google sign-in failed. Please try again.")
+                            return@launch
+                        }
+                        runCatching {
+                            Firebase.auth
+                                .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                                .await()
+                        }
+                        runCatching {
+                            SupabaseSessionStore(context.applicationContext).saveSession(sbSession)
+                        }
+                        runCatching {
+                            supabaseAuth.syncUserProfileToSupabase(sbSession)
+                        }
+                        if (onSupabaseAuthSuccess != null) {
+                            onSupabaseAuthSuccess(sbSession)
+                        } else {
+                            onAuthError("Unable to finalize session.")
+                        }
                         return@launch
                     }
 
-                    // Strictly authenticate user identity & session via Supabase Auth (signInWith IDToken)
-                    val supabaseAuth = SupabaseAuthService()
-                    val sbResult = supabaseAuth.signInWithGoogleIdToken(token)
-                    val sbSession = sbResult.getOrElse { err ->
-                        onAuthError(err.localizedMessage ?: "Supabase Google sign-in failed. Please try again.")
-                        return@launch
-                    }
-
-                    // Silently bridge the same Google idToken to Firebase Auth strictly so Firebase
-                    // Realtime Database rules (auth != null) allow reels/feed/likes/comments sync.
-                    runCatching {
+                    // 3) Final fallback if only Firebase Auth is present
+                    val fbUser = runCatching {
                         Firebase.auth
                             .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                             .await()
-                    }.onFailure { bridgeErr ->
-                        Log.w(TAG, "Firebase data bridge notice: ${bridgeErr.message}")
+                            .user
+                    }.getOrNull()
+                    if (fbUser != null) {
+                        val fbSession = SupabaseSession(
+                            userId = fbUser.uid,
+                            email = fbUser.email.orEmpty(),
+                            fullName = fbUser.displayName.orEmpty(),
+                            username = "",
+                            accessToken = token,
+                            avatarUrl = fbUser.photoUrl?.toString().orEmpty(),
+                            emailConfirmed = true,
+                            provider = "google_firebase",
+                            faceVerified = true,
+                            hasExplicitUsername = false
+                        )
+                        runCatching {
+                            SupabaseSessionStore(context.applicationContext).saveSession(fbSession)
+                        }
+                        if (onSupabaseAuthSuccess != null) {
+                            onSupabaseAuthSuccess(fbSession)
+                        } else {
+                            onAuthSuccess(fbUser)
+                        }
+                        return@launch
                     }
 
-                    runCatching {
-                        SupabaseSessionStore(context.applicationContext).saveSession(sbSession)
-                    }
-                    runCatching {
-                        supabaseAuth.syncUserProfileToSupabase(sbSession)
-                    }
-                    if (onSupabaseAuthSuccess != null) {
-                        onSupabaseAuthSuccess(sbSession)
-                    } else {
-                        onAuthError("Unable to finalize Supabase session.")
-                    }
-                    return@launch
+                    onAuthError("Unable to complete Google Sign-In. Please try again.")
                 } else {
                     onAuthError("Unexpected credential type")
                 }

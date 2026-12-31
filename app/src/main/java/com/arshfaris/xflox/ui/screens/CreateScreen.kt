@@ -259,7 +259,6 @@ fun CreateScreen(
     var showBeatSyncDialog by remember { mutableStateOf(false) }
 
     var isRecording by remember { mutableStateOf(false) }
-    var isStudioRecording by remember { mutableStateOf(false) }
     var isFinalizingVideo by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableLongStateOf(0L) }
     var timerSeconds by remember { mutableIntStateOf(0) }
@@ -446,8 +445,7 @@ fun CreateScreen(
             pendingSystemVideoUri = uri
             runCatching { systemVideoLauncher.launch(uri) }
                 .onFailure {
-                    isStudioRecording = true
-                    isRecording = true
+                    viewModel.postStatusMessage("System video camera unavailable — enable Camera permission or pick from Gallery")
                 }
         } else {
             val outFile = File(context.cacheDir, "xflox_cam_pic_${System.currentTimeMillis()}.jpg")
@@ -960,35 +958,6 @@ fun CreateScreen(
     fun toggleVideoRecording() {
         if (isFinalizingVideo) return
 
-        // Stop active Studio Video recording and encode playable MP4 clip
-        if (isRecording && isStudioRecording) {
-            val capturedSeconds = recordingSeconds.coerceIn(2L, 10L)
-            isRecording = false
-            isStudioRecording = false
-            isFinalizingVideo = true
-            scope.launch {
-                val encodedUri = recordStudioVideoMp4(
-                    context = context,
-                    durationSeconds = capturedSeconds,
-                    mirrorHorizontal = useFrontCamera
-                )
-                isFinalizingVideo = false
-                if (encodedUri != null) {
-                    capturedIsVideo = true
-                    capturedUri = encodedUri
-                } else {
-                    val outFile = File(context.cacheDir, "xflox_cam_vid_${System.currentTimeMillis()}.mp4")
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-                    pendingSystemVideoUri = uri
-                    runCatching { systemVideoLauncher.launch(uri) }
-                        .onFailure {
-                            viewModel.postStatusMessage("Video recorder unavailable — pick a video from Gallery")
-                        }
-                }
-            }
-            return
-        }
-
         if (isRecording) {
             activeRecording?.stop()
             activeRecording = null
@@ -1029,7 +998,6 @@ fun CreateScreen(
         if (hasMicPermission) {
             pending = pending.withAudioEnabled()
         }
-        isStudioRecording = false
         isRecording = true
         if (isTwinPart1) twinStage = TwinCloneStage.RECORDING_PART_1
         if (isTwinPart2) twinStage = TwinCloneStage.RECORDING_PART_2
@@ -3070,141 +3038,6 @@ private fun analyzeCameraBitmap(bitmap: Bitmap, strictEmulatorChecks: Boolean): 
     )
 }
 
-
-private suspend fun recordStudioVideoMp4(
-    context: Context,
-    durationSeconds: Long,
-    mirrorHorizontal: Boolean
-): Uri? = withContext(Dispatchers.Default) {
-    val width = 360
-    val height = 640
-    val fps = 20
-    val totalFrames = (durationSeconds.coerceIn(2L, 10L) * fps).toInt()
-    val outFile = File(context.cacheDir, "xflox_studio_video_${System.currentTimeMillis()}.mp4")
-    var sourceBmp: Bitmap? = null
-    var codec: MediaCodec? = null
-    var muxer: MediaMuxer? = null
-    var inputSurface: android.view.Surface? = null
-    var muxerStarted = false
-
-    try {
-        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-        sourceBmp = BitmapFactory.decodeResource(
-            context.resources,
-            R.drawable.img_camera_studio_preview_1797743656573,
-            opts
-        ) ?: return@withContext null
-
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-            )
-            setInteger(MediaFormat.KEY_BIT_RATE, 1_400_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-
-        codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            inputSurface = createInputSurface()
-            start()
-        }
-        muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-        val bufferInfo = MediaCodec.BufferInfo()
-        var videoTrackIndex = -1
-        var lastPtsUs = -1L
-        val frameDurationUs = 1_000_000L / fps
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val matrix = Matrix()
-        val baseScale = maxOf(
-            width.toFloat() / sourceBmp.width.coerceAtLeast(1),
-            height.toFloat() / sourceBmp.height.coerceAtLeast(1)
-        )
-
-        fun drainEncoder(endOfStream: Boolean) {
-            val encoder = codec
-            val m = muxer
-            if (endOfStream) {
-                encoder.signalEndOfInputStream()
-            }
-            while (true) {
-                val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
-                when {
-                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (!endOfStream) break
-                    }
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (!muxerStarted) {
-                            videoTrackIndex = m.addTrack(encoder.outputFormat)
-                            m.start()
-                            muxerStarted = true
-                        }
-                    }
-                    outIndex >= 0 -> {
-                        val encodedData = encoder.getOutputBuffer(outIndex)
-                        if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 &&
-                            bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0
-                        ) {
-                            if (bufferInfo.presentationTimeUs <= lastPtsUs) {
-                                bufferInfo.presentationTimeUs = lastPtsUs + frameDurationUs
-                            }
-                            lastPtsUs = bufferInfo.presentationTimeUs
-                            encodedData.position(bufferInfo.offset)
-                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                            m.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
-                        }
-                        encoder.releaseOutputBuffer(outIndex, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            break
-                        }
-                    }
-                }
-            }
-        }
-
-        val surface = inputSurface ?: return@withContext null
-        for (frame in 0 until totalFrames) {
-            drainEncoder(false)
-            val progress = frame.toFloat() / totalFrames.coerceAtLeast(1)
-            val kenBurnsZoom = 1.0f + 0.08f * kotlin.math.sin(progress * Math.PI).toFloat()
-            val scale = baseScale * kenBurnsZoom
-
-            val canvas = surface.lockCanvas(null)
-            try {
-                canvas.drawColor(android.graphics.Color.BLACK)
-                matrix.reset()
-                matrix.postTranslate(-sourceBmp.width / 2f, -sourceBmp.height / 2f)
-                matrix.postScale(if (mirrorHorizontal) -scale else scale, scale)
-                matrix.postTranslate(width / 2f, height / 2f)
-                canvas.drawBitmap(sourceBmp, matrix, paint)
-            } finally {
-                surface.unlockCanvasAndPost(canvas)
-            }
-            Thread.sleep(6L)
-        }
-        drainEncoder(true)
-
-        if (outFile.exists() && outFile.length() > 1024L) {
-            Uri.fromFile(outFile)
-        } else {
-            outFile.delete()
-            null
-        }
-    } catch (e: Exception) {
-        Log.w(CREATE_TAG, "Studio video encoding failed", e)
-        runCatching { outFile.delete() }
-        null
-    } finally {
-        runCatching { inputSurface?.release() }
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
-        runCatching { if (muxerStarted) muxer?.stop() }
-        runCatching { muxer?.release() }
-        runCatching { sourceBmp?.recycle() }
-    }
-}
 
 private suspend fun loadReviewThumbnail(context: Context, uri: Uri, isVideo: Boolean): ImageBitmap? =
     withContext(Dispatchers.IO) {

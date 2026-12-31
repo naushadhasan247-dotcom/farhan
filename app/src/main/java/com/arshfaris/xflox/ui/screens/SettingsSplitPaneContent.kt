@@ -295,7 +295,9 @@ internal fun SettingsSplitPaneContent(
                     item(key = "origami_hero_polygon") {
                         OrigamiFoldedHeroPolygonCard(
                             photoUrl = profile.photoUrl,
-                            displayName = profile.displayName.ifBlank { "Arsh Faris" },
+                            displayName = profile.displayName.ifBlank {
+                                resolvedHandle.removePrefix("@").ifBlank { "Member" }
+                            },
                             handleText = resolvedHandle,
                             subtitle = "Personal & Account Settings",
                             isVerified = profile.isVipActive || isOwnerProfile || isAdminUser || resolvedHandle == "@arsh_faris23",

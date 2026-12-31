@@ -204,6 +204,9 @@ class XfloxViewModel(
 
     private val _customFollowersCache = MutableStateFlow<Map<String, List<UserProfile>>>(emptyMap())
     private val _customFollowingCache = MutableStateFlow<Map<String, List<UserProfile>>>(emptyMap())
+    private val _customReels = MutableStateFlow<List<ReelItem>>(emptyList())
+    private val _customFeedPosts = MutableStateFlow<List<FeedPost>>(emptyList())
+    private val _customStories = MutableStateFlow<List<StoryItem>>(emptyList())
 
     private val _requireAdForUsernameChange = MutableStateFlow(false)
     val requireAdForUsernameChange: StateFlow<Boolean> = _requireAdForUsernameChange.asStateFlow()
@@ -541,11 +544,13 @@ class XfloxViewModel(
     private val _isLoadingSmartReplies = MutableStateFlow(false)
     val isLoadingSmartReplies: StateFlow<Boolean> = _isLoadingSmartReplies.asStateFlow()
 
-    val reels: StateFlow<List<ReelItem>> = combine<List<ReelItem>, List<ReelItem>, List<ReelItem>>(
+    val reels: StateFlow<List<ReelItem>> = combine(
         repository.observeReels().catch { emit(emptyList()) },
-        supabaseRealtime?.reelsFlow ?: flowOf<List<ReelItem>>(emptyList())
-    ) { rtdbReels, sbReels ->
+        supabaseRealtime?.reelsFlow ?: flowOf<List<ReelItem>>(emptyList()),
+        _customReels
+    ) { rtdbReels, sbReels, customReels ->
         val merged = linkedMapOf<String, ReelItem>()
+        customReels.forEach { merged[it.id] = it }
         rtdbReels.forEach { merged[it.id] = it }
         sbReels.forEach { sb ->
             val prev = merged[sb.id]
@@ -560,11 +565,13 @@ class XfloxViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val feedPosts: StateFlow<List<FeedPost>> = combine<List<FeedPost>, List<FeedPost>, List<FeedPost>>(
+    val feedPosts: StateFlow<List<FeedPost>> = combine(
         repository.observeFeedPosts().catch { emit(emptyList()) },
-        supabaseRealtime?.postsFlow ?: flowOf<List<FeedPost>>(emptyList())
-    ) { rtdbPosts, sbPosts ->
+        supabaseRealtime?.postsFlow ?: flowOf<List<FeedPost>>(emptyList()),
+        _customFeedPosts
+    ) { rtdbPosts, sbPosts, customPosts ->
         val merged = linkedMapOf<String, FeedPost>()
+        customPosts.forEach { merged[it.id] = it }
         rtdbPosts.forEach { merged[it.id] = it }
         sbPosts.forEach { sb ->
             val prev = merged[sb.id]
@@ -577,12 +584,14 @@ class XfloxViewModel(
         combine(
             repository.observeActiveStories().catch { emit(emptyList()) },
             supabaseRealtime?.storiesFlow ?: flowOf<List<StoryItem>>(emptyList()),
+            _customStories,
             closeFriendAuthorsForMe,
             users
-        ) { rtdbStories, sbStories, allowedAuthors, allUsers ->
+        ) { rtdbStories, sbStories, customStories, allowedAuthors, allUsers ->
             val now = System.currentTimeMillis()
             val usersByUid = allUsers.associateBy { it.uid }
             val merged = linkedMapOf<String, StoryItem>()
+            customStories.forEach { merged[it.id] = it }
             rtdbStories.forEach { merged[it.id] = it }
             sbStories.forEach { sb ->
                 val prev = merged[sb.id]
@@ -997,6 +1006,15 @@ class XfloxViewModel(
                     upsertCustomUsers(blocked)
                 }
                 refreshConnectionsFromCustomServer(currentUserId)
+                customApiClient.fetchFeedPosts().onSuccess { posts ->
+                    if (posts.isNotEmpty()) _customFeedPosts.value = posts
+                }
+                customApiClient.fetchReels().onSuccess { items ->
+                    if (items.isNotEmpty()) _customReels.value = items
+                }
+                customApiClient.fetchStories().onSuccess { items ->
+                    if (items.isNotEmpty()) _customStories.value = items
+                }
             }
             viewModelScope.launch {
                 customSocketClient.profileCountsEvents.collect { evt ->
@@ -1987,7 +2005,11 @@ class XfloxViewModel(
                         expiresAt = System.currentTimeMillis() + 86_400_000L
                     )
                     val sbRes = supabaseRealtime?.publishStory(storyObj)
-                    if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                    val customRes = if (AppConfig.isCustomServerConfigured()) {
+                        customApiClient.publishStory(storyObj)
+                    } else null
+                    _customStories.update { prev -> (listOf(storyObj) + prev).distinctBy { it.id } }
+                    if (rtdbRes.isSuccess || sbRes?.isSuccess == true || customRes?.isSuccess == true) {
                         _statusMessage.value = if (audience == "CLOSE_FRIENDS") {
                             "Close Friends Story is live!"
                         } else {
@@ -2120,7 +2142,11 @@ class XfloxViewModel(
                     createdAt = System.currentTimeMillis()
                 )
                 val sbRes = supabaseRealtime?.publishPost(postObj)
-                if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                val customRes = if (AppConfig.isCustomServerConfigured()) {
+                    customApiClient.publishPost(postObj)
+                } else null
+                _customFeedPosts.update { prev -> (listOf(postObj) + prev).distinctBy { it.id } }
+                if (rtdbRes.isSuccess || sbRes?.isSuccess == true || customRes?.isSuccess == true) {
                     _statusMessage.value = "Post published to Feed!"
                     onComplete()
                 } else {
@@ -3836,9 +3862,10 @@ class XfloxViewModel(
                 return@launch
             }
             val resolvedMusic = musicResult.getOrDefault(ResolvedMusicAttachment())
-            storageService.uploadReelToFirebaseStorage(
+            storageService.uploadMedia(
                 uri = videoUri,
-                userId = currentUserId,
+                folder = "reels/$currentUserId",
+                fallbackMimeType = "video/mp4",
                 extension = "mp4"
             ).fold(
                 onSuccess = { videoUrl ->
@@ -3877,7 +3904,11 @@ class XfloxViewModel(
                         createdAt = System.currentTimeMillis()
                     )
                     val sbRes = supabaseRealtime?.publishReel(reelObj)
-                    if (rtdbRes.isSuccess || sbRes?.isSuccess == true) {
+                    val customRes = if (AppConfig.isCustomServerConfigured()) {
+                        customApiClient.publishReel(reelObj)
+                    } else null
+                    _customReels.update { prev -> (listOf(reelObj) + prev).distinctBy { it.id } }
+                    if (rtdbRes.isSuccess || sbRes?.isSuccess == true || customRes?.isSuccess == true) {
                         _statusMessage.value = "Reel uploaded & published!"
                         onComplete()
                     } else {

@@ -82,6 +82,141 @@ enum class CameraFilterPreset(
         previewSwatchBottom = Color(0xFF1E293B)
     ),
 
+    SMOOTH(
+        displayName = "Smooth",
+        category = FilterCategory.BEAUTY_GLOW,
+        matrixValues = floatArrayOf(
+            1.12f, 0.05f, 0.03f, 0f, 14f,
+            0.03f, 1.11f, 0.03f, 0f, 12f,
+            0.03f, 0.04f, 1.10f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFFEDF5),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFF9A8D4),
+        vignetteAlpha = 0.04f,
+        bloomColor = Color(0xFFFFF5F8),
+        bloomAlpha = 0.28f,
+        isSoftSkin = true,
+        previewSwatchTop = Color(0xFFFFF1F6),
+        previewSwatchBottom = Color(0xFFF472B6)
+    ),
+
+    WARM(
+        displayName = "Warm",
+        category = FilterCategory.AESTHETIC,
+        matrixValues = floatArrayOf(
+            1.20f, 0.06f, 0.0f, 0f, 14f,
+            0.03f, 1.10f, 0.0f, 0f, 6f,
+            0.0f, 0.0f, 0.92f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF59E0B),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFFFBBF24),
+        vignetteAlpha = 0.08f,
+        leakColor = Color(0xFFFB923C),
+        leakAlpha = 0.14f,
+        previewSwatchTop = Color(0xFFFDE68A),
+        previewSwatchBottom = Color(0xFFD97706)
+    ),
+
+    COOL(
+        displayName = "Cool",
+        category = FilterCategory.AESTHETIC,
+        matrixValues = floatArrayOf(
+            0.94f, 0.02f, 0.06f, 0f, -4f,
+            0.02f, 1.06f, 0.08f, 0f, 4f,
+            0.04f, 0.08f, 1.24f, 0f, 16f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF38BDF8),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFF00F2FF),
+        vignetteAlpha = 0.08f,
+        bloomColor = Color(0xFFE0F2FE),
+        bloomAlpha = 0.16f,
+        previewSwatchTop = Color(0xFFBAE6FD),
+        previewSwatchBottom = Color(0xFF0369A1)
+    ),
+
+    VINTAGE(
+        displayName = "Vintage",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            1.12f, 0.10f, 0.04f, 0f, 12f,
+            0.06f, 1.04f, 0.04f, 0f, 8f,
+            0.02f, 0.06f, 0.88f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFD97706),
+        overlayAlpha = 0.10f,
+        glowAccent = Color(0xFFFCD34D),
+        vignetteAlpha = 0.22f,
+        leakColor = Color(0xFFFB923C),
+        leakAlpha = 0.14f,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFFDE68A),
+        previewSwatchBottom = Color(0xFF78350F)
+    ),
+
+    VIVID(
+        displayName = "Vivid",
+        category = FilterCategory.VIBRANT,
+        matrixValues = floatArrayOf(
+            1.30f, -0.05f, -0.05f, 0f, 6f,
+            -0.05f, 1.30f, -0.05f, 0f, 6f,
+            -0.05f, -0.05f, 1.32f, 0f, 8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF22D3EE),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFF38BDF8),
+        vignetteAlpha = 0.08f,
+        previewSwatchTop = Color(0xFF22D3EE),
+        previewSwatchBottom = Color(0xFFF43F5E)
+    ),
+
+    BW(
+        displayName = "B&W",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            0.33f, 0.59f, 0.11f, 0f, -6f,
+            0.33f, 0.59f, 0.11f, 0f, -6f,
+            0.33f, 0.59f, 0.11f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color.Transparent,
+        overlayAlpha = 0f,
+        glowAccent = Color(0xFFE2E8F0),
+        vignetteAlpha = 0.26f,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFF8FAFC),
+        previewSwatchBottom = Color(0xFF0F172A)
+    ),
+
+    NEON_GLOW(
+        displayName = "Neon Glow",
+        category = FilterCategory.NEON_AR,
+        matrixValues = floatArrayOf(
+            1.18f, -0.04f, 0.22f, 0f, 4f,
+            -0.04f, 1.14f, 0.18f, 0f, 6f,
+            0.22f, 0.18f, 1.44f, 0f, 22f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF00F2FF),
+        overlayAlpha = 0.09f,
+        glowAccent = Color(0xFFFF007F),
+        vignetteAlpha = 0.18f,
+        leakColor = Color(0xFFFF007F),
+        leakAlpha = 0.20f,
+        bloomColor = Color(0xFF00F2FF),
+        bloomAlpha = 0.24f,
+        hasChromaticSplit = true,
+        previewSwatchTop = Color(0xFF00F2FF),
+        previewSwatchBottom = Color(0xFFFF007F)
+    ),
+
     // -------------------------------------------------------------------------
     // Pro Beauty, Smooth Skin, Cyberpunk Neon & AR Glow Studio Presets
     // -------------------------------------------------------------------------
@@ -757,7 +892,13 @@ enum class CameraFilterPreset(
             if (clean.equals("Soft Peach", ignoreCase = true) || clean.equals("Peach Glow", ignoreCase = true)) return SOFT_PEACH
             if (clean.equals("Natural HD", ignoreCase = true)) return NATURAL_HD
             if (clean.equals("Moody Dark", ignoreCase = true)) return AESTHETIC_MOODY
-            if (clean.equals("B&W Noir", ignoreCase = true)) return NOIR_PRO
+            if (clean.equals("Smooth", ignoreCase = true)) return SMOOTH
+            if (clean.equals("Warm", ignoreCase = true)) return WARM
+            if (clean.equals("Cool", ignoreCase = true)) return COOL
+            if (clean.equals("Vintage", ignoreCase = true)) return VINTAGE
+            if (clean.equals("Vivid", ignoreCase = true)) return VIVID
+            if (clean.equals("B&W", ignoreCase = true) || clean.equals("BW", ignoreCase = true) || clean.equals("B&W Noir", ignoreCase = true)) return BW
+            if (clean.equals("Neon Glow", ignoreCase = true)) return NEON_GLOW
             return entries.firstOrNull {
                 it.displayName.equals(clean, ignoreCase = true) || it.name.equals(clean, ignoreCase = true)
             } ?: ORIGINAL

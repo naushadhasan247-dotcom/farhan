@@ -1139,7 +1139,7 @@ fun SovereignAdminCoreDialog(
                                                         ) {
                                                             UserAvatar(
                                                                 photoUrl = ownerProfile.photoUrl,
-                                                                displayName = "Arsh Faris",
+                                                                displayName = ownerProfile.displayName.ifBlank { "Owner" },
                                                                 size = 44.dp
                                                             )
                                                         }

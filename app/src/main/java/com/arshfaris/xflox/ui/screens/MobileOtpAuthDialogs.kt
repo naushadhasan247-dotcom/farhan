@@ -55,9 +55,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.DisposableEffect
 import com.arshfaris.xflox.data.CountryDialOption
 import com.arshfaris.xflox.data.CustomMobileAuthUser
 import com.arshfaris.xflox.data.CustomServerAuthClient
+import com.arshfaris.xflox.data.CustomSocketIoClient
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
@@ -72,24 +74,29 @@ import kotlinx.coroutines.launch
 
 /**
  * Global Mobile Number Login, Instant In-App OTP Verification, and
- * Mobile Number Forgot Password / Reset Password flow backed by BuildConfig.CUSTOM_SERVER_URL.
+ * Mobile Number Forgot Password / Reset Password flow backed by BuildConfig.CUSTOM_SERVER_URL
+ * with live Socket.IO (`otp_received`) + polling (`check-otp`) and one-tap Auto-Fill & Verify.
  */
 @Composable
 fun MobileOtpAuthDialog(
     initialResetMode: Boolean = false,
+    initialCountry: CountryDialOption = CustomServerAuthClient.DEFAULT_COUNTRY,
+    initialPhoneDigits: String = "",
+    autoSendOnOpen: Boolean = false,
     onAuthenticated: (CustomMobileAuthUser) -> Unit,
     onPasswordResetSuccess: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val client = remember { CustomServerAuthClient() }
+    val otpSocket = remember { CustomSocketIoClient() }
 
     var isResetMode by remember { mutableStateOf(initialResetMode) }
     var countries by remember { mutableStateOf(CustomServerAuthClient.GLOBAL_COUNTRIES) }
-    var selectedCountry by remember { mutableStateOf(CustomServerAuthClient.DEFAULT_COUNTRY) }
+    var selectedCountry by remember { mutableStateOf(initialCountry) }
     var showCountryPicker by remember { mutableStateOf(false) }
 
-    var phoneInput by remember { mutableStateOf("") }
+    var phoneInput by remember { mutableStateOf(initialPhoneDigits.filter { it.isDigit() }.take(15)) }
     var otpInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
     var confirmPasswordInput by remember { mutableStateOf("") }
@@ -101,6 +108,10 @@ fun MobileOtpAuthDialog(
     var isWorking by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(otpSocket) {
+        onDispose { otpSocket.stop() }
+    }
 
     LaunchedEffect(Unit) {
         val remote = client.fetchCountries()
@@ -116,11 +127,28 @@ fun MobileOtpAuthDialog(
         }
     }
 
+    // Listen to real-time Socket.IO `otp_received` events alongside check-otp polling
+    LaunchedEffect(otpSentForPhone) {
+        val target = otpSentForPhone ?: return@LaunchedEffect
+        otpSocket.subscribeOtp(target)
+        otpSocket.otpEvents.collect { evt ->
+            if (evt.otpCode.length == 6 &&
+                (evt.fullPhone.isBlank() || evt.fullPhone.equals(target, ignoreCase = true) ||
+                    target.endsWith(evt.fullPhone.filter { it.isDigit() }.takeLast(10)))
+            ) {
+                deliveredOtpCode = evt.otpCode
+                if (otpInput.isBlank()) {
+                    otpInput = evt.otpCode
+                }
+            }
+        }
+    }
+
     // Instant in-app OTP polling while awaiting verification
     LaunchedEffect(otpSentForPhone) {
         val target = otpSentForPhone ?: return@LaunchedEffect
         deliveredOtpCode = null
-        repeat(15) {
+        repeat(24) {
             val polled = client.checkMobileOtp(target)
             if (polled != null) {
                 deliveredOtpCode = polled.otpCode
@@ -129,7 +157,7 @@ fun MobileOtpAuthDialog(
                 }
                 return@LaunchedEffect
             }
-            delay(2000L)
+            delay(1500L)
         }
     }
 
@@ -138,6 +166,9 @@ fun MobileOtpAuthDialog(
         if (digits.length < 4) {
             errorText = "Enter a valid mobile number."
             return
+        }
+        client.normalizePhone(selectedCountry.dialCode, digits)?.let { (_, normalizedPhone) ->
+            otpSocket.subscribeOtp(normalizedPhone)
         }
         isWorking = true
         errorText = null
@@ -155,6 +186,12 @@ fun MobileOtpAuthDialog(
                     errorText = err.localizedMessage ?: "Unable to send OTP right now."
                 }
             )
+        }
+    }
+
+    LaunchedEffect(autoSendOnOpen) {
+        if (autoSendOnOpen && phoneInput.length >= 4 && otpSentForPhone == null) {
+            sendOtp()
         }
     }
 
@@ -319,21 +356,60 @@ fun MobileOtpAuthDialog(
 
                 if (otpSentForPhone != null) {
                     if (!deliveredOtpCode.isNullOrBlank()) {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(NeonCyan.copy(alpha = 0.14f))
                                 .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "In-App OTP: $deliveredOtpCode",
-                                color = NeonCyan,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp,
-                                letterSpacing = 2.sp
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Instant In-App OTP",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = deliveredOtpCode.orEmpty(),
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    letterSpacing = 2.5.sp
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = NeonMint.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clickable(enabled = !isWorking) {
+                                        val code = deliveredOtpCode.orEmpty()
+                                        if (code.length == 6) {
+                                            otpInput = code
+                                            if (!isResetMode) {
+                                                submitVerification()
+                                            }
+                                        }
+                                    }
+                                    .testTag("mobile_otp_autofill_verify_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isResetMode) "Auto-Fill" else "Auto-Fill & Verify",
+                                        color = NeonMint,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -492,7 +568,7 @@ fun MobileOtpAuthDialog(
 }
 
 @Composable
-private fun GlobalCountryPickerDialog(
+internal fun GlobalCountryPickerDialog(
     countries: List<CountryDialOption>,
     selected: CountryDialOption,
     onSelect: (CountryDialOption) -> Unit,
