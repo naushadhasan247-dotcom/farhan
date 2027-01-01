@@ -1,5 +1,18 @@
 package com.arshfaris.xflox.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.Gravity
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +69,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.DisposableEffect
 import com.arshfaris.xflox.data.CountryDialOption
 import com.arshfaris.xflox.data.CustomMobileAuthUser
 import com.arshfaris.xflox.data.CustomServerAuthClient
-import com.arshfaris.xflox.data.CustomSocketIoClient
+import com.arshfaris.xflox.data.OtpLockedException
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurface
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
@@ -75,7 +88,7 @@ import kotlinx.coroutines.launch
 /**
  * Global Mobile Number Login, Instant In-App OTP Verification, and
  * Mobile Number Forgot Password / Reset Password flow backed by BuildConfig.CUSTOM_SERVER_URL
- * with live Socket.IO (`otp_received`) + polling (`check-otp`) and one-tap Auto-Fill & Verify.
+ * with the OTP read from the send response, a top notification banner and one-tap Auto-Fill.
  */
 @Composable
 fun MobileOtpAuthDialog(
@@ -89,7 +102,6 @@ fun MobileOtpAuthDialog(
 ) {
     val scope = rememberCoroutineScope()
     val client = remember { CustomServerAuthClient() }
-    val otpSocket = remember { CustomSocketIoClient() }
 
     var isResetMode by remember { mutableStateOf(initialResetMode) }
     var countries by remember { mutableStateOf(CustomServerAuthClient.GLOBAL_COUNTRIES) }
@@ -108,9 +120,15 @@ fun MobileOtpAuthDialog(
     var isWorking by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var bannerOtp by remember { mutableStateOf<String?>(null) }
+    var bannerId by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(otpSocket) {
-        onDispose { otpSocket.stop() }
+    // Auto-dismiss the notification banner after 15 seconds
+    LaunchedEffect(bannerId) {
+        if (bannerOtp != null) {
+            delay(15_000L)
+            bannerOtp = null
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -127,58 +145,26 @@ fun MobileOtpAuthDialog(
         }
     }
 
-    // Listen to real-time Socket.IO `otp_received` events alongside check-otp polling
-    LaunchedEffect(otpSentForPhone) {
-        val target = otpSentForPhone ?: return@LaunchedEffect
-        otpSocket.subscribeOtp(target)
-        otpSocket.otpEvents.collect { evt ->
-            if (evt.otpCode.length == 6 &&
-                (evt.fullPhone.isBlank() || evt.fullPhone.equals(target, ignoreCase = true) ||
-                    target.endsWith(evt.fullPhone.filter { it.isDigit() }.takeLast(10)))
-            ) {
-                deliveredOtpCode = evt.otpCode
-                if (otpInput.isBlank()) {
-                    otpInput = evt.otpCode
-                }
-            }
-        }
-    }
-
-    // Instant in-app OTP polling while awaiting verification
-    LaunchedEffect(otpSentForPhone) {
-        val target = otpSentForPhone ?: return@LaunchedEffect
-        deliveredOtpCode = null
-        repeat(24) {
-            val polled = client.checkMobileOtp(target)
-            if (polled != null) {
-                deliveredOtpCode = polled.otpCode
-                if (otpInput.isBlank()) {
-                    otpInput = polled.otpCode
-                }
-                return@LaunchedEffect
-            }
-            delay(1500L)
-        }
-    }
-
     fun sendOtp() {
         val digits = phoneInput.filter { it.isDigit() }
         if (digits.length < 4) {
             errorText = "Enter a valid mobile number."
             return
         }
-        client.normalizePhone(selectedCountry.dialCode, digits)?.let { (_, normalizedPhone) ->
-            otpSocket.subscribeOtp(normalizedPhone)
-        }
         isWorking = true
         errorText = null
         statusText = null
+        bannerOtp = null
         scope.launch {
             client.sendMobileOtp(selectedCountry.dialCode, digits).fold(
                 onSuccess = { dispatched ->
                     isWorking = false
                     otpSentForPhone = dispatched.fullPhone
-                    resendCooldownSec = 60
+                    resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
+                    otpInput = ""
+                    deliveredOtpCode = dispatched.otp
+                    bannerOtp = dispatched.otp
+                    bannerId += 1
                     statusText = "6-digit OTP ready for ${dispatched.fullPhone}"
                 },
                 onFailure = { err ->
@@ -195,6 +181,15 @@ fun MobileOtpAuthDialog(
         }
     }
 
+    fun clearLockedOtp(err: Throwable) {
+        if (err is OtpLockedException) {
+            otpInput = ""
+            deliveredOtpCode = null
+            bannerOtp = null
+            statusText = null
+        }
+    }
+
     fun submitVerification() {
         val digits = phoneInput.filter { it.isDigit() }
         val cleanOtp = otpInput.filter { it.isDigit() }
@@ -202,6 +197,7 @@ fun MobileOtpAuthDialog(
             errorText = "Enter the 6-digit OTP code."
             return
         }
+        bannerOtp = null
         if (isResetMode) {
             if (newPasswordInput.length < 6) {
                 errorText = "New password must be at least 6 characters."
@@ -227,6 +223,7 @@ fun MobileOtpAuthDialog(
                     onFailure = { err ->
                         isWorking = false
                         errorText = err.localizedMessage ?: "Password reset failed."
+                        clearLockedOtp(err)
                     }
                 )
             }
@@ -246,6 +243,7 @@ fun MobileOtpAuthDialog(
                     onFailure = { err ->
                         isWorking = false
                         errorText = err.localizedMessage ?: "Verification failed."
+                        clearLockedOtp(err)
                     }
                 )
             }
@@ -554,6 +552,21 @@ fun MobileOtpAuthDialog(
         }
     )
 
+    bannerOtp?.let { code ->
+        key(bannerId) {
+            OtpNotificationBanner(
+                otp = code,
+                onAutoFill = {
+                    otpInput = code
+                    errorText = null
+                    bannerOtp = null
+                    if (!isResetMode && !isWorking) submitVerification()
+                },
+                onCopied = { statusText = "OTP copied to clipboard" }
+            )
+        }
+    }
+
     if (showCountryPicker) {
         GlobalCountryPickerDialog(
             countries = countries,
@@ -564,6 +577,88 @@ fun MobileOtpAuthDialog(
             },
             onDismiss = { showCountryPicker = false }
         )
+    }
+}
+
+/** Android-style heads-up notification, shown in its own window above the sign-in dialog. */
+@Composable
+private fun OtpNotificationBanner(
+    otp: String,
+    onAutoFill: () -> Unit,
+    onCopied: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.apply {
+                setGravity(Gravity.TOP)
+                clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                // Not focusable: touches and the keyboard stay with the dialog underneath
+                addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                setWindowAnimations(0)
+            }
+        }
+
+        val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+        AnimatedVisibility(
+            visibleState = visibility,
+            enter = slideInVertically { -it } + fadeIn()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = GlassSurfaceElevated.copy(alpha = 0.98f),
+                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("otp_notification_banner")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        text = "X Flox Security • Now",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Your verification code is $otp",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onAutoFill,
+                            modifier = Modifier.testTag("otp_banner_autofill")
+                        ) {
+                            Text("Auto-Fill", color = NeonMint, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(otp))
+                                onCopied()
+                            },
+                            modifier = Modifier.testTag("otp_banner_copy")
+                        ) {
+                            Text("Copy", color = NeonCyan, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

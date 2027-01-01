@@ -67,6 +67,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arshfaris.xflox.R
 import com.arshfaris.xflox.data.AuthHelper
 import com.arshfaris.xflox.data.AuthLoginOutcome
+import com.arshfaris.xflox.data.AuthSessionPrefs
+import com.arshfaris.xflox.data.OtpLockedException
 import com.arshfaris.xflox.data.EmailVerificationPendingException
 import com.arshfaris.xflox.data.PasswordResetChallenge
 import com.arshfaris.xflox.data.SignUpChallenge
@@ -100,7 +102,6 @@ import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.data.CountryDialOption
 import com.arshfaris.xflox.data.CustomMobileAuthUser
 import com.arshfaris.xflox.data.CustomServerAuthClient
-import com.arshfaris.xflox.data.CustomSocketIoClient
 import com.arshfaris.xflox.ui.theme.NeonDanger
 import com.arshfaris.xflox.ui.theme.NeonMagenta
 import kotlinx.coroutines.delay
@@ -124,6 +125,37 @@ fun AuthScreen(
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context.applicationContext) }
 
+    // Every successful login is saved before leaving this screen
+    val finishLogin: (SupabaseSession) -> Unit = { session ->
+        scope.launch {
+            runCatching { sessionStore.saveSession(session) }
+            AuthSessionPrefs.save(context, session)
+            onSupabaseAuthSuccess(session)
+        }
+    }
+
+    // Saved login: go straight to Home with no network call and no login UI
+    var isRestoringSession by remember {
+        mutableStateOf(
+            externalRecoverySession == null &&
+                externalErrorMessage.isNullOrBlank() &&
+                AuthSessionPrefs.hasSession(context)
+        )
+    }
+    if (isRestoringSession) {
+        LaunchedEffect(Unit) {
+            // An empty store means the app already logged this user out
+            val saved = runCatching { sessionStore.loadSession() }.getOrNull()
+            if (saved != null) {
+                onSupabaseAuthSuccess(saved)
+            } else {
+                AuthSessionPrefs.clear(context)
+                isRestoringSession = false
+            }
+        }
+        return
+    }
+
     // Anti-Spyware Screen Protection: block screenshots & screen recording on Login, OTP & Reset screens
     com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
 
@@ -141,19 +173,6 @@ fun AuthScreen(
     }
 
     val customAuthClient = remember { CustomServerAuthClient() }
-    val otpSocket = remember { CustomSocketIoClient() }
-    var globalCountries by remember { mutableStateOf(CustomServerAuthClient.GLOBAL_COUNTRIES) }
-
-    DisposableEffect(otpSocket) {
-        onDispose { otpSocket.stop() }
-    }
-
-    LaunchedEffect(Unit) {
-        val fetched = customAuthClient.fetchCountries()
-        if (fetched.isNotEmpty()) {
-            globalCountries = fetched
-        }
-    }
 
     fun customUserToSession(user: CustomMobileAuthUser, provider: String): SupabaseSession {
         return SupabaseSession(
@@ -170,7 +189,7 @@ fun AuthScreen(
         )
     }
 
-    // Create Account dialog state (Mobile Number default + Email option)
+    // Create Account (email only) and Mobile OTP dialog state
     var showCreateAccountDialog by remember { mutableStateOf(false) }
     var showMobileOtpDialog by remember { mutableStateOf(false) }
     var mobileOtpResetMode by remember { mutableStateOf(false) }
@@ -178,13 +197,9 @@ fun AuthScreen(
     var prefillMobileDigits by remember { mutableStateOf("") }
     var prefillMobileAutoSend by remember { mutableStateOf(false) }
 
-    var signUpIsMobileMode by remember { mutableStateOf(true) }
-    var signUpCountry by remember { mutableStateOf(CustomServerAuthClient.DEFAULT_COUNTRY) }
-    var showSignUpCountryPicker by remember { mutableStateOf(false) }
-    var signUpPhoneInput by remember { mutableStateOf("") }
     var signUpOtpInput by remember { mutableStateOf("") }
     var signUpOtpSentPhone by remember { mutableStateOf<String?>(null) }
-    var signUpDeliveredOtp by remember { mutableStateOf<String?>(null) }
+    var signUpVerifiedUser by remember { mutableStateOf<CustomMobileAuthUser?>(null) }
     var signUpIsSendingOtp by remember { mutableStateOf(false) }
     var signUpOtpStatus by remember { mutableStateOf<String?>(null) }
 
@@ -198,41 +213,6 @@ fun AuthScreen(
     var signUpError by remember { mutableStateOf<String?>(null) }
     var usernameCheckState by remember { mutableStateOf<String>("idle") } // idle, checking, available, taken, invalid
     var usernameSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-
-    LaunchedEffect(showCreateAccountDialog, signUpOtpSentPhone) {
-        if (!showCreateAccountDialog) return@LaunchedEffect
-        val target = signUpOtpSentPhone ?: return@LaunchedEffect
-        signUpDeliveredOtp = null
-        otpSocket.subscribeOtp(target)
-        val socketJob = launch {
-            otpSocket.otpEvents.collect { evt ->
-                val matchesTarget = evt.fullPhone.isBlank() ||
-                    evt.fullPhone.equals(target, ignoreCase = true) ||
-                    (!target.contains("@") && target.endsWith(evt.fullPhone.filter { it.isDigit() }.takeLast(10)))
-                if (evt.otpCode.length == 6 && matchesTarget) {
-                    signUpDeliveredOtp = evt.otpCode
-                    if (signUpOtpInput.isBlank()) {
-                        signUpOtpInput = evt.otpCode
-                    }
-                }
-            }
-        }
-        try {
-            repeat(24) {
-                val polled = customAuthClient.checkOtp(target)
-                if (polled != null) {
-                    signUpDeliveredOtp = polled.otpCode
-                    if (signUpOtpInput.isBlank()) {
-                        signUpOtpInput = polled.otpCode
-                    }
-                    return@LaunchedEffect
-                }
-                delay(1500L)
-            }
-        } finally {
-            socketJob.cancel()
-        }
-    }
 
     LaunchedEffect(showCreateAccountDialog, usernameInput) {
         if (!showCreateAccountDialog) return@LaunchedEffect
@@ -298,6 +278,14 @@ fun AuthScreen(
     var inlineFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
     var isSavingFaceStatus by remember { mutableStateOf(false) }
 
+    var signUpCooldownSec by remember { mutableIntStateOf(0) }
+    LaunchedEffect(signUpCooldownSec) {
+        if (signUpCooldownSec > 0) {
+            delay(1_000L)
+            signUpCooldownSec -= 1
+        }
+    }
+
     LaunchedEffect(pendingVerifyEmail, resendCooldownSec) {
         if (pendingVerifyEmail != null && resendCooldownSec > 0) {
             delay(1_000L)
@@ -305,49 +293,10 @@ fun AuthScreen(
         }
     }
 
-    LaunchedEffect(pendingVerifyEmail) {
-        val targetEmail = pendingVerifyEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (!AppConfig.isCustomServerConfigured()) return@LaunchedEffect
-        deliveredEmailOtp = null
-        otpSocket.subscribeOtp(targetEmail)
-        val socketJob = launch {
-            otpSocket.otpEvents.collect { evt ->
-                if (evt.otpCode.length == 6 &&
-                    (evt.fullPhone.isBlank() || evt.fullPhone.equals(targetEmail, ignoreCase = true))
-                ) {
-                    deliveredEmailOtp = evt.otpCode
-                    if (otpCodeInput.isBlank()) {
-                        otpCodeInput = evt.otpCode
-                    }
-                }
-            }
-        }
-        try {
-            repeat(24) {
-                val polled = customAuthClient.checkOtp(targetEmail)
-                if (polled != null) {
-                    deliveredEmailOtp = polled.otpCode
-                    if (otpCodeInput.isBlank()) {
-                        otpCodeInput = polled.otpCode
-                    }
-                    return@LaunchedEffect
-                }
-                delay(1500L)
-            }
-        } finally {
-            socketJob.cancel()
-        }
-    }
-
-    // Forgot Password dialog state (Mobile Number default + Email option)
+    // Forgot Password dialog state (Email + Brevo OTP)
     var showForgotDialog by remember { mutableStateOf(false) }
-    var forgotIsMobileMode by remember { mutableStateOf(true) }
-    var forgotCountry by remember { mutableStateOf(CustomServerAuthClient.DEFAULT_COUNTRY) }
-    var showForgotCountryPicker by remember { mutableStateOf(false) }
-    var forgotPhoneInput by remember { mutableStateOf("") }
     var forgotOtpInput by remember { mutableStateOf("") }
     var forgotOtpSentPhone by remember { mutableStateOf<String?>(null) }
-    var forgotDeliveredOtp by remember { mutableStateOf<String?>(null) }
     var forgotNewPassword by remember { mutableStateOf("") }
     var forgotConfirmPassword by remember { mutableStateOf("") }
     var forgotPasswordVisible by remember { mutableStateOf(false) }
@@ -359,38 +308,11 @@ fun AuthScreen(
     var resetError by remember { mutableStateOf<String?>(null) }
     var isSendingReset by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showForgotDialog, forgotOtpSentPhone) {
-        if (!showForgotDialog) return@LaunchedEffect
-        val target = forgotOtpSentPhone ?: return@LaunchedEffect
-        forgotDeliveredOtp = null
-        otpSocket.subscribeOtp(target)
-        val socketJob = launch {
-            otpSocket.otpEvents.collect { evt ->
-                val matchesTarget = evt.fullPhone.isBlank() ||
-                    evt.fullPhone.equals(target, ignoreCase = true) ||
-                    (!target.contains("@") && target.endsWith(evt.fullPhone.filter { it.isDigit() }.takeLast(10)))
-                if (evt.otpCode.length == 6 && matchesTarget) {
-                    forgotDeliveredOtp = evt.otpCode
-                    if (forgotOtpInput.isBlank()) {
-                        forgotOtpInput = evt.otpCode
-                    }
-                }
-            }
-        }
-        try {
-            repeat(24) {
-                val polled = customAuthClient.checkOtp(target)
-                if (polled != null) {
-                    forgotDeliveredOtp = polled.otpCode
-                    if (forgotOtpInput.isBlank()) {
-                        forgotOtpInput = polled.otpCode
-                    }
-                    return@LaunchedEffect
-                }
-                delay(1500L)
-            }
-        } finally {
-            socketJob.cancel()
+    var forgotCooldownSec by remember { mutableIntStateOf(0) }
+    LaunchedEffect(forgotCooldownSec) {
+        if (forgotCooldownSec > 0) {
+            delay(1_000L)
+            forgotCooldownSec -= 1
         }
     }
 
@@ -443,7 +365,7 @@ fun AuthScreen(
                         else -> {
                             runCatching { sessionStore.saveSession(event.session) }
                             runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
-                            onSupabaseAuthSuccess(event.session)
+                            finishLogin(event.session)
                         }
                     }
                 }
@@ -476,7 +398,7 @@ fun AuthScreen(
                                 )
                                 runCatching { sessionStore.saveSession(resolved) }
                                 runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
-                                onSupabaseAuthSuccess(resolved)
+                                finishLogin(resolved)
                             }
                         }
                     }
@@ -532,7 +454,7 @@ fun AuthScreen(
                                 isLoading = false
                                 infoMessage = null
                                 runCatching { sessionStore.saveSession(session) }
-                                onSupabaseAuthSuccess(session)
+                                finishLogin(session)
                             }
                         }
                     }
@@ -585,7 +507,7 @@ fun AuthScreen(
                             else -> {
                                 isLoading = false
                                 runCatching { sessionStore.saveSession(session) }
-                                onSupabaseAuthSuccess(session)
+                                finishLogin(session)
                             }
                         }
                         return@launch
@@ -631,7 +553,7 @@ fun AuthScreen(
                                         isLoading = false
                                         runCatching { sessionStore.saveSession(outcome.session) }
                                         runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
-                                        onSupabaseAuthSuccess(outcome.session)
+                                        finishLogin(outcome.session)
                                     }
                                 }
                             }
@@ -713,7 +635,7 @@ fun AuthScreen(
                             else -> {
                                 isLoading = false
                                 runCatching { sessionStore.saveSession(session) }
-                                onSupabaseAuthSuccess(session)
+                                finishLogin(session)
                             }
                         }
                     },
@@ -756,9 +678,8 @@ fun AuthScreen(
             signUpError = null
             signUpOtpStatus = null
             signUpOtpSentPhone = null
-            signUpDeliveredOtp = null
             signUpOtpInput = ""
-            signUpIsMobileMode = true
+            signUpVerifiedUser = null
             signUpConfirmPasswordInput = ""
             showCreateAccountDialog = true
         },
@@ -768,9 +689,7 @@ fun AuthScreen(
             resetLinkSent = false
             resetStatus = null
             resetError = null
-            forgotIsMobileMode = true
             forgotOtpSentPhone = null
-            forgotDeliveredOtp = null
             forgotOtpInput = ""
             forgotNewPassword = ""
             forgotConfirmPassword = ""
@@ -820,7 +739,7 @@ fun AuthScreen(
                                     runCatching { supabaseAuth.signOut(savedSession.accessToken) }
                                     errorMessage = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
                                 } else {
-                                    onSupabaseAuthSuccess(savedSession)
+                                    finishLogin(savedSession)
                                 }
                             } else {
                                 isBiometricScanning = false
@@ -841,7 +760,7 @@ fun AuthScreen(
         infoMessage = infoMessage
     )
 
-    // Create Account Modal Dialog (Mobile Number +91 default with Instant OTP or Email)
+    // Create Account Modal Dialog (Email + Brevo Email OTP)
     if (showCreateAccountDialog) {
         AlertDialog(
             onDismissRequest = { if (!isSignUpSubmitting && !signUpIsSendingOtp) showCreateAccountDialog = false },
@@ -852,22 +771,8 @@ fun AuthScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AuthModeSelectorRow(
-                        isMobileMode = signUpIsMobileMode,
-                        onSelectMobile = { mobileSelected ->
-                            signUpIsMobileMode = mobileSelected
-                            signUpError = null
-                        },
-                        mobileTestTag = "signup_mode_mobile_tab",
-                        emailTestTag = "signup_mode_email_tab",
-                        enabled = !isSignUpSubmitting && !signUpIsSendingOtp
-                    )
                     Text(
-                        text = if (signUpIsMobileMode) {
-                            "Register with your mobile number (${signUpCountry.dialCode} default) or verify instantly via Free In-App OTP."
-                        } else {
-                            "Use a real email (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com). We'll send a 6-digit verification code right here in X Flox."
-                        },
+                        text = "Use a real email (@gmail.com, @yahoo.com, @outlook.com, @hotmail.com, @icloud.com). We'll send a 6-digit verification code to your inbox.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -991,60 +896,30 @@ fun AuthScreen(
                         }
                     }
 
-                    if (signUpIsMobileMode) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = GlassSurface.copy(alpha = 0.78f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 52.dp)
-                                    .clickable(enabled = !isSignUpSubmitting && !signUpIsSendingOtp) {
-                                        showSignUpCountryPicker = true
-                                    }
-                                    .testTag("signup_country_picker")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${signUpCountry.flag} ${signUpCountry.dialCode}",
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDropDown,
-                                        contentDescription = "Select country code",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = signUpPhoneInput,
-                                onValueChange = { raw ->
-                                    signUpPhoneInput = raw.filter { it.isDigit() }.take(15)
-                                    signUpError = null
-                                },
-                                label = { Text("Mobile Number") },
-                                placeholder = { Text("9876543210", color = TextSecondary.copy(alpha = 0.55f)) },
-                                singleLine = true,
-                                enabled = !isSignUpSubmitting && !signUpIsSendingOtp,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                colors = authDialogFieldColors(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("signup_mobile_input")
-                            )
-                        }
+                    OutlinedTextField(
+                        value = signUpEmailInput,
+                        onValueChange = {
+                            signUpEmailInput = it
+                            signUpVerifiedUser = null
+                            signUpOtpSentPhone = null
+                            signUpOtpInput = ""
+                            signUpOtpStatus = null
+                            signUpError = null
+                        },
+                        label = { Text("Email Address") },
+                        placeholder = {
+                            Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
+                        },
+                        singleLine = true,
+                        enabled = !isSignUpSubmitting && !signUpIsSendingOtp,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_email_input")
+                    )
 
+                    if (AppConfig.isCustomServerConfigured()) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = NeonCyan.copy(alpha = 0.14f),
@@ -1052,33 +927,35 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .clickable(enabled = !isSignUpSubmitting && !signUpIsSendingOtp) {
-                                    val digits = signUpPhoneInput.filter { it.isDigit() }
-                                    if (digits.length < 4) {
-                                        signUpError = "Enter a valid mobile number first."
+                                .clickable(
+                                    enabled = !isSignUpSubmitting && !signUpIsSendingOtp &&
+                                        (signUpCooldownSec == 0 || signUpOtpSentPhone != signUpEmailInput.trim().lowercase())
+                                ) {
+                                    val cleanEmail = signUpEmailInput.trim().lowercase()
+                                    if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                                        signUpError = "Enter a valid email address first."
                                         return@clickable
-                                    }
-                                    customAuthClient.normalizePhone(signUpCountry.dialCode, digits)?.let { (_, full) ->
-                                        otpSocket.subscribeOtp(full)
                                     }
                                     signUpIsSendingOtp = true
                                     signUpError = null
                                     signUpOtpStatus = null
                                     scope.launch {
-                                        customAuthClient.sendMobileOtp(signUpCountry.dialCode, digits).fold(
+                                        customAuthClient.sendEmailOtp(cleanEmail).fold(
                                             onSuccess = { dispatched ->
                                                 signUpIsSendingOtp = false
-                                                signUpOtpSentPhone = dispatched.fullPhone
-                                                signUpOtpStatus = "OTP ready for ${dispatched.fullPhone}"
+                                                signUpOtpSentPhone = dispatched.email
+                                                signUpCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
+                                                signUpOtpInput = ""
+                                                signUpOtpStatus = "OTP sent to ${dispatched.email}. Check your inbox."
                                             },
                                             onFailure = { err ->
                                                 signUpIsSendingOtp = false
-                                                signUpError = err.localizedMessage ?: "Failed to send OTP."
+                                                signUpError = err.localizedMessage ?: "Failed to send email OTP."
                                             }
                                         )
                                     }
                                 }
-                                .testTag("signup_send_otp_button")
+                                .testTag("signup_email_send_otp_button")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -1104,128 +981,16 @@ fun AuthScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (signUpOtpSentPhone == null) "Send Free In-App OTP" else "Resend Free In-App OTP",
+                                        text = when {
+                                                signUpOtpSentPhone == null -> "Send Free In-App OTP"
+                                                signUpCooldownSec > 0 && signUpOtpSentPhone == signUpEmailInput.trim().lowercase() ->
+                                                    "Resend OTP in ${signUpCooldownSec}s"
+                                                else -> "Resend Free In-App OTP"
+                                            },
                                         color = NeonCyan,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp
                                     )
-                                }
-                            }
-                        }
-
-                        if (!signUpDeliveredOtp.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NeonCyan.copy(alpha = 0.14f))
-                                    .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Instant In-App OTP",
-                                        color = TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                    Text(
-                                        text = signUpDeliveredOtp.orEmpty(),
-                                        color = NeonCyan,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 16.sp,
-                                        letterSpacing = 2.sp
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = NeonMint.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable(enabled = !isSignUpSubmitting) {
-                                            val code = signUpDeliveredOtp.orEmpty()
-                                            if (code.length == 6) {
-                                                signUpOtpInput = code
-                                                isSignUpSubmitting = true
-                                                signUpError = null
-                                                scope.launch {
-                                                    val digits = signUpPhoneInput.filter { it.isDigit() }
-                                                    if (fullNameInput.isNotBlank() &&
-                                                        usernameInput.length >= 3 &&
-                                                        signUpPasswordInput.length >= 6 &&
-                                                        signUpPasswordInput == signUpConfirmPasswordInput
-                                                    ) {
-                                                        customAuthClient.registerAccount(
-                                                            fullName = fullNameInput,
-                                                            username = usernameInput,
-                                                            password = signUpPasswordInput,
-                                                            countryCode = signUpCountry.dialCode,
-                                                            phoneDigits = digits
-                                                        ).fold(
-                                                            onSuccess = { user ->
-                                                                isSignUpSubmitting = false
-                                                                showCreateAccountDialog = false
-                                                                val session = customUserToSession(user, provider = "mobile_otp")
-                                                                runCatching { sessionStore.saveSession(session) }
-                                                                onSupabaseAuthSuccess(session)
-                                                            },
-                                                            onFailure = {
-                                                                customAuthClient.verifyMobileOtp(
-                                                                    countryCode = signUpCountry.dialCode,
-                                                                    phone = digits,
-                                                                    otp = code
-                                                                ).fold(
-                                                                    onSuccess = { otpUser ->
-                                                                        isSignUpSubmitting = false
-                                                                        showCreateAccountDialog = false
-                                                                        val session = customUserToSession(otpUser, provider = "mobile_otp")
-                                                                        runCatching { sessionStore.saveSession(session) }
-                                                                        onSupabaseAuthSuccess(session)
-                                                                    },
-                                                                    onFailure = { err ->
-                                                                        isSignUpSubmitting = false
-                                                                        signUpError = err.localizedMessage ?: "OTP verification failed."
-                                                                    }
-                                                                )
-                                                            }
-                                                        )
-                                                    } else {
-                                                        customAuthClient.verifyMobileOtp(
-                                                            countryCode = signUpCountry.dialCode,
-                                                            phone = digits,
-                                                            otp = code
-                                                        ).fold(
-                                                            onSuccess = { otpUser ->
-                                                                isSignUpSubmitting = false
-                                                                showCreateAccountDialog = false
-                                                                val session = customUserToSession(otpUser, provider = "mobile_otp")
-                                                                runCatching { sessionStore.saveSession(session) }
-                                                                onSupabaseAuthSuccess(session)
-                                                            },
-                                                            onFailure = { err ->
-                                                                isSignUpSubmitting = false
-                                                                signUpError = err.localizedMessage ?: "OTP verification failed."
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        .testTag("signup_autofill_verify_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Auto-Fill & Verify",
-                                            color = NeonMint,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.5.sp
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1236,241 +1001,22 @@ fun AuthScreen(
                                 onValueChange = { next ->
                                     signUpOtpInput = next.filter { it.isDigit() }.take(6)
                                 },
-                                label = { Text("6-Digit OTP (Optional if setting password)") },
+                                label = { Text("6-Digit OTP") },
                                 singleLine = true,
                                 enabled = !isSignUpSubmitting,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 colors = authDialogFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("signup_otp_input")
+                                    .testTag("signup_email_otp_input")
                             )
                         }
-
                         if (!signUpOtpStatus.isNullOrBlank()) {
                             Text(
                                 text = signUpOtpStatus.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NeonMint
                             )
-                        }
-                    } else {
-                        OutlinedTextField(
-                            value = signUpEmailInput,
-                            onValueChange = {
-                                signUpEmailInput = it
-                                signUpError = null
-                            },
-                            label = { Text("Email Address") },
-                            placeholder = {
-                                Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
-                            },
-                            singleLine = true,
-                            enabled = !isSignUpSubmitting && !signUpIsSendingOtp,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            colors = authDialogFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("signup_email_input")
-                        )
-
-                        if (AppConfig.isCustomServerConfigured()) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = NeonCyan.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable(enabled = !isSignUpSubmitting && !signUpIsSendingOtp) {
-                                        val cleanEmail = signUpEmailInput.trim().lowercase()
-                                        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                                            signUpError = "Enter a valid email address first."
-                                            return@clickable
-                                        }
-                                        otpSocket.subscribeOtp(cleanEmail)
-                                        signUpIsSendingOtp = true
-                                        signUpError = null
-                                        signUpOtpStatus = null
-                                        scope.launch {
-                                            customAuthClient.sendEmailOtp(cleanEmail).fold(
-                                                onSuccess = { dispatched ->
-                                                    signUpIsSendingOtp = false
-                                                    signUpOtpSentPhone = dispatched.email
-                                                    signUpOtpStatus = "OTP ready for ${dispatched.email}"
-                                                },
-                                                onFailure = { err ->
-                                                    signUpIsSendingOtp = false
-                                                    signUpError = err.localizedMessage ?: "Failed to send email OTP."
-                                                }
-                                            )
-                                        }
-                                    }
-                                    .testTag("signup_email_send_otp_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (signUpIsSendingOtp) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = NeonCyan
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Sending Free OTP...", color = NeonCyan, fontSize = 12.5.sp)
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Sms,
-                                            contentDescription = null,
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = if (signUpOtpSentPhone == null) "Send Free In-App OTP" else "Resend Free In-App OTP",
-                                            color = NeonCyan,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (!signUpDeliveredOtp.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NeonCyan.copy(alpha = 0.14f))
-                                        .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Instant In-App OTP",
-                                            color = TextSecondary,
-                                            fontSize = 10.sp
-                                        )
-                                        Text(
-                                            text = signUpDeliveredOtp.orEmpty(),
-                                            color = NeonCyan,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 16.sp,
-                                            letterSpacing = 2.sp
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = NeonMint.copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clickable(enabled = !isSignUpSubmitting) {
-                                                val code = signUpDeliveredOtp.orEmpty()
-                                                if (code.length == 6) {
-                                                    signUpOtpInput = code
-                                                    isSignUpSubmitting = true
-                                                    signUpError = null
-                                                    scope.launch {
-                                                        val cleanEmail = signUpEmailInput.trim().lowercase()
-                                                        if (fullNameInput.isNotBlank() &&
-                                                            usernameInput.length >= 3 &&
-                                                            signUpPasswordInput.length >= 6 &&
-                                                            signUpPasswordInput == signUpConfirmPasswordInput
-                                                        ) {
-                                                            customAuthClient.registerAccount(
-                                                                fullName = fullNameInput,
-                                                                username = usernameInput,
-                                                                password = signUpPasswordInput,
-                                                                email = cleanEmail
-                                                            ).fold(
-                                                                onSuccess = { user ->
-                                                                    isSignUpSubmitting = false
-                                                                    showCreateAccountDialog = false
-                                                                    val session = customUserToSession(user, provider = "custom_email_otp")
-                                                                    runCatching { sessionStore.saveSession(session) }
-                                                                    onSupabaseAuthSuccess(session)
-                                                                },
-                                                                onFailure = {
-                                                                    customAuthClient.verifyEmailOtp(cleanEmail, code).fold(
-                                                                        onSuccess = { otpUser ->
-                                                                            isSignUpSubmitting = false
-                                                                            showCreateAccountDialog = false
-                                                                            val session = customUserToSession(otpUser, provider = "custom_email_otp")
-                                                                            runCatching { sessionStore.saveSession(session) }
-                                                                            onSupabaseAuthSuccess(session)
-                                                                        },
-                                                                        onFailure = { err ->
-                                                                            isSignUpSubmitting = false
-                                                                            signUpError = err.localizedMessage ?: "OTP verification failed."
-                                                                        }
-                                                                    )
-                                                                }
-                                                            )
-                                                        } else {
-                                                            customAuthClient.verifyEmailOtp(cleanEmail, code).fold(
-                                                                onSuccess = { otpUser ->
-                                                                    isSignUpSubmitting = false
-                                                                    showCreateAccountDialog = false
-                                                                    val session = customUserToSession(otpUser, provider = "custom_email_otp")
-                                                                    runCatching { sessionStore.saveSession(session) }
-                                                                    onSupabaseAuthSuccess(session)
-                                                                },
-                                                                onFailure = { err ->
-                                                                    isSignUpSubmitting = false
-                                                                    signUpError = err.localizedMessage ?: "OTP verification failed."
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            .testTag("signup_email_autofill_verify_button")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = "Auto-Fill & Verify",
-                                                color = NeonMint,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (signUpOtpSentPhone != null) {
-                                OutlinedTextField(
-                                    value = signUpOtpInput,
-                                    onValueChange = { next ->
-                                        signUpOtpInput = next.filter { it.isDigit() }.take(6)
-                                    },
-                                    label = { Text("6-Digit OTP (Optional if setting password)") },
-                                    singleLine = true,
-                                    enabled = !isSignUpSubmitting,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    colors = authDialogFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("signup_email_otp_input")
-                                )
-                            }
-                            if (!signUpOtpStatus.isNullOrBlank()) {
-                                Text(
-                                    text = signUpOtpStatus.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NeonMint
-                                )
-                            }
                         }
                     }
                     OutlinedTextField(
@@ -1540,39 +1086,50 @@ fun AuthScreen(
                         isSignUpSubmitting = true
                         signUpError = null
                         scope.launch {
-                            if (signUpIsMobileMode) {
+                            if (AppConfig.isCustomServerConfigured()) {
+                                val cleanEmail = signUpEmailInput.trim().lowercase()
+                                val cleanUsername = usernameInput.trim().removePrefix("@").lowercase()
+                                // Validate first so a one-time code is not used up by a form error
+                                val formError = when {
+                                    fullNameInput.isBlank() -> "Enter your full name."
+                                    !Regex("^[a-z0-9_]{3,24}$").matches(cleanUsername) ->
+                                        "Username must be 3-24 letters, numbers, or underscores."
+                                    signUpPasswordInput.length < 6 -> "Password must be at least 6 characters."
+                                    signUpOtpSentPhone != cleanEmail -> "Send the email OTP first."
+                                    signUpVerifiedUser == null && signUpOtpInput.length != 6 ->
+                                        "Enter the 6-digit OTP from your email."
+                                    else -> null
+                                }
+                                if (formError != null) {
+                                    isSignUpSubmitting = false
+                                    signUpError = formError
+                                    return@launch
+                                }
+                                if (signUpVerifiedUser == null) {
+                                    customAuthClient.verifyEmailOtp(cleanEmail, signUpOtpInput).fold(
+                                        onSuccess = { signUpVerifiedUser = it },
+                                        onFailure = { err ->
+                                            signUpError = err.localizedMessage ?: "OTP verification failed."
+                                            if (err is OtpLockedException) signUpOtpInput = ""
+                                        }
+                                    )
+                                }
+                                if (signUpVerifiedUser == null) {
+                                    isSignUpSubmitting = false
+                                    return@launch
+                                }
                                 customAuthClient.registerAccount(
                                     fullName = fullNameInput,
                                     username = usernameInput,
                                     password = signUpPasswordInput,
-                                    countryCode = signUpCountry.dialCode,
-                                    phoneDigits = signUpPhoneInput
+                                    email = cleanEmail
                                 ).fold(
                                     onSuccess = { user ->
                                         isSignUpSubmitting = false
                                         showCreateAccountDialog = false
-                                        val session = customUserToSession(user, provider = "mobile_password")
+                                        val session = customUserToSession(user, provider = "custom_email_otp")
                                         runCatching { sessionStore.saveSession(session) }
-                                        onSupabaseAuthSuccess(session)
-                                    },
-                                    onFailure = { err ->
-                                        isSignUpSubmitting = false
-                                        signUpError = err.localizedMessage ?: "Mobile sign up failed."
-                                    }
-                                )
-                            } else if (AppConfig.isCustomServerConfigured()) {
-                                customAuthClient.registerAccount(
-                                    fullName = fullNameInput,
-                                    username = usernameInput,
-                                    password = signUpPasswordInput,
-                                    email = signUpEmailInput
-                                ).fold(
-                                    onSuccess = { user ->
-                                        isSignUpSubmitting = false
-                                        showCreateAccountDialog = false
-                                        val session = customUserToSession(user, provider = "custom_password")
-                                        runCatching { sessionStore.saveSession(session) }
-                                        onSupabaseAuthSuccess(session)
+                                        finishLogin(session)
                                     },
                                     onFailure = { customErr ->
                                         isSignUpSubmitting = false
@@ -1596,7 +1153,7 @@ fun AuthScreen(
                                                 otpCodeInput = ""
                                                 verifyOtpMessage = challenge.message
                                                 verifyOtpError = null
-                                                resendCooldownSec = 60
+                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                             }
                                             is SignUpChallenge.EmailVerificationLinkSent,
                                             is SignUpChallenge.FirebaseEmailLink -> {
@@ -1605,7 +1162,7 @@ fun AuthScreen(
                                                 otpCodeInput = ""
                                                 verifyOtpMessage = SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE
                                                 verifyOtpError = null
-                                                resendCooldownSec = 60
+                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                             }
                                             is SignUpChallenge.SupabaseSignedIn -> {
                                                 if (onRequireFaceVerification != null) {
@@ -1652,18 +1209,6 @@ fun AuthScreen(
         )
     }
 
-    if (showSignUpCountryPicker) {
-        GlobalCountryPickerDialog(
-            countries = globalCountries,
-            selected = signUpCountry,
-            onSelect = { chosen ->
-                signUpCountry = chosen
-                showSignUpCountryPicker = false
-            },
-            onDismiss = { showSignUpCountryPicker = false }
-        )
-    }
-
     // In-App 6-Digit Email OTP Verification Dialog with Resend Cooldown
     val verifyEmailTarget = pendingVerifyEmail
     if (verifyEmailTarget != null) {
@@ -1702,7 +1247,7 @@ fun AuthScreen(
                                 }
                                 else -> {
                                     runCatching { sessionStore.saveSession(session) }
-                                    onSupabaseAuthSuccess(session)
+                                    finishLogin(session)
                                 }
                             }
                         },
@@ -1715,10 +1260,9 @@ fun AuthScreen(
                                 )
                                 "Too many wrong codes. OTP verification locked for $rem."
                             } else {
-                                val left = (com.arshfaris.xflox.security.BruteForceEvaluator.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(0)
-                                val base = err.localizedMessage ?: "Invalid or expired 6-digit code."
-                                "$base ($left attempt${if (left == 1) "" else "s"} left)"
+                                err.localizedMessage ?: "Invalid or expired 6-digit code."
                             }
+                            if (err is OtpLockedException) otpCodeInput = ""
                         }
                     )
                 } else {
@@ -1754,7 +1298,7 @@ fun AuthScreen(
                                             )
                                             runCatching { sessionStore.saveSession(resolved) }
                                             runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
-                                            onSupabaseAuthSuccess(resolved)
+                                            finishLogin(resolved)
                                         }
                                     }
                                 }
@@ -1964,12 +1508,11 @@ fun AuthScreen(
                                 verifyOtpError = null
                                 scope.launch {
                                     if (AppConfig.isCustomServerConfigured()) {
-                                        otpSocket.subscribeOtp(verifyEmailTarget)
                                         customAuthClient.sendEmailOtp(verifyEmailTarget).fold(
                                             onSuccess = { dispatched ->
                                                 isResendingOtp = false
                                                 verifyOtpMessage = dispatched.message
-                                                resendCooldownSec = 30
+                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                             },
                                             onFailure = { err ->
                                                 isResendingOtp = false
@@ -1986,7 +1529,7 @@ fun AuthScreen(
                                             onSuccess = { msg ->
                                                 isResendingOtp = false
                                                 verifyOtpMessage = msg
-                                                resendCooldownSec = 60
+                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                             },
                                             onFailure = { err ->
                                                 isResendingOtp = false
@@ -2081,7 +1624,7 @@ fun AuthScreen(
                     runCatching { supabaseAuth.syncUserProfileToSupabase(marked, faceVerified = true) }
                     isSavingFaceStatus = false
                     inlineFaceVerifySession = null
-                    onSupabaseAuthSuccess(marked)
+                    finishLogin(marked)
                 }
             },
             onCancel = {
@@ -2091,7 +1634,7 @@ fun AuthScreen(
         )
     }
 
-    // Forgot Password Dialog (Mobile Number +91 default with Instant OTP or Email)
+    // Forgot Password Dialog (Email + Brevo OTP)
     if (showForgotDialog) {
         AlertDialog(
             onDismissRequest = { if (!isSendingReset && !forgotIsSendingOtp) showForgotDialog = false },
@@ -2103,75 +1646,34 @@ fun AuthScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AuthModeSelectorRow(
-                        isMobileMode = forgotIsMobileMode,
-                        onSelectMobile = { mobileSelected ->
-                            forgotIsMobileMode = mobileSelected
-                            resetError = null
-                            resetStatus = null
+                    Text(
+                        text = if (AppConfig.isCustomServerConfigured()) {
+                            "Enter your registered email address, receive a 6-digit OTP in your inbox, and set a new password."
+                        } else {
+                            "Enter your registered email address. We'll send a direct link to set a new password."
                         },
-                        mobileTestTag = "forgot_mode_mobile_tab",
-                        emailTestTag = "forgot_mode_email_tab",
-                        enabled = !isSendingReset && !forgotIsSendingOtp
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
-                    if (forgotIsMobileMode) {
-                        Text(
-                            text = "Select your country code (${forgotCountry.dialCode} default), receive a free in-app OTP, and set a new password.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = GlassSurface.copy(alpha = 0.78f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 52.dp)
-                                    .clickable(enabled = !isSendingReset && !forgotIsSendingOtp) {
-                                        showForgotCountryPicker = true
-                                    }
-                                    .testTag("forgot_country_picker")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${forgotCountry.flag} ${forgotCountry.dialCode}",
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDropDown,
-                                        contentDescription = "Select country code",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = forgotPhoneInput,
-                                onValueChange = { next ->
-                                    forgotPhoneInput = next.filter { it.isDigit() }.take(15)
-                                    resetError = null
-                                },
-                                label = { Text("Mobile Number") },
-                                singleLine = true,
-                                enabled = !isSendingReset && !forgotIsSendingOtp,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                colors = authDialogFieldColors(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("forgot_mobile_input")
-                            )
-                        }
-
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = {
+                            resetEmail = it
+                            resetError = null
+                        },
+                        label = { Text("Registered Email") },
+                        placeholder = {
+                            Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
+                        },
+                        singleLine = true,
+                        enabled = !isSendingReset && !forgotIsSendingOtp && !resetLinkSent,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        colors = authDialogFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_email_input")
+                    )
+                    if (AppConfig.isCustomServerConfigured()) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = NeonCyan.copy(alpha = 0.14f),
@@ -2179,24 +1681,26 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .clickable(enabled = !isSendingReset && !forgotIsSendingOtp) {
-                                    val digits = forgotPhoneInput.filter { it.isDigit() }
-                                    if (digits.length < 4) {
-                                        resetError = "Enter a valid mobile number first."
+                                .clickable(
+                                    enabled = !isSendingReset && !forgotIsSendingOtp &&
+                                        (forgotCooldownSec == 0 || forgotOtpSentPhone != resetEmail.trim().lowercase())
+                                ) {
+                                    val cleanEmail = resetEmail.trim().lowercase()
+                                    if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                                        resetError = "Enter a valid registered email address first."
                                         return@clickable
-                                    }
-                                    customAuthClient.normalizePhone(forgotCountry.dialCode, digits)?.let { (_, full) ->
-                                        otpSocket.subscribeOtp(full)
                                     }
                                     forgotIsSendingOtp = true
                                     resetError = null
                                     resetStatus = null
                                     scope.launch {
-                                        customAuthClient.sendMobileOtp(forgotCountry.dialCode, digits).fold(
+                                        customAuthClient.sendEmailOtp(cleanEmail).fold(
                                             onSuccess = { dispatched ->
                                                 forgotIsSendingOtp = false
-                                                forgotOtpSentPhone = dispatched.fullPhone
-                                                resetStatus = "OTP ready for ${dispatched.fullPhone}"
+                                                forgotOtpSentPhone = dispatched.email
+                                                forgotCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
+                                                forgotOtpInput = ""
+                                                resetStatus = "OTP sent to ${dispatched.email}. Check your inbox."
                                             },
                                             onFailure = { err ->
                                                 forgotIsSendingOtp = false
@@ -2205,7 +1709,7 @@ fun AuthScreen(
                                         )
                                     }
                                 }
-                                .testTag("forgot_send_otp_button")
+                                .testTag("forgot_email_send_otp_button")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -2231,65 +1735,16 @@ fun AuthScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (forgotOtpSentPhone == null) "Send Free In-App OTP" else "Resend Free In-App OTP",
+                                        text = when {
+                                                forgotOtpSentPhone == null -> "Send Free In-App OTP"
+                                                forgotCooldownSec > 0 && forgotOtpSentPhone == resetEmail.trim().lowercase() ->
+                                                    "Resend OTP in ${forgotCooldownSec}s"
+                                                else -> "Resend Free In-App OTP"
+                                            },
                                         color = NeonCyan,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp
                                     )
-                                }
-                            }
-                        }
-
-                        if (!forgotDeliveredOtp.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NeonCyan.copy(alpha = 0.14f))
-                                    .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Instant In-App OTP",
-                                        color = TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                    Text(
-                                        text = forgotDeliveredOtp.orEmpty(),
-                                        color = NeonCyan,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 16.sp,
-                                        letterSpacing = 2.sp
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = NeonMint.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable(enabled = !isSendingReset) {
-                                            val code = forgotDeliveredOtp.orEmpty()
-                                            if (code.length == 6) {
-                                                forgotOtpInput = code
-                                            }
-                                        }
-                                        .testTag("forgot_autofill_otp_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Auto-Fill",
-                                            color = NeonMint,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -2308,7 +1763,7 @@ fun AuthScreen(
                                 colors = authDialogFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("forgot_otp_input")
+                                    .testTag("forgot_email_otp_input")
                             )
                             OutlinedTextField(
                                 value = forgotNewPassword,
@@ -2336,7 +1791,7 @@ fun AuthScreen(
                                 colors = authDialogFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("forgot_new_password_input")
+                                    .testTag("forgot_email_new_password_input")
                             )
                             OutlinedTextField(
                                 value = forgotConfirmPassword,
@@ -2352,219 +1807,8 @@ fun AuthScreen(
                                 colors = authDialogFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("forgot_confirm_password_input")
+                                    .testTag("forgot_email_confirm_password_input")
                             )
-                        }
-                    } else {
-                        Text(
-                            text = if (AppConfig.isCustomServerConfigured()) {
-                                "Enter your registered email address, receive a free in-app 6-digit OTP, and set a new password."
-                            } else {
-                                "Enter your registered email address. We'll send a direct link to set a new password."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = resetEmail,
-                            onValueChange = {
-                                resetEmail = it
-                                resetError = null
-                            },
-                            label = { Text("Registered Email") },
-                            placeholder = {
-                                Text("name@gmail.com", color = TextSecondary.copy(alpha = 0.6f))
-                            },
-                            singleLine = true,
-                            enabled = !isSendingReset && !forgotIsSendingOtp && !resetLinkSent,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            colors = authDialogFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("reset_email_input")
-                        )
-                        if (AppConfig.isCustomServerConfigured()) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = NeonCyan.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable(enabled = !isSendingReset && !forgotIsSendingOtp) {
-                                        val cleanEmail = resetEmail.trim().lowercase()
-                                        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                                            resetError = "Enter a valid registered email address first."
-                                            return@clickable
-                                        }
-                                        otpSocket.subscribeOtp(cleanEmail)
-                                        forgotIsSendingOtp = true
-                                        resetError = null
-                                        resetStatus = null
-                                        scope.launch {
-                                            customAuthClient.sendEmailOtp(cleanEmail).fold(
-                                                onSuccess = { dispatched ->
-                                                    forgotIsSendingOtp = false
-                                                    forgotOtpSentPhone = dispatched.email
-                                                    resetStatus = "OTP ready for ${dispatched.email}"
-                                                },
-                                                onFailure = { err ->
-                                                    forgotIsSendingOtp = false
-                                                    resetError = err.localizedMessage ?: "Failed to send OTP."
-                                                }
-                                            )
-                                        }
-                                    }
-                                    .testTag("forgot_email_send_otp_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (forgotIsSendingOtp) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = NeonCyan
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Sending Free OTP...", color = NeonCyan, fontSize = 12.5.sp)
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Sms,
-                                            contentDescription = null,
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = if (forgotOtpSentPhone == null) "Send Free In-App OTP" else "Resend Free In-App OTP",
-                                            color = NeonCyan,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (!forgotDeliveredOtp.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NeonCyan.copy(alpha = 0.14f))
-                                        .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Instant In-App OTP",
-                                            color = TextSecondary,
-                                            fontSize = 10.sp
-                                        )
-                                        Text(
-                                            text = forgotDeliveredOtp.orEmpty(),
-                                            color = NeonCyan,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 16.sp,
-                                            letterSpacing = 2.sp
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = NeonMint.copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clickable(enabled = !isSendingReset) {
-                                                val code = forgotDeliveredOtp.orEmpty()
-                                                if (code.length == 6) {
-                                                    forgotOtpInput = code
-                                                }
-                                            }
-                                            .testTag("forgot_email_autofill_otp_button")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = "Auto-Fill",
-                                                color = NeonMint,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (forgotOtpSentPhone != null) {
-                                OutlinedTextField(
-                                    value = forgotOtpInput,
-                                    onValueChange = { next ->
-                                        forgotOtpInput = next.filter { it.isDigit() }.take(6)
-                                        resetError = null
-                                    },
-                                    label = { Text("6-Digit OTP") },
-                                    singleLine = true,
-                                    enabled = !isSendingReset,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    colors = authDialogFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("forgot_email_otp_input")
-                                )
-                                OutlinedTextField(
-                                    value = forgotNewPassword,
-                                    onValueChange = {
-                                        forgotNewPassword = it
-                                        resetError = null
-                                    },
-                                    label = { Text("New Password") },
-                                    singleLine = true,
-                                    enabled = !isSendingReset,
-                                    visualTransformation = if (forgotPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = { forgotPasswordVisible = !forgotPasswordVisible },
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (forgotPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = "Toggle password visibility",
-                                                tint = TextSecondary
-                                            )
-                                        }
-                                    },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    colors = authDialogFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("forgot_email_new_password_input")
-                                )
-                                OutlinedTextField(
-                                    value = forgotConfirmPassword,
-                                    onValueChange = {
-                                        forgotConfirmPassword = it
-                                        resetError = null
-                                    },
-                                    label = { Text("Confirm Password") },
-                                    singleLine = true,
-                                    enabled = !isSendingReset,
-                                    visualTransformation = if (forgotPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    colors = authDialogFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("forgot_email_confirm_password_input")
-                                )
-                            }
                         }
                     }
 
@@ -2587,75 +1831,15 @@ fun AuthScreen(
             confirmButton = {
                 TextButton(
                     enabled = !isSendingReset && !forgotIsSendingOtp,
-                    modifier = Modifier.testTag(
-                        if (forgotIsMobileMode) "forgot_reset_submit_button" else "send_reset_link_button"
-                    ),
+                    modifier = Modifier.testTag("send_reset_link_button"),
                     onClick = {
-                        if (forgotIsMobileMode) {
-                            val digits = forgotPhoneInput.filter { it.isDigit() }
-                            if (forgotOtpSentPhone == null) {
-                                if (digits.length < 4) {
-                                    resetError = "Enter a valid mobile number first."
-                                    return@TextButton
-                                }
-                                customAuthClient.normalizePhone(forgotCountry.dialCode, digits)?.let { (_, full) ->
-                                    otpSocket.subscribeOtp(full)
-                                }
-                                forgotIsSendingOtp = true
-                                resetError = null
-                                resetStatus = null
-                                scope.launch {
-                                    customAuthClient.sendMobileOtp(forgotCountry.dialCode, digits).fold(
-                                        onSuccess = { dispatched ->
-                                            forgotIsSendingOtp = false
-                                            forgotOtpSentPhone = dispatched.fullPhone
-                                            resetStatus = "OTP ready for ${dispatched.fullPhone}"
-                                        },
-                                        onFailure = { err ->
-                                            forgotIsSendingOtp = false
-                                            resetError = err.localizedMessage ?: "Failed to send OTP."
-                                        }
-                                    )
-                                }
-                                return@TextButton
-                            }
-                            if (forgotNewPassword.length < 6) {
-                                resetError = "New password must be at least 6 characters."
-                                return@TextButton
-                            }
-                            if (forgotNewPassword != forgotConfirmPassword) {
-                                resetError = "Passwords do not match."
-                                return@TextButton
-                            }
-                            isSendingReset = true
-                            resetError = null
-                            scope.launch {
-                                customAuthClient.resetPasswordUnified(
-                                    countryCode = forgotCountry.dialCode,
-                                    phoneDigits = digits,
-                                    otp = forgotOtpInput,
-                                    newPassword = forgotNewPassword
-                                ).fold(
-                                    onSuccess = { msg ->
-                                        isSendingReset = false
-                                        showForgotDialog = false
-                                        errorMessage = null
-                                        infoMessage = msg
-                                    },
-                                    onFailure = { err ->
-                                        isSendingReset = false
-                                        resetError = err.localizedMessage ?: "Password reset failed."
-                                    }
-                                )
-                            }
-                        } else if (AppConfig.isCustomServerConfigured()) {
+                        if (AppConfig.isCustomServerConfigured()) {
                             val cleanEmail = resetEmail.trim().lowercase()
                             if (forgotOtpSentPhone == null) {
                                 if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
                                     resetError = "Enter a valid registered email address."
                                     return@TextButton
                                 }
-                                otpSocket.subscribeOtp(cleanEmail)
                                 forgotIsSendingOtp = true
                                 resetError = null
                                 resetStatus = null
@@ -2664,7 +1848,9 @@ fun AuthScreen(
                                         onSuccess = { dispatched ->
                                             forgotIsSendingOtp = false
                                             forgotOtpSentPhone = dispatched.email
-                                            resetStatus = "OTP ready for ${dispatched.email}"
+                                            forgotCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
+                                            forgotOtpInput = ""
+                                            resetStatus = "OTP sent to ${dispatched.email}. Check your inbox."
                                         },
                                         onFailure = { err ->
                                             forgotIsSendingOtp = false
@@ -2699,6 +1885,7 @@ fun AuthScreen(
                                     onFailure = { err ->
                                         isSendingReset = false
                                         resetError = err.localizedMessage ?: "Password reset failed."
+                                        if (err is OtpLockedException) forgotOtpInput = ""
                                     }
                                 )
                             }
@@ -2742,8 +1929,6 @@ fun AuthScreen(
                     } else {
                         Text(
                             text = when {
-                                forgotIsMobileMode && forgotOtpSentPhone == null -> "Send OTP"
-                                forgotIsMobileMode -> "Reset Password"
                                 AppConfig.isCustomServerConfigured() && forgotOtpSentPhone == null -> "Send OTP"
                                 AppConfig.isCustomServerConfigured() -> "Reset Password"
                                 resetLinkSent -> "Done"
@@ -2765,18 +1950,6 @@ fun AuthScreen(
         )
     }
 
-    if (showForgotCountryPicker) {
-        GlobalCountryPickerDialog(
-            countries = globalCountries,
-            selected = forgotCountry,
-            onSelect = { chosen ->
-                forgotCountry = chosen
-                showForgotCountryPicker = false
-            },
-            onDismiss = { showForgotCountryPicker = false }
-        )
-    }
-
     if (showMobileOtpDialog) {
         MobileOtpAuthDialog(
             initialResetMode = mobileOtpResetMode,
@@ -2789,7 +1962,7 @@ fun AuthScreen(
                 scope.launch {
                     runCatching { sessionStore.saveSession(session) }
                 }
-                onSupabaseAuthSuccess(session)
+                finishLogin(session)
             },
             onPasswordResetSuccess = { msg ->
                 showMobileOtpDialog = false
@@ -2908,7 +2081,7 @@ fun AuthScreen(
                                     runCatching { sessionStore.saveSession(updatedSession) }
                                     runCatching { supabaseAuth.syncUserProfileToSupabase(updatedSession) }
                                     onRecoveryCompleted()
-                                    onSupabaseAuthSuccess(updatedSession)
+                                    finishLogin(updatedSession)
                                 },
                                 onFailure = { err ->
                                     isUpdatingPassword = false
@@ -3002,7 +2175,6 @@ fun AuthScreen(
                         val cleanTarget = passwordlessEmailInput.trim().lowercase()
                         scope.launch {
                             if (AppConfig.isCustomServerConfigured()) {
-                                otpSocket.subscribeOtp(cleanTarget)
                                 customAuthClient.sendEmailOtp(cleanTarget).fold(
                                     onSuccess = { dispatched ->
                                         isSendingPasswordlessCode = false
@@ -3012,7 +2184,7 @@ fun AuthScreen(
                                         otpCodeInput = ""
                                         verifyOtpMessage = dispatched.message
                                         verifyOtpError = null
-                                        resendCooldownSec = 30
+                                        resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                     },
                                     onFailure = { err ->
                                         isSendingPasswordlessCode = false
@@ -3029,7 +2201,7 @@ fun AuthScreen(
                                         otpCodeInput = ""
                                         verifyOtpMessage = msg
                                         verifyOtpError = null
-                                        resendCooldownSec = 60
+                                        resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                     },
                                     onFailure = { err ->
                                         isSendingPasswordlessCode = false
@@ -3075,7 +2247,7 @@ fun AuthScreen(
                 pendingOnboardingSession = null
                 scope.launch {
                     runCatching { sessionStore.saveSession(updatedSession) }
-                    onSupabaseAuthSuccess(updatedSession)
+                    finishLogin(updatedSession)
                 }
             },
             onCancel = {
@@ -3124,86 +2296,6 @@ fun XfloxAuthScreen(
         errorMessage = errorMessage,
         infoMessage = infoMessage
     )
-}
-
-@Composable
-private fun AuthModeSelectorRow(
-    isMobileMode: Boolean,
-    onSelectMobile: (Boolean) -> Unit,
-    mobileTestTag: String,
-    emailTestTag: String,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(GlassSurface.copy(alpha = 0.72f))
-            .border(1.dp, GlassBorderLight, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (isMobileMode) NeonCyan.copy(alpha = 0.22f) else Color.Transparent,
-            border = if (isMobileMode) BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)) else null,
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clickable(enabled = enabled) { onSelectMobile(true) }
-                .testTag(mobileTestTag)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PhoneAndroid,
-                    contentDescription = "Mobile Number mode",
-                    tint = if (isMobileMode) NeonCyan else TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Mobile Number",
-                    color = if (isMobileMode) TextPrimary else TextSecondary,
-                    fontWeight = if (isMobileMode) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 12.sp
-                )
-            }
-        }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (!isMobileMode) NeonCyan.copy(alpha = 0.22f) else Color.Transparent,
-            border = if (!isMobileMode) BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)) else null,
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clickable(enabled = enabled) { onSelectMobile(false) }
-                .testTag(emailTestTag)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Email,
-                    contentDescription = "Email mode",
-                    tint = if (!isMobileMode) NeonCyan else TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Email",
-                    color = if (!isMobileMode) TextPrimary else TextSecondary,
-                    fontWeight = if (!isMobileMode) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 12.sp
-                )
-            }
-        }
-    }
 }
 
 @Composable
