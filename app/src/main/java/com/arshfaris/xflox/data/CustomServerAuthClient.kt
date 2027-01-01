@@ -62,7 +62,7 @@ object AuthSessionPrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun save(context: Context, session: SupabaseSession) {
+    fun save(context: Context, session: AuthSession) {
         prefs(context).edit()
             .putString("user_id", session.userId)
             .putString("token", session.accessToken)

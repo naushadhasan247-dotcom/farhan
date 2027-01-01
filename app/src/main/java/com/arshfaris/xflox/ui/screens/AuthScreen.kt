@@ -65,18 +65,12 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arshfaris.xflox.R
+import com.arshfaris.xflox.data.AuthSession
+import com.arshfaris.xflox.data.SessionStore
+import com.arshfaris.xflox.data.XfloxRepository
 import com.arshfaris.xflox.data.AuthHelper
-import com.arshfaris.xflox.data.AuthLoginOutcome
 import com.arshfaris.xflox.data.AuthSessionPrefs
 import com.arshfaris.xflox.data.OtpLockedException
-import com.arshfaris.xflox.data.EmailVerificationPendingException
-import com.arshfaris.xflox.data.PasswordResetChallenge
-import com.arshfaris.xflox.data.SignUpChallenge
-import com.arshfaris.xflox.data.SupabaseAuthService
-import com.arshfaris.xflox.data.SupabaseAuthStateEvent
-import com.arshfaris.xflox.data.SupabaseRealtimeService
-import com.arshfaris.xflox.data.SupabaseSession
-import com.arshfaris.xflox.data.SupabaseSessionStore
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.suggestUsernameVariants
@@ -109,45 +103,40 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
-    onGoogleAuthSuccess: () -> Unit,
-    onSupabaseAuthSuccess: (SupabaseSession) -> Unit,
-    onRequireFaceVerification: ((SupabaseSession) -> Unit)? = null,
-    externalRecoverySession: SupabaseSession? = null,
-    onRecoveryCompleted: () -> Unit = {},
+    onAuthSuccess: (AuthSession) -> Unit,
+    onRequireFaceVerification: ((AuthSession) -> Unit)? = null,
     externalErrorMessage: String? = null,
     onConsumeExternalError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val supabaseAuth = remember { SupabaseAuthService() }
-    val supabaseRealtime = remember(context) { SupabaseRealtimeService(context.applicationContext) }
-    val sessionStore = remember(context) { SupabaseSessionStore(context.applicationContext) }
+    val repository = remember(context) { XfloxRepository(context.applicationContext) }
+    val sessionStore = remember(context) { SessionStore(context.applicationContext) }
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context.applicationContext) }
 
     // Every successful login is saved before leaving this screen
-    val finishLogin: (SupabaseSession) -> Unit = { session ->
+    val finishLogin: (AuthSession) -> Unit = { session ->
         scope.launch {
             runCatching { sessionStore.saveSession(session) }
             AuthSessionPrefs.save(context, session)
-            onSupabaseAuthSuccess(session)
+            onAuthSuccess(session)
         }
     }
 
     // Saved login: go straight to Home with no network call and no login UI
     var isRestoringSession by remember {
         mutableStateOf(
-            externalRecoverySession == null &&
-                externalErrorMessage.isNullOrBlank() &&
+            externalErrorMessage.isNullOrBlank() &&
                 AuthSessionPrefs.hasSession(context)
         )
     }
     if (isRestoringSession) {
         LaunchedEffect(Unit) {
             // An empty store means the app already logged this user out
-            val saved = runCatching { sessionStore.loadSession() }.getOrNull()
+            val saved = runCatching { sessionStore.loadActiveSession() }.getOrNull()
             if (saved != null) {
-                onSupabaseAuthSuccess(saved)
+                onAuthSuccess(saved)
             } else {
                 AuthSessionPrefs.clear(context)
                 isRestoringSession = false
@@ -174,18 +163,18 @@ fun AuthScreen(
 
     val customAuthClient = remember { CustomServerAuthClient() }
 
-    fun customUserToSession(user: CustomMobileAuthUser, provider: String): SupabaseSession {
-        return SupabaseSession(
+    fun customUserToSession(user: CustomMobileAuthUser): AuthSession {
+        return AuthSession(
             userId = user.userId,
             email = user.email,
-            fullName = user.fullName.ifBlank { user.username },
+            displayName = user.fullName.ifBlank { user.username },
             username = user.username,
+            xfxId = user.xfxId,
             accessToken = user.token,
             avatarUrl = user.avatarUrl,
-            emailConfirmed = true,
-            provider = provider,
             faceVerified = true,
-            hasExplicitUsername = user.username.isNotBlank()
+            isVerified = user.isVerified,
+            requireAdForUsernameChange = user.requireAdForUsernameChange
         )
     }
 
@@ -235,7 +224,7 @@ fun AuthScreen(
         }
         usernameCheckState = "checking"
         delay(350L)
-        val res = supabaseRealtime.checkUsernameAvailable(cleaned, "")
+        val res = repository.checkUsernameAvailable(cleaned, "")
         res.fold(
             onSuccess = { available ->
                 if (available) {
@@ -272,10 +261,10 @@ fun AuthScreen(
     var isSendingPasswordlessCode by remember { mutableStateOf(false) }
 
     // Smart Profile Setup onboarding dialog (when Google / Email OTP user has no username yet)
-    var pendingOnboardingSession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var pendingOnboardingSession by remember { mutableStateOf<AuthSession?>(null) }
 
     // Inline Face Verification fallback (when host does not pass onRequireFaceVerification)
-    var inlineFaceVerifySession by remember { mutableStateOf<SupabaseSession?>(null) }
+    var inlineFaceVerifySession by remember { mutableStateOf<AuthSession?>(null) }
     var isSavingFaceStatus by remember { mutableStateOf(false) }
 
     var signUpCooldownSec by remember { mutableIntStateOf(0) }
@@ -316,107 +305,6 @@ fun AuthScreen(
         }
     }
 
-    // Set New Password modal (triggered automatically by PASSWORD_RECOVERY auth state event)
-    var recoverySession by remember { mutableStateOf<SupabaseSession?>(externalRecoverySession) }
-    var recoveryNewPassword by remember { mutableStateOf("") }
-    var recoveryConfirmPassword by remember { mutableStateOf("") }
-    var recoveryPasswordVisible by remember { mutableStateOf(false) }
-    var recoveryError by remember { mutableStateOf<String?>(null) }
-    var isUpdatingPassword by remember { mutableStateOf(false) }
-
-    LaunchedEffect(externalRecoverySession) {
-        if (externalRecoverySession != null) {
-            recoverySession = externalRecoverySession
-            recoveryError = null
-        }
-    }
-
-    // Listen for Supabase `onAuthStateChange` events (OAuth callback, email verified, PASSWORD_RECOVERY)
-    val authStateEvent by SupabaseAuthService.authStateEvents.collectAsStateWithLifecycle()
-    LaunchedEffect(authStateEvent) {
-        when (val event = authStateEvent) {
-            is SupabaseAuthStateEvent.None -> Unit
-            is SupabaseAuthStateEvent.PasswordRecovery -> {
-                isLoading = false
-                showForgotDialog = false
-                showCreateAccountDialog = false
-                pendingVerifyEmail = null
-                recoverySession = event.recoverySession
-                recoveryNewPassword = ""
-                recoveryConfirmPassword = ""
-                recoveryError = null
-                errorMessage = null
-                SupabaseAuthService.consumeAuthStateEvent()
-            }
-            is SupabaseAuthStateEvent.EmailVerified -> {
-                isLoading = false
-                pendingVerifyEmail = null
-                showCreateAccountDialog = false
-                infoMessage = event.message
-                errorMessage = null
-                SupabaseAuthService.consumeAuthStateEvent()
-                scope.launch {
-                    when (val check = securityManager.evaluateDeviceLogin(event.session)) {
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
-                            runCatching { supabaseAuth.signOut(event.session.accessToken) }
-                            infoMessage = null
-                            errorMessage = check.message
-                        }
-                        else -> {
-                            runCatching { sessionStore.saveSession(event.session) }
-                            runCatching { supabaseAuth.syncUserProfileToSupabase(event.session) }
-                            finishLogin(event.session)
-                        }
-                    }
-                }
-            }
-            is SupabaseAuthStateEvent.SignedIn -> {
-                isLoading = false
-                infoMessage = event.message
-                errorMessage = null
-                SupabaseAuthService.consumeAuthStateEvent()
-                scope.launch {
-                    when (val check = securityManager.evaluateDeviceLogin(event.session)) {
-                        is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
-                            runCatching { supabaseAuth.signOut(event.session.accessToken) }
-                            infoMessage = null
-                            errorMessage = check.message
-                        }
-                        else -> {
-                            val onboarding = supabaseAuth.fetchProfileOnboardingStatus(event.session)
-                            if (onboarding.needsUsernameSetup) {
-                                pendingOnboardingSession = event.session.copy(
-                                    fullName = onboarding.existingDisplayName.ifBlank { event.session.fullName },
-                                    avatarUrl = onboarding.existingPhotoUrl.ifBlank { event.session.avatarUrl }
-                                )
-                            } else {
-                                val resolved = event.session.copy(
-                                    fullName = onboarding.existingDisplayName.ifBlank { event.session.fullName },
-                                    username = onboarding.existingUsername.ifBlank { event.session.username },
-                                    avatarUrl = onboarding.existingPhotoUrl.ifBlank { event.session.avatarUrl },
-                                    hasExplicitUsername = true
-                                )
-                                runCatching { sessionStore.saveSession(resolved) }
-                                runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
-                                finishLogin(resolved)
-                            }
-                        }
-                    }
-                }
-            }
-            is SupabaseAuthStateEvent.SignedOut -> {
-                isLoading = false
-                SupabaseAuthService.consumeAuthStateEvent()
-            }
-            is SupabaseAuthStateEvent.Error -> {
-                isLoading = false
-                infoMessage = null
-                errorMessage = event.message
-                SupabaseAuthService.consumeAuthStateEvent()
-            }
-        }
-    }
-
     val authCredentialManager = remember(context) {
         runCatching { androidx.credentials.CredentialManager.create(context) }.getOrNull()
     }
@@ -437,25 +325,22 @@ fun AuthScreen(
                 context = context,
                 credentialManager = cm,
                 scope = scope,
-                onAuthSuccess = {
-                    isLoading = false
-                    infoMessage = null
-                    onGoogleAuthSuccess()
-                },
-                onSupabaseAuthSuccess = { session ->
+                onAuthSuccess = { session, needsFace ->
                     scope.launch {
-                        when (val check = securityManager.evaluateDeviceLogin(session)) {
-                            is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
-                                isLoading = false
-                                infoMessage = null
-                                errorMessage = check.message
+                        val check = securityManager.evaluateDeviceLogin(session)
+                        isLoading = false
+                        infoMessage = null
+                        if (check is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen) {
+                            runCatching { sessionStore.clearActiveSession() }
+                            errorMessage = check.message
+                        } else if (needsFace) {
+                            if (onRequireFaceVerification != null) {
+                                onRequireFaceVerification(session)
+                            } else {
+                                inlineFaceVerifySession = session
                             }
-                            else -> {
-                                isLoading = false
-                                infoMessage = null
-                                runCatching { sessionStore.saveSession(session) }
-                                finishLogin(session)
-                            }
+                        } else {
+                            finishLogin(session)
                         }
                     }
                 },
@@ -498,7 +383,7 @@ fun AuthScreen(
                         if (lockKey.isNotBlank()) {
                             runCatching { securityManager.clearFailedAttempts(lockKey) }
                         }
-                        val session = customUserToSession(customSuccess, provider = "custom_password")
+                        val session = customUserToSession(customSuccess)
                         when (val check = securityManager.evaluateDeviceLogin(session)) {
                             is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                                 isLoading = false
@@ -513,7 +398,6 @@ fun AuthScreen(
                         return@launch
                     }
                     val customErr = customResult.exceptionOrNull()
-                    if (!AppConfig.isSupabaseConfigured()) {
                         isLoading = false
                         if (lockKey.isNotBlank()) {
                             val (nextLock, justLocked) = securityManager.recordFailedAttempt(lockKey, "Password")
@@ -534,63 +418,12 @@ fun AuthScreen(
                             errorMessage = customErr?.localizedMessage ?: "Login failed. Please try again."
                         }
                         return@launch
-                    }
+                    
+                } else {
+                    isLoading = false
+                    errorMessage = "Server URL is not configured yet."
                 }
-                supabaseAuth.signInWithPassword(emailInput, passwordInput).fold(
-                    onSuccess = { outcome ->
-                        if (lockKey.isNotBlank()) {
-                            runCatching { securityManager.clearFailedAttempts(lockKey) }
-                        }
-                        when (outcome) {
-                            is AuthLoginOutcome.Supabase -> {
-                                when (val check = securityManager.evaluateDeviceLogin(outcome.session)) {
-                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
-                                        isLoading = false
-                                        runCatching { supabaseAuth.signOut(outcome.session.accessToken) }
-                                        errorMessage = check.message
-                                    }
-                                    else -> {
-                                        isLoading = false
-                                        runCatching { sessionStore.saveSession(outcome.session) }
-                                        runCatching { supabaseAuth.syncUserProfileToSupabase(outcome.session) }
-                                        finishLogin(outcome.session)
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onFailure = { err ->
-                        if (err is EmailVerificationPendingException) {
-                            isLoading = false
-                            otpVerificationType = "signup"
-                            pendingVerifyEmail = err.email
-                            otpCodeInput = ""
-                            verifyOtpMessage = err.message
-                            verifyOtpError = null
-                            resendCooldownSec = 0
-                        } else {
-                            isLoading = false
-                            if (lockKey.isNotBlank()) {
-                                val (nextLock, justLocked) = securityManager.recordFailedAttempt(lockKey, "Password")
-                                if (justLocked) {
-                                    val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
-                                        com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(
-                                            nextLock,
-                                            System.currentTimeMillis()
-                                        )
-                                    )
-                                    errorMessage = "Account temporarily locked for $rem after 5 failed attempts."
-                                } else {
-                                    val left = (com.arshfaris.xflox.security.BruteForceEvaluator.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(0)
-                                    val base = err.localizedMessage ?: "Login failed. Please try again."
-                                    errorMessage = "$base ($left attempt${if (left == 1) "" else "s"} left before 30m lock)"
-                                }
-                            } else {
-                                errorMessage = err.localizedMessage ?: "Login failed. Please try again."
-                            }
-                        }
-                    }
-                )
+
             }
         },
         onMobilePasswordLogin = { countryCode, phoneDigits, passwordInput ->
@@ -622,7 +455,7 @@ fun AuthScreen(
                         if (digits.isNotBlank()) {
                             runCatching { securityManager.clearFailedAttempts(lockKey) }
                         }
-                        val session = customUserToSession(user, provider = "mobile_password")
+                        val session = customUserToSession(user)
                         when (val check = securityManager.evaluateDeviceLogin(session)) {
                             is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                                 isLoading = false
@@ -722,21 +555,10 @@ fun AuthScreen(
                     subtitle = "Verify your identity to access your account",
                     onAuthenticated = {
                         scope.launch {
-                            val savedSession = sessionStore.loadSession()
+                            val savedSession = sessionStore.loadActiveSession()
                             if (savedSession != null) {
-                                val banned = supabaseAuth.isUserBanned(
-                                    userId = savedSession.userId,
-                                    accessToken = savedSession.accessToken,
-                                    email = savedSession.email
-                                )
                                 isBiometricScanning = false
-                                if (banned) {
-                                    runCatching { sessionStore.clearSession() }
-                                    runCatching { supabaseAuth.signOut(savedSession.accessToken) }
-                                    errorMessage = SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE
-                                } else {
-                                    finishLogin(savedSession)
-                                }
+                                finishLogin(savedSession)
                             } else {
                                 isBiometricScanning = false
                                 errorMessage = "Biometric verified. Sign in once with Google or Email first to link your account."
@@ -1123,7 +945,7 @@ fun AuthScreen(
                                     onSuccess = { user ->
                                         isSignUpSubmitting = false
                                         showCreateAccountDialog = false
-                                        val session = customUserToSession(user, provider = "custom_email_otp")
+                                        val session = customUserToSession(user)
                                         runCatching { sessionStore.saveSession(session) }
                                         finishLogin(session)
                                     },
@@ -1133,46 +955,8 @@ fun AuthScreen(
                                     }
                                 )
                             } else {
-                                supabaseAuth.signUpWithEmail(
-                                    fullName = fullNameInput,
-                                    username = usernameInput,
-                                    email = signUpEmailInput,
-                                    password = signUpPasswordInput
-                                ).fold(
-                                    onSuccess = { challenge ->
-                                        isSignUpSubmitting = false
-                                        showCreateAccountDialog = false
-                                        when (challenge) {
-                                            is SignUpChallenge.SupabaseOtp -> {
-                                                otpVerificationType = "signup"
-                                                pendingVerifyEmail = challenge.email
-                                                otpCodeInput = ""
-                                                verifyOtpMessage = challenge.message
-                                                verifyOtpError = null
-                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
-                                            }
-                                            is SignUpChallenge.EmailVerificationLinkSent -> {
-                                                otpVerificationType = "signup"
-                                                pendingVerifyEmail = challenge.email
-                                                otpCodeInput = ""
-                                                verifyOtpMessage = SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE
-                                                verifyOtpError = null
-                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
-                                            }
-                                            is SignUpChallenge.SupabaseSignedIn -> {
-                                                if (onRequireFaceVerification != null) {
-                                                    onRequireFaceVerification(challenge.session)
-                                                } else {
-                                                    inlineFaceVerifySession = challenge.session
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onFailure = { err ->
-                                        isSignUpSubmitting = false
-                                        signUpError = err.localizedMessage ?: "Sign up failed. Please try again."
-                                    }
-                                )
+                                isSignUpSubmitting = false
+                                signUpError = "Server URL is not configured yet."
                             }
                         }
                     }
@@ -1235,7 +1019,7 @@ fun AuthScreen(
                             otpCodeInput = ""
                             deliveredEmailOtp = null
                             runCatching { securityManager.clearFailedAttempts(otpLockKey) }
-                            val session = customUserToSession(customUser, provider = "custom_email_otp")
+                            val session = customUserToSession(customUser)
                             when (val check = securityManager.evaluateDeviceLogin(session)) {
                                 is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
                                     errorMessage = check.message
@@ -1261,64 +1045,9 @@ fun AuthScreen(
                         }
                     )
                 } else {
-                    supabaseAuth.verifyEmailOtp(
-                        email = verifyEmailTarget,
-                        token = clean,
-                        type = otpVerificationType
-                    ).fold(
-                        onSuccess = { verifiedSession ->
-                            isVerifyingOtp = false
-                            pendingVerifyEmail = null
-                            otpCodeInput = ""
-                            runCatching { securityManager.clearFailedAttempts(otpLockKey) }
-                            if (otpVerificationType == "email") {
-                                when (val check = securityManager.evaluateDeviceLogin(verifiedSession)) {
-                                    is com.arshfaris.xflox.security.DeviceLoginCheckResult.Frozen -> {
-                                        runCatching { supabaseAuth.signOut(verifiedSession.accessToken) }
-                                        errorMessage = check.message
-                                    }
-                                    else -> {
-                                        val onboarding = supabaseAuth.fetchProfileOnboardingStatus(verifiedSession)
-                                        if (onboarding.needsUsernameSetup) {
-                                            pendingOnboardingSession = verifiedSession.copy(
-                                                fullName = onboarding.existingDisplayName.ifBlank { verifiedSession.fullName },
-                                                avatarUrl = onboarding.existingPhotoUrl.ifBlank { verifiedSession.avatarUrl }
-                                            )
-                                        } else {
-                                            val resolved = verifiedSession.copy(
-                                                fullName = onboarding.existingDisplayName.ifBlank { verifiedSession.fullName },
-                                                username = onboarding.existingUsername.ifBlank { verifiedSession.username },
-                                                avatarUrl = onboarding.existingPhotoUrl.ifBlank { verifiedSession.avatarUrl },
-                                                hasExplicitUsername = true
-                                            )
-                                            runCatching { sessionStore.saveSession(resolved) }
-                                            runCatching { supabaseAuth.syncUserProfileToSupabase(resolved) }
-                                            finishLogin(resolved)
-                                        }
-                                    }
-                                }
-                            } else if (onRequireFaceVerification != null) {
-                                onRequireFaceVerification(verifiedSession)
-                            } else {
-                                inlineFaceVerifySession = verifiedSession
-                            }
-                        },
-                        onFailure = { err ->
-                            isVerifyingOtp = false
-                            val (nextLock, justLocked) = securityManager.recordFailedAttempt(otpLockKey, "OTP")
-                            verifyOtpError = if (justLocked) {
-                                val rem = com.arshfaris.xflox.security.BruteForceEvaluator.formatRemainingTime(
-                                    com.arshfaris.xflox.security.BruteForceEvaluator.remainingLockMs(nextLock, System.currentTimeMillis())
-                                )
-                                "Too many wrong codes. OTP verification locked for $rem."
-                            } else {
-                                val left = (com.arshfaris.xflox.security.BruteForceEvaluator.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(0)
-                                val base = err.localizedMessage ?: "Invalid or expired 6-digit code."
-                                "$base ($left attempt${if (left == 1) "" else "s"} left)"
-                            }
-                        }
-                    )
-                }
+isVerifyingOtp = false
+verifyOtpError = "Server URL is not configured yet."
+}
             }
         }
 
@@ -1344,7 +1073,7 @@ fun AuthScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = verifyOtpMessage ?: SupabaseAuthService.SIGN_UP_OTP_SENT_MESSAGE,
+                        text = verifyOtpMessage ?: "6-digit verification code sent to your email.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonCyan,
                         textAlign = TextAlign.Center
@@ -1515,22 +1244,8 @@ fun AuthScreen(
                                             }
                                         )
                                     } else {
-                                        val resendResult = if (otpVerificationType == "email") {
-                                            supabaseAuth.sendPasswordlessOtp(verifyEmailTarget)
-                                        } else {
-                                            supabaseAuth.resendEmailOtp(verifyEmailTarget)
-                                        }
-                                        resendResult.fold(
-                                            onSuccess = { msg ->
-                                                isResendingOtp = false
-                                                verifyOtpMessage = msg
-                                                resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
-                                            },
-                                            onFailure = { err ->
-                                                isResendingOtp = false
-                                                verifyOtpError = err.localizedMessage ?: "Failed to resend OTP."
-                                            }
-                                        )
+                                        isResendingOtp = false
+                                        verifyOtpError = "Server URL is not configured yet."
                                     }
                                 }
                             }
@@ -1613,10 +1328,8 @@ fun AuthScreen(
                             snapshotPath = snapshotPath
                         )
                     }
-                    val marked = supabaseAuth.markFaceVerified(activeInlineFaceSession)
-                        .getOrElse { activeInlineFaceSession.copy(faceVerified = true) }
+                    val marked = activeInlineFaceSession.copy(faceVerified = true)
                     runCatching { sessionStore.saveSession(marked) }
-                    runCatching { supabaseAuth.syncUserProfileToSupabase(marked, faceVerified = true) }
                     isSavingFaceStatus = false
                     inlineFaceVerifySession = null
                     finishLogin(marked)
@@ -1885,30 +1598,8 @@ fun AuthScreen(
                                 )
                             }
                         } else {
-                            if (resetLinkSent) {
-                                showForgotDialog = false
-                                return@TextButton
-                            }
-                            isSendingReset = true
-                            resetError = null
-                            resetStatus = null
-                            scope.launch {
-                                supabaseAuth.sendPasswordReset(resetEmail).fold(
-                                    onSuccess = { challenge ->
-                                        isSendingReset = false
-                                        resetLinkSent = true
-                                        resetStatus = when (challenge) {
-                                            is PasswordResetChallenge.ResetLinkSent -> challenge.message
-                                            else -> SupabaseAuthService.PASSWORD_RESET_LINK_SENT_MESSAGE
-                                        }
-                                    },
-                                    onFailure = { err ->
-                                        isSendingReset = false
-                                        resetError = err.localizedMessage ?: "Enter a valid registered email."
-                                    }
-                                )
-                            }
-                        }
+resetError = "Server URL is not configured yet."
+}
                     }
                 ) {
                     if (isSendingReset) {
@@ -1953,7 +1644,7 @@ fun AuthScreen(
             autoSendOnOpen = prefillMobileAutoSend,
             onAuthenticated = { user ->
                 showMobileOtpDialog = false
-                val session = customUserToSession(user, provider = "mobile_otp")
+                val session = customUserToSession(user)
                 scope.launch {
                     runCatching { sessionStore.saveSession(session) }
                 }
@@ -1965,153 +1656,6 @@ fun AuthScreen(
                 infoMessage = msg
             },
             onDismiss = { showMobileOtpDialog = false }
-        )
-    }
-
-    // Set New Password Screen (Auto-opened on Supabase PASSWORD_RECOVERY event)
-    val activeRecovery = recoverySession
-    if (activeRecovery != null) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!isUpdatingPassword) {
-                    recoverySession = null
-                    onRecoveryCompleted()
-                }
-            },
-            containerColor = GlassSurfaceElevated,
-            title = { Text("Set New Password", color = TextPrimary) },
-            text = {
-                com.arshfaris.xflox.security.ProtectScreenFromCapture(enabled = true)
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = if (activeRecovery.email.isNotBlank()) {
-                            "Choose a new password for ${activeRecovery.email}."
-                        } else {
-                            "Enter and confirm your new password below."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = recoveryNewPassword,
-                        onValueChange = { recoveryNewPassword = it },
-                        label = { Text("New Password") },
-                        singleLine = true,
-                        enabled = !isUpdatingPassword,
-                        visualTransformation = if (recoveryPasswordVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { recoveryPasswordVisible = !recoveryPasswordVisible },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (recoveryPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = "Toggle password visibility",
-                                    tint = TextSecondary
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        colors = authDialogFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("recovery_new_password_input")
-                    )
-                    OutlinedTextField(
-                        value = recoveryConfirmPassword,
-                        onValueChange = { recoveryConfirmPassword = it },
-                        label = { Text("Confirm New Password") },
-                        singleLine = true,
-                        enabled = !isUpdatingPassword,
-                        visualTransformation = if (recoveryPasswordVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        colors = authDialogFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("recovery_confirm_password_input")
-                    )
-                    if (!recoveryError.isNullOrBlank()) {
-                        Text(
-                            text = recoveryError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFF6B8A)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isUpdatingPassword,
-                    modifier = Modifier.testTag("recovery_update_password_button"),
-                    onClick = {
-                        when {
-                            recoveryNewPassword.length < 6 -> {
-                                recoveryError = "New password must be at least 6 characters."
-                                return@TextButton
-                            }
-                            recoveryNewPassword != recoveryConfirmPassword -> {
-                                recoveryError = "Passwords do not match."
-                                return@TextButton
-                            }
-                        }
-                        isUpdatingPassword = true
-                        recoveryError = null
-                        scope.launch {
-                            supabaseAuth.updatePassword(activeRecovery, recoveryNewPassword).fold(
-                                onSuccess = { updatedSession ->
-                                    isUpdatingPassword = false
-                                    recoverySession = null
-                                    infoMessage = "Password updated successfully!"
-                                    runCatching { sessionStore.saveSession(updatedSession) }
-                                    runCatching { supabaseAuth.syncUserProfileToSupabase(updatedSession) }
-                                    onRecoveryCompleted()
-                                    finishLogin(updatedSession)
-                                },
-                                onFailure = { err ->
-                                    isUpdatingPassword = false
-                                    recoveryError = err.localizedMessage ?: "Failed to update password."
-                                }
-                            )
-                        }
-                    }
-                ) {
-                    if (isUpdatingPassword) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = NeonMint
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Updating...", color = NeonMint)
-                        }
-                    } else {
-                        Text("Update Password", color = NeonMint)
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isUpdatingPassword,
-                    onClick = {
-                        recoverySession = null
-                        onRecoveryCompleted()
-                    }
-                ) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
         )
     }
 
@@ -2187,23 +1731,9 @@ fun AuthScreen(
                                     }
                                 )
                             } else {
-                                supabaseAuth.sendPasswordlessOtp(passwordlessEmailInput).fold(
-                                    onSuccess = { msg ->
-                                        isSendingPasswordlessCode = false
-                                        showPasswordlessEmailDialog = false
-                                        otpVerificationType = "email"
-                                        pendingVerifyEmail = cleanTarget
-                                        otpCodeInput = ""
-                                        verifyOtpMessage = msg
-                                        verifyOtpError = null
-                                        resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
-                                    },
-                                    onFailure = { err ->
-                                        isSendingPasswordlessCode = false
-                                        passwordlessEmailError = err.localizedMessage ?: "Enter a valid email address."
-                                    }
-                                )
-                            }
+isSendingPasswordlessCode = false
+passwordlessEmailError = "Server URL is not configured yet."
+}
                         }
                     }
                 ) {
@@ -2248,8 +1778,7 @@ fun AuthScreen(
             onCancel = {
                 pendingOnboardingSession = null
                 scope.launch {
-                    runCatching { supabaseAuth.signOut(onboardingTarget.accessToken) }
-                    runCatching { sessionStore.clearSession() }
+                    runCatching { sessionStore.clearActiveSession() }
                 }
             }
         )

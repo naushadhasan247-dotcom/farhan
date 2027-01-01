@@ -12,9 +12,9 @@ import com.arshfaris.xflox.data.CustomSocketIoClient
 import com.arshfaris.xflox.data.MusicAttachment
 import com.arshfaris.xflox.data.ResolvedMusicAttachment
 import com.arshfaris.xflox.data.ScheduledMessagesStore
-import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.AuthValidationUtils
 import com.arshfaris.xflox.data.SupabaseRealtimeService
-import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.SessionStore
 import com.arshfaris.xflox.data.AuthSession
 import com.arshfaris.xflox.data.CloudMediaStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
@@ -182,7 +182,7 @@ class XfloxViewModel(
     private var sessionStartedAtMs: Long = System.currentTimeMillis()
     private var wasOffline = false
 
-    private val customSessionStore: SupabaseSessionStore? = appContext?.let(::SupabaseSessionStore)
+    private val customSessionStore: SessionStore? = appContext?.let { SessionStore(it) }
     @Volatile
     private var cachedCustomAccessToken: String = ""
     private val customApiClient: CustomBackendApiClient = CustomBackendApiClient {
@@ -1002,7 +1002,7 @@ class XfloxViewModel(
         // Custom Self-Owned Backend (CUSTOM_SERVER_URL): Socket.IO real-time sync + initial hydration
         if (AppConfig.isCustomServerConfigured()) {
             viewModelScope.launch {
-                cachedCustomAccessToken = customSessionStore?.loadSession()?.accessToken.orEmpty()
+                cachedCustomAccessToken = customSessionStore?.loadActiveSession()?.accessToken.orEmpty()
                 customSocketClient.start(currentUserId)
                 customApiClient.fetchAppConfig().onSuccess { cfg ->
                     _requireAdForUsernameChange.value = cfg.requireAdForUsernameChange
@@ -1682,7 +1682,7 @@ class XfloxViewModel(
 
     fun checkUsernameAvailability(rawUsername: String) {
         usernameCheckJob?.cancel()
-        val normalized = SupabaseAuthService.sanitizeUsername(rawUsername)
+        val normalized = AuthValidationUtils.sanitizeUsername(rawUsername)
         val currentNormalized = currentUserProfile.value.handle.trim().removePrefix("@").lowercase()
         if (normalized.length < 3) {
             _usernameCheckStatus.value = UsernameCheckStatus.Invalid("Min 3 characters (letters, numbers, . or _)")
@@ -1735,7 +1735,7 @@ class XfloxViewModel(
         onError: (String) -> Unit = {},
         onFinally: () -> Unit = {}
     ) {
-        val normalized = SupabaseAuthService.sanitizeUsername(rawUsername)
+        val normalized = AuthValidationUtils.sanitizeUsername(rawUsername)
         if (displayName.isBlank()) {
             val msg = "Display name cannot be blank"
             _statusMessage.value = msg
