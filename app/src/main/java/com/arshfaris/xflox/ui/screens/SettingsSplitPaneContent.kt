@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -155,6 +156,11 @@ internal fun SettingsSplitPaneContent(
     onOpenAccountSwitcher: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    var showBirthdays by remember { mutableStateOf(false) }
+    if (showBirthdays) {
+        BirthdayReminderDialog(onDismiss = { showBirthdays = false })
+    }
+
     fun matchesQuery(title: String, subtitle: String = ""): Boolean {
         if (searchQuery.isBlank()) return true
         return title.contains(searchQuery, ignoreCase = true) ||
@@ -711,7 +717,7 @@ internal fun SettingsSplitPaneContent(
                     }
                 }
 
-                if (matchesQuery("Security Shield Vault Lock Secret Media Profile Visitors App Disguise Panic Shake Change Password Blocked Users")) {
+                if (matchesQuery("Security Shield Vault Lock Secret Media Profile Visitors App Disguise Panic Shake Change Password Blocked Users Birthday Reminder")) {
                     item(key = "origami_security_vault_controls") {
                         OrigamiUtilityGlassSection(
                             title = "VAULT LOCK & SECURITY SHIELD",
@@ -773,6 +779,15 @@ internal fun SettingsSplitPaneContent(
                                 accent = OrigamiObsidianPalette.WarmGold,
                                 testTag = "settings_profile_visitors",
                                 onClick = onOpenProfileVisitors
+                            )
+                            OrigamiUtilityDivider()
+                            OrigamiUtilityActionRow(
+                                icon = Icons.Rounded.Cake,
+                                title = "Birthday Reminder",
+                                subtitle = "Doston ke birthday yaad rakhein",
+                                accent = OrigamiObsidianPalette.WarmGold,
+                                testTag = "settings_birthday_reminder",
+                                onClick = { showBirthdays = true }
                             )
                             OrigamiUtilityDivider()
                             OrigamiUtilityActionRow(
