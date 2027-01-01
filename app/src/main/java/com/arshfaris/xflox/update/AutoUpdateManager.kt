@@ -2,8 +2,10 @@ package com.arshfaris.xflox.update
 
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -544,7 +546,7 @@ object AutoUpdateManager {
                     setTitle(fileName)
                     setDescription("Downloading Xflox update")
                     setMimeType("application/vnd.android.package-archive")
-                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                     setAllowedOverMetered(true)
                     setAllowedOverRoaming(true)
                     setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
@@ -793,13 +795,72 @@ object AutoUpdateManager {
         }
     }
 
+    @Volatile
+    private var installStartedAt = 0L
+
+    internal fun onInstallFinished() {
+        installStartedAt = 0L
+    }
+
+    /**
+     * Installs the downloaded APK from inside the app with PackageInstaller.
+     * Android 12+ can skip the confirmation when the app updates itself; otherwise
+     * the system shows one confirm dialog (see [ApkInstallReceiver]).
+     */
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
         if (!apkFile.exists()) return false
         if (!canInstallPackages(context)) {
             openInstallUnknownAppsSettings(context)
             return false
         }
-        return try {
+        val now = System.currentTimeMillis()
+        if (now - installStartedAt < 60_000L) return true // already installing
+        installStartedAt = now
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                installWithSession(appContext, apkFile)
+            } catch (e: Exception) {
+                Log.e(TAG, "In-app install failed, opening system installer", e)
+                onInstallFinished()
+                openSystemInstaller(appContext, apkFile)
+            }
+        }.start()
+        return true
+    }
+
+    private fun installWithSession(context: Context, apkFile: File) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setSize(apkFile.length())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("update.apk", 0, apkFile.length()).use { out ->
+                    apkFile.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val status = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    Intent(context, ApkInstallReceiver::class.java),
+                    flags
+                )
+                session.commit(status.intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        }
+    }
+
+    private fun openSystemInstaller(context: Context, apkFile: File) {
+        try {
             val apkUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -811,10 +872,8 @@ object AutoUpdateManager {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch APK installer", e)
-            false
         }
     }
 }

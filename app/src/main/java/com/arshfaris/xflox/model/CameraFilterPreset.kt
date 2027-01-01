@@ -86,17 +86,17 @@ enum class CameraFilterPreset(
         displayName = "Smooth",
         category = FilterCategory.BEAUTY_GLOW,
         matrixValues = floatArrayOf(
-            1.12f, 0.05f, 0.03f, 0f, 14f,
-            0.03f, 1.11f, 0.03f, 0f, 12f,
-            0.03f, 0.04f, 1.10f, 0f, 14f,
+            0.990f, -0.014f, -0.001f, 0f, 11.1f,
+            -0.004f, 0.965f, -0.001f, 0f, 11.1f,
+            -0.004f, -0.014f, 0.963f, 0f, 11.1f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFFFFEDF5),
-        overlayAlpha = 0.08f,
+        overlayAlpha = 0.04f,
         glowAccent = Color(0xFFF9A8D4),
         vignetteAlpha = 0.04f,
         bloomColor = Color(0xFFFFF5F8),
-        bloomAlpha = 0.28f,
+        bloomAlpha = 0.12f,
         isSoftSkin = true,
         previewSwatchTop = Color(0xFFFFF1F6),
         previewSwatchBottom = Color(0xFFF472B6)
@@ -106,9 +106,9 @@ enum class CameraFilterPreset(
         displayName = "Warm",
         category = FilterCategory.AESTHETIC,
         matrixValues = floatArrayOf(
-            1.20f, 0.06f, 0.0f, 0f, 14f,
-            0.03f, 1.10f, 0.0f, 0f, 6f,
-            0.0f, 0.0f, 0.92f, 0f, -6f,
+            1.172f, -0.063f, -0.006f, 0f, -1.8f,
+            -0.018f, 1.053f, -0.006f, 0f, -1.8f,
+            -0.016f, -0.055f, 1.029f, 0f, -1.8f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFFF59E0B),
@@ -125,9 +125,9 @@ enum class CameraFilterPreset(
         displayName = "Cool",
         category = FilterCategory.AESTHETIC,
         matrixValues = floatArrayOf(
-            0.94f, 0.02f, 0.06f, 0f, -4f,
-            0.02f, 1.06f, 0.08f, 0f, 4f,
-            0.04f, 0.08f, 1.24f, 0f, 16f,
+            0.998f, -0.028f, -0.003f, 0f, -4.1f,
+            -0.009f, 1.052f, -0.003f, 0f, -4.1f,
+            -0.009f, -0.032f, 1.154f, 0f, -4.1f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFF38BDF8),
@@ -164,9 +164,9 @@ enum class CameraFilterPreset(
         displayName = "Vivid",
         category = FilterCategory.VIBRANT,
         matrixValues = floatArrayOf(
-            1.30f, -0.05f, -0.05f, 0f, 6f,
-            -0.05f, 1.30f, -0.05f, 0f, 6f,
-            -0.05f, -0.05f, 1.32f, 0f, 8f,
+            1.318f, -0.216f, -0.022f, 0f, -10.2f,
+            -0.064f, 1.166f, -0.022f, 0f, -10.2f,
+            -0.064f, -0.216f, 1.361f, 0f, -10.2f,
             0f, 0f, 0f, 1f, 0f
         ),
         overlayTint = Color(0xFF22D3EE),
@@ -825,6 +825,158 @@ enum class CameraFilterPreset(
         hasAnamorphicFlare = true,
         previewSwatchTop = Color(0xFFFB923C),
         previewSwatchBottom = Color(0xFF0F766E)
+    ),
+
+    SOFT_CREAM(
+        displayName = "Soft Cream",
+        category = FilterCategory.BEAUTY_GLOW,
+        matrixValues = floatArrayOf(
+            0.913f, 0.041f, 0.004f, 0f, 19.0f,
+            0.012f, 0.914f, 0.004f, 0f, 19.0f,
+            0.012f, 0.039f, 0.852f, 0f, 19.0f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFFF1E0),
+        overlayAlpha = 0.05f,
+        glowAccent = Color(0xFFFFF7ED),
+        vignetteAlpha = 0.0f,
+        isSoftSkin = true,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFFFF7ED),
+        previewSwatchBottom = Color(0xFFD6B89C)
+    ),
+
+    ROSY_BLUSH(
+        displayName = "Rosy Blush",
+        category = FilterCategory.BEAUTY_GLOW,
+        matrixValues = floatArrayOf(
+            1.051f, -0.043f, -0.004f, 0f, 9.8f,
+            -0.012f, 0.987f, -0.004f, 0f, 9.8f,
+            -0.012f, -0.040f, 0.988f, 0f, 9.8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFF8FB1),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFFFE4EC),
+        vignetteAlpha = 0.0f,
+        isSoftSkin = true,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFFFE4EC),
+        previewSwatchBottom = Color(0xFFF472B6)
+    ),
+
+    HONEY_SKIN(
+        displayName = "Honey Skin",
+        category = FilterCategory.BEAUTY_GLOW,
+        matrixValues = floatArrayOf(
+            1.149f, -0.076f, -0.008f, 0f, 2.7f,
+            -0.021f, 1.039f, -0.007f, 0f, 2.7f,
+            -0.020f, -0.068f, 1.043f, 0f, 2.7f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFF6B35C),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFFDE3B4),
+        vignetteAlpha = 0.06f,
+        isSoftSkin = true,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFFDE3B4),
+        previewSwatchBottom = Color(0xFFB7791F)
+    ),
+
+    CRISP_POP(
+        displayName = "Crisp Pop",
+        category = FilterCategory.VIBRANT,
+        matrixValues = floatArrayOf(
+            1.337f, -0.179f, -0.018f, 0f, -15.9f,
+            -0.053f, 1.211f, -0.018f, 0f, -15.9f,
+            -0.053f, -0.179f, 1.373f, 0f, -15.9f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF3BA7FF),
+        overlayAlpha = 0.03f,
+        glowAccent = Color(0xFF7DD3FC),
+        vignetteAlpha = 0.08f,
+        isSoftSkin = false,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFF7DD3FC),
+        previewSwatchBottom = Color(0xFFF97316)
+    ),
+
+    SUN_KISSED(
+        displayName = "Sun Kissed",
+        category = FilterCategory.AESTHETIC,
+        matrixValues = floatArrayOf(
+            1.271f, -0.115f, -0.012f, 0f, -1.4f,
+            -0.031f, 1.092f, -0.011f, 0f, -1.4f,
+            -0.028f, -0.096f, 1.080f, 0f, -1.4f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFFF9F45),
+        overlayAlpha = 0.07f,
+        glowAccent = Color(0xFFFED7AA),
+        vignetteAlpha = 0.1f,
+        isSoftSkin = false,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFFED7AA),
+        previewSwatchBottom = Color(0xFFEA580C)
+    ),
+
+    FADED_FILM(
+        displayName = "Faded Film",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            0.729f, 0.139f, 0.014f, 0f, 25.9f,
+            0.040f, 0.806f, 0.014f, 0f, 25.9f,
+            0.039f, 0.132f, 0.667f, 0f, 25.9f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFFC9A27E),
+        overlayAlpha = 0.06f,
+        glowAccent = Color(0xFFE7D8C9),
+        vignetteAlpha = 0.14f,
+        isSoftSkin = false,
+        hasFilmGrain = true,
+        previewSwatchTop = Color(0xFFE7D8C9),
+        previewSwatchBottom = Color(0xFF6B5B4D)
+    ),
+
+    MOCHA(
+        displayName = "Mocha",
+        category = FilterCategory.AESTHETIC,
+        matrixValues = floatArrayOf(
+            0.978f, 0.147f, 0.015f, 0f, -10.7f,
+            0.041f, 1.006f, 0.014f, 0f, -10.7f,
+            0.038f, 0.126f, 0.817f, 0f, -10.7f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF8B5E3C),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFD6B294),
+        vignetteAlpha = 0.18f,
+        isSoftSkin = false,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFD6B294),
+        previewSwatchBottom = Color(0xFF4A2C1A)
+    ),
+
+    MOONLIGHT(
+        displayName = "Moonlight",
+        category = FilterCategory.CINEMA_RETRO,
+        matrixValues = floatArrayOf(
+            0.694f, 0.269f, 0.027f, 0f, -14.8f,
+            0.089f, 0.981f, 0.030f, 0f, -14.8f,
+            0.098f, 0.329f, 0.783f, 0f, -14.8f,
+            0f, 0f, 0f, 1f, 0f
+        ),
+        overlayTint = Color(0xFF3B5BA9),
+        overlayAlpha = 0.08f,
+        glowAccent = Color(0xFFBFD0FF),
+        vignetteAlpha = 0.2f,
+        isSoftSkin = false,
+        hasFilmGrain = false,
+        previewSwatchTop = Color(0xFFBFD0FF),
+        previewSwatchBottom = Color(0xFF1E2A52)
     );
 
     fun scaledMatrixValues(intensity: Float = 1f): FloatArray {
