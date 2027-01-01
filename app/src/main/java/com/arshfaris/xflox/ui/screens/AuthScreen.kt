@@ -557,10 +557,6 @@ fun AuthScreen(
                                     }
                                 }
                             }
-                            is AuthLoginOutcome.FirebaseVerified -> {
-                                isLoading = false
-                                onGoogleAuthSuccess()
-                            }
                         }
                     },
                     onFailure = { err ->
@@ -1155,8 +1151,7 @@ fun AuthScreen(
                                                 verifyOtpError = null
                                                 resendCooldownSec = CustomServerAuthClient.RESEND_COOLDOWN_SECONDS
                                             }
-                                            is SignUpChallenge.EmailVerificationLinkSent,
-                                            is SignUpChallenge.FirebaseEmailLink -> {
+                                            is SignUpChallenge.EmailVerificationLinkSent -> {
                                                 otpVerificationType = "signup"
                                                 pendingVerifyEmail = challenge.email
                                                 otpCodeInput = ""

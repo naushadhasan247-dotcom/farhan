@@ -15,7 +15,8 @@ import com.arshfaris.xflox.data.ScheduledMessagesStore
 import com.arshfaris.xflox.data.SupabaseAuthService
 import com.arshfaris.xflox.data.SupabaseRealtimeService
 import com.arshfaris.xflox.data.SupabaseSessionStore
-import com.arshfaris.xflox.data.SupabaseStorageService
+import com.arshfaris.xflox.data.AuthSession
+import com.arshfaris.xflox.data.CloudMediaStorageService
 import com.arshfaris.xflox.data.UserPreferencesStore
 import com.arshfaris.xflox.data.XfloxRepository
 import com.arshfaris.xflox.media.ImageCompressionUtils
@@ -72,8 +73,6 @@ import com.arshfaris.xflox.sync.NetworkGenerationTier
 import com.arshfaris.xflox.sync.OfflineSyncQueue
 import com.arshfaris.xflox.sync.PendingOutboundMessage
 import com.arshfaris.xflox.sync.StreamingProfile
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -120,13 +119,12 @@ data class VaultUnlockOutcome(
 @OptIn(ExperimentalCoroutinesApi::class)
 class XfloxViewModel(
     private val repository: XfloxRepository,
-    private val storageService: SupabaseStorageService,
+    private val storageService: CloudMediaStorageService,
     private val preferencesStore: UserPreferencesStore,
     private val chatVaultStore: ChatVaultStore,
     private val xaiSupportService: XaiSupportService,
     val agoraCallManager: AgoraCallManager,
     val currentUserId: String,
-    firebaseUser: FirebaseUser?,
     private val initialDisplayName: String = "",
     private val initialUsername: String = "",
     private val initialEmail: String = "",
@@ -139,7 +137,7 @@ class XfloxViewModel(
     private val supabaseRealtime: SupabaseRealtimeService? = appContext?.let(::SupabaseRealtimeService)
 ) : ViewModel() {
 
-    private val sessionEmail: String = firebaseUser?.email ?: initialEmail
+    private val sessionEmail: String = initialEmail
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -357,10 +355,10 @@ class XfloxViewModel(
 
     private val defaultSessionProfile = UserProfile(
         uid = currentUserId,
-        displayName = firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: initialDisplayName,
+        displayName = initialDisplayName,
         handle = initialUsername.trim().removePrefix("@"),
         email = sessionEmail,
-        photoUrl = firebaseUser?.photoUrl?.toString().orEmpty(),
+        photoUrl = "",
         shortCode = "XF-${kotlin.math.abs(currentUserId.hashCode()) % 9000 + 1000}"
     )
 
@@ -890,7 +888,7 @@ class XfloxViewModel(
             displayName = initialDisplayName,
             username = initialUsername,
             email = sessionEmail,
-            photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
+            photoUrl = ""
         )
         supabaseRealtime?.let { sb ->
             val dev = currentDeviceInfo
@@ -930,17 +928,14 @@ class XfloxViewModel(
                 }
         }
         viewModelScope.launch {
-            if (firebaseUser != null) {
-                repository.ensureCurrentUserProfile(firebaseUser)
-            }
-            repository.ensureSupabaseUserProfile(
-                supabaseUserId = currentUserId,
-                displayName = initialDisplayName,
-                username = initialUsername,
-                email = sessionEmail,
-                photoUrl = firebaseUser?.photoUrl?.toString().orEmpty()
+            repository.ensureAuthenticatedUserProfile(
+                AuthSession(
+                    userId = currentUserId,
+                    email = sessionEmail,
+                    displayName = initialDisplayName,
+                    username = initialUsername
+                )
             )
-            syncFcmToken()
         }
         viewModelScope.launch {
             repository.observeMyAppsFeedUrl()
@@ -1196,7 +1191,6 @@ class XfloxViewModel(
                 } else {
                     flushPendingOfflineMessages(showSyncBanner = wasOffline)
                     if (wasOffline) {
-                        syncFcmToken()
                         supabaseRealtime?.refreshAllSocialState()
                     }
                     wasOffline = false
@@ -1384,21 +1378,6 @@ class XfloxViewModel(
                 }
                 delay(1000L)
             }
-        }
-    }
-
-    @Suppress("DEPRECATION") // Kept for backend fcmToken compatibility during FCM FID transition
-    private fun syncFcmToken() {
-        try {
-            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                if (!token.isNullOrBlank()) {
-                    viewModelScope.launch {
-                        repository.saveFcmToken(currentUserId, token)
-                        supabaseRealtime?.saveFcmToken(currentUserId, token)
-                    }
-                }
-            }
-        } catch (_: Throwable) {
         }
     }
 
@@ -1805,7 +1784,7 @@ class XfloxViewModel(
                         onError(msg)
                     }
                     // Prefer Cloudinary HTTPS URL when configured so Neon PostgreSQL + all devices sync cleanly
-                    val uploadedUrl = if (AppConfig.isCloudinaryConfigured() || AppConfig.isSupabaseConfigured()) {
+                    val uploadedUrl = if (AppConfig.isCloudinaryConfigured()) {
                         storageService.uploadMedia(
                             uri = newAvatarUri,
                             folder = "avatars/$currentUserId",
@@ -2145,11 +2124,7 @@ class XfloxViewModel(
                     extension = if (isVideo) "mp4" else "jpg"
                 )
                 val resolvedUrl = primaryResult.getOrNull()?.takeIf { it.isNotBlank() } ?: when {
-                    isVideo -> storageService.uploadReelToFirebaseStorage(
-                        uri = mediaUri,
-                        userId = "posts_$currentUserId",
-                        extension = "mp4"
-                    ).getOrNull()
+                    isVideo -> null
                     else -> appContext?.let {
                         ImageCompressionUtils.compressChatPhotoToBase64Fallback(it, mediaUri).getOrNull()
                     }
@@ -3639,16 +3614,7 @@ class XfloxViewModel(
                 fallbackMimeType = "video/mp4",
                 extension = "mp4"
             )
-            val resolvedResult = if (primaryResult.isSuccess) {
-                primaryResult
-            } else {
-                storageService.uploadReelToFirebaseStorage(
-                    uri = videoUri,
-                    userId = "chat_${chatId}_$currentUserId",
-                    extension = "mp4"
-                )
-            }
-            resolvedResult.fold(
+            primaryResult.fold(
                 onSuccess = { url ->
                     val sbRes = supabaseRealtime?.takeIf { it.isConfigured() }?.sendMessageWithId(
                         chatId = chatId,
@@ -4524,14 +4490,14 @@ class XfloxViewModel(
     fun isStrictStoreAdmin(): Boolean =
         com.arshfaris.xflox.config.AppConfig.isStrictStoreAdmin(sessionEmail)
 
-    suspend fun uploadStoreAssetToSupabase(
+    suspend fun uploadStoreAsset(
         uri: Uri,
         folder: String,
         mimeType: String,
         extension: String
     ): Result<String> {
         val ctx = appContext ?: return Result.failure(IllegalStateException("Context unavailable"))
-        return com.arshfaris.xflox.data.SupabaseStorageService.uploadStoreAsset(
+        return CloudMediaStorageService.uploadStoreAsset(
             context = ctx,
             uri = uri,
             folder = folder,

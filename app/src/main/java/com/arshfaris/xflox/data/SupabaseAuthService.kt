@@ -1,15 +1,11 @@
 package com.arshfaris.xflox.data
 
 import com.arshfaris.xflox.config.AppConfig
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -76,16 +72,10 @@ sealed interface SignUpChallenge {
         override val email: String,
         override val message: String
     ) : SignUpChallenge
-
-    data class FirebaseEmailLink(
-        override val email: String,
-        override val message: String
-    ) : SignUpChallenge
 }
 
 sealed interface AuthLoginOutcome {
     data class Supabase(val session: SupabaseSession) : AuthLoginOutcome
-    data class FirebaseVerified(val user: FirebaseUser) : AuthLoginOutcome
 }
 
 sealed interface PasswordResetChallenge {
@@ -98,11 +88,6 @@ sealed interface PasswordResetChallenge {
     ) : PasswordResetChallenge
 
     data class SupabaseOtp(
-        override val email: String,
-        override val message: String
-    ) : PasswordResetChallenge
-
-    data class FirebaseLinkSent(
         override val email: String,
         override val message: String
     ) : PasswordResetChallenge
@@ -1087,28 +1072,6 @@ class SupabaseAuthService {
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
                 Result.success(parseSession(raw, fallbackEmail = ""))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun checkFirebaseEmailVerified(): Result<FirebaseUser> = withContext(Dispatchers.IO) {
-        try {
-            val user = Firebase.auth.currentUser
-                ?: return@withContext Result.failure(
-                    IllegalStateException("No pending verification session found. Please sign in after clicking the link.")
-                )
-            user.reload().await()
-            val refreshed = Firebase.auth.currentUser
-            if (refreshed != null && refreshed.isEmailVerified) {
-                Result.success(refreshed)
-            } else {
-                Result.failure(
-                    IllegalStateException("Email is not verified yet. Please click the verification link in your inbox first.")
-                )
             }
         } catch (e: CancellationException) {
             throw e
