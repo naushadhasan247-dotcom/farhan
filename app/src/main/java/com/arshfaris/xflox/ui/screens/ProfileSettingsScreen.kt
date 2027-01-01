@@ -238,11 +238,11 @@ fun ProfileSettingsScreen(
     var showActiveDevicesDialog by remember { mutableStateOf(false) }
     var showSecretMediaVault by remember { mutableStateOf(false) }
     val securityManager = remember(context) { com.arshfaris.xflox.security.AntiHackSecurityManager(context) }
-    val securitySessionStore = remember(context) { com.arshfaris.xflox.data.SupabaseSessionStore(context) }
+    val securitySessionStore = remember(context) { com.arshfaris.xflox.data.SessionStore(context) }
     var currentAccessToken by remember { mutableStateOf("") }
     LaunchedEffect(showSecurityShield) {
         if (showSecurityShield) {
-            currentAccessToken = securitySessionStore.loadSession()?.accessToken.orEmpty()
+            currentAccessToken = securitySessionStore.loadActiveSession()?.accessToken.orEmpty()
         }
     }
     val securityShieldState by remember(securityManager, viewModel.currentUserId) {

@@ -1,6 +1,7 @@
 package com.arshfaris.xflox.ui.screens
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -63,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -96,18 +99,6 @@ import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMagenta
 import com.arshfaris.xflox.ui.theme.PlusJakartaSansFamily
 import com.arshfaris.xflox.ui.theme.SpaceGroteskFamily
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.drawscope.Stroke
-import com.arshfaris.xflox.data.CountryDialOption
-import com.arshfaris.xflox.data.CustomServerAuthClient
 import kotlin.math.roundToInt
 
 private val ObsidianVoid = Color(0xFF010205)
@@ -121,53 +112,33 @@ private val SapphireGlow = Color(0xFF6BA6FF)
 private val IceDiamondWhite = Color(0xFFF6FAFF)
 private val DiamondIceBlue = Color(0xFFC4DAFA)
 
-// Exact native aspect ratio of res/drawable/xflox_sapphire_auth_plate_1797949098678.jpg (768 x 1376)
 private const val PLATE_ASPECT = 768f / 1376f
 private const val DECK_ANGLE_DEG = 10.4f
 
 /**
- * Pixel-exact photorealistic obsidian, mirror-platinum, royal-sapphire, and
- * brilliant-cut diamond XFLOX Login Screen combining the ray-traced 3D crystal
- * plate, animated liquid crystal water waves & droplets, traveling perimeter
- * plasma rails, and real perspective-aligned native Compose controls.
+ * Photorealistic obsidian, mirror-platinum, royal-sapphire, and diamond X Flox
+ * Email Login Screen. All phone/mobile number verification has been removed;
+ * login uses Email/Username + Password, Email OTP, Google Sign-In, or Biometrics.
  */
 @Composable
 internal fun SapphireCrystalAuthView(
     initialEmail: String = "",
     onGoogleSignIn: () -> Unit,
     onLoginClick: (email: String, password: String) -> Unit,
-    onMobilePasswordLogin: ((countryCode: String, phoneDigits: String, password: String) -> Unit)? = null,
-    onSendFreeMobileOtp: ((country: CountryDialOption, phoneDigits: String) -> Unit)? = null,
     onBiometricClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
     onForgotPasswordClick: () -> Unit,
     onPasswordlessOtpClick: () -> Unit = {},
-    onMobileOtpClick: () -> Unit = {},
     isLoading: Boolean = false,
     isBiometricScanning: Boolean = false,
     errorMessage: String? = null,
     infoMessage: String? = null
 ) {
-    var isMobileMode by remember { mutableStateOf(true) }
-    var countries by remember { mutableStateOf(CustomServerAuthClient.GLOBAL_COUNTRIES) }
-    var selectedCountry by remember { mutableStateOf(CustomServerAuthClient.DEFAULT_COUNTRY) }
-    var showCountryPicker by remember { mutableStateOf(false) }
-    var mobileDigits by remember { mutableStateOf("") }
-    var mobileFocused by remember { mutableStateOf(false) }
-
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var emailFocused by remember { mutableStateOf(false) }
     var passwordFocused by remember { mutableStateOf(false) }
-
-    val authClient = remember { CustomServerAuthClient() }
-    LaunchedEffect(Unit) {
-        val loaded = authClient.fetchCountries()
-        if (loaded.isNotEmpty()) {
-            countries = loaded
-        }
-    }
 
     val isSmartPowerSave = LocalSmartPowerSaveActive.current
     val infiniteTransition = rememberInfiniteTransition(label = "sapphire_plate_sparkles")
@@ -223,11 +194,9 @@ internal fun SapphireCrystalAuthView(
                     )
                 )
         ) {
-            // 0. Subtle dark-obsidian edge depth (zero ugly flat blue haze!)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                // Whisper-thin amethyst shadow glow deep under the water horizon
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -241,7 +210,6 @@ internal fun SapphireCrystalAuthView(
                     center = Offset(w * 0.50f, h * 0.92f),
                     radius = w * 0.72f
                 )
-                // Faint platinum ambient reflection along outer side edges matching moving rails
                 drawRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
@@ -268,7 +236,6 @@ internal fun SapphireCrystalAuthView(
                 )
             }
 
-            // Clean deep obsidian cyberpunk bottom horizon neon ambient glow (zero water/fish/bubbles)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -314,119 +281,6 @@ internal fun SapphireCrystalAuthView(
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Segmented Mobile Number (Default) / Email Mode Tabs
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 520.dp)
-                            .padding(horizontal = 24.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xAA070D1C))
-                            .border(1.dp, NeonCyan.copy(alpha = 0.28f), RoundedCornerShape(50))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isMobileMode) {
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                NeonCyan.copy(alpha = 0.28f),
-                                                NeonMagenta.copy(alpha = 0.24f)
-                                            )
-                                        )
-                                    } else {
-                                        SolidColor(Color.Transparent)
-                                    }
-                                )
-                                .border(
-                                    width = if (isMobileMode) 1.dp else 0.dp,
-                                    color = if (isMobileMode) NeonCyan.copy(alpha = 0.72f) else Color.Transparent,
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .clickable(enabled = !isLoading) { isMobileMode = true }
-                                .testTag("auth_mode_mobile_tab")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhoneAndroid,
-                                    contentDescription = "Mobile Number login tab",
-                                    tint = if (isMobileMode) NeonCyan else LiquidSilver,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Mobile Number",
-                                    fontFamily = SpaceGroteskFamily,
-                                    fontWeight = if (isMobileMode) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = if (isMobileMode) IceDiamondWhite else LiquidSilver,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (!isMobileMode) {
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                NeonCyan.copy(alpha = 0.28f),
-                                                NeonMagenta.copy(alpha = 0.24f)
-                                            )
-                                        )
-                                    } else {
-                                        SolidColor(Color.Transparent)
-                                    }
-                                )
-                                .border(
-                                    width = if (!isMobileMode) 1.dp else 0.dp,
-                                    color = if (!isMobileMode) NeonCyan.copy(alpha = 0.72f) else Color.Transparent,
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .clickable(enabled = !isLoading) { isMobileMode = false }
-                                .testTag("auth_mode_email_tab")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Email,
-                                    contentDescription = "Email login tab",
-                                    tint = if (!isMobileMode) NeonCyan else LiquidSilver,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Email",
-                                    fontFamily = SpaceGroteskFamily,
-                                    fontWeight = if (!isMobileMode) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = if (!isMobileMode) IceDiamondWhite else LiquidSilver,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    // 3D Photorealistic Crystal & Brilliant-Cut Diamond Canvas Container
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -438,15 +292,13 @@ internal fun SapphireCrystalAuthView(
                         val pwDp = maxWidth
                         val phDp = maxHeight
 
-                        // 1. Exact ray-traced 3D obsidian / platinum / sapphire / diamond background plate
                         Image(
                             painter = painterResource(id = R.drawable.xflox_sapphire_auth_plate_1797949098678),
-                            contentDescription = "Xflox 3D sapphire crystal login terminal",
+                            contentDescription = "X Flox 3D sapphire crystal login terminal",
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // Seamless pitch-obsidian top & bottom melts so plate integrates invisibly
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -466,7 +318,6 @@ internal fun SapphireCrystalAuthView(
                                 )
                         )
 
-                        // Clean obsidian glass sheen without water ripples or falling drips
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawCyberGlassSheen(
                                 sweepClock = edgeTravel,
@@ -474,7 +325,6 @@ internal fun SapphireCrystalAuthView(
                             )
                         }
 
-                        // Sharp diamond star glints on key ray-traced crystal vertices
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawStarSparkle(
                                 center = Offset(size.width * 0.68f, size.height * 0.14f),
@@ -506,7 +356,6 @@ internal fun SapphireCrystalAuthView(
                             )
                         }
 
-                        // 1b. Real-time 3D rotating luxury chronograph watch hovering cleanly above XFLOX
                         val watchDiameter = (pwDp * 0.205f).coerceIn(64.dp, 86.dp)
                         Cyber3DRotatingWatch(
                             diameter = watchDiameter,
@@ -523,7 +372,6 @@ internal fun SapphireCrystalAuthView(
                                 .testTag("login_3d_watch")
                         )
 
-                        // 2. Rotated Header Protocol Label aligned inside top crystal channel
                         val headerW = pwDp * 0.53f
                         val headerH = phDp * 0.028f
                         Box(
@@ -539,7 +387,7 @@ internal fun SapphireCrystalAuthView(
                                 .graphicsLayer { rotationZ = DECK_ANGLE_DEG }
                         ) {
                             Text(
-                                text = "AUTHENTICATION PROTOCOL // SECURE ACCESS",
+                                text = "EMAIL AUTHENTICATION // FACE SHIELD",
                                 fontFamily = SpaceGroteskFamily,
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.Light,
@@ -550,7 +398,6 @@ internal fun SapphireCrystalAuthView(
                             )
                         }
 
-                        // 3. Real Interactive Mobile Number (+91 default) or Email Input aligned cleanly inside upper diamond-beveled glass slot
                         val emailW = pwDp * 0.62f
                         val emailH = maxOf(48.dp, phDp * 0.046f)
                         Row(
@@ -566,119 +413,52 @@ internal fun SapphireCrystalAuthView(
                                     )
                                 }
                                 .graphicsLayer { rotationZ = DECK_ANGLE_DEG }
-                                .padding(horizontal = 6.dp)
+                                .padding(horizontal = 8.dp)
                         ) {
-                            if (isMobileMode) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !isLoading) { showCountryPicker = true }
-                                        .padding(horizontal = 4.dp)
-                                        .testTag("login_country_code_picker")
-                                ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Email,
+                                contentDescription = "Email or Username",
+                                tint = if (emailFocused) Color.White else Color(0xFFD8E6F7),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (email.isEmpty()) {
                                     Text(
-                                        text = "${selectedCountry.flag} ${selectedCountry.dialCode}",
+                                        text = "Email or Username",
                                         fontFamily = PlusJakartaSansFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = NeonCyan,
-                                        fontSize = 12.sp,
-                                        maxLines = 1
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDropDown,
-                                        contentDescription = "Select country code",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(16.dp)
+                                        fontWeight = FontWeight.Light,
+                                        color = Color(0xFFC2D4EA),
+                                        fontSize = 12.5.sp,
+                                        letterSpacing = 0.2.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (mobileDigits.isEmpty()) {
-                                        Text(
-                                            text = "10-digit mobile",
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.Light,
-                                            color = Color(0xFFC2D4EA),
-                                            fontSize = 12.5.sp,
-                                            letterSpacing = 0.2.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = mobileDigits,
-                                        onValueChange = { raw ->
-                                            mobileDigits = raw.filter { it.isDigit() }.take(15)
-                                        },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.Light,
-                                            color = IceDiamondWhite,
-                                            fontSize = 13.sp
-                                        ),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                        cursorBrush = SolidColor(SapphireGlow),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onFocusChanged { mobileFocused = it.isFocused }
-                                            .typingLoveBubbleAnchor(mobileDigits)
-                                            .testTag("login_mobile_input")
-                                    )
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.Email,
-                                    contentDescription = "Email or Username",
-                                    tint = if (emailFocused) Color.White else Color(0xFFD8E6F7),
-                                    modifier = Modifier.size(18.dp)
+                                BasicTextField(
+                                    value = email,
+                                    onValueChange = { email = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontFamily = PlusJakartaSansFamily,
+                                        fontWeight = FontWeight.Light,
+                                        color = IceDiamondWhite,
+                                        fontSize = 13.sp
+                                    ),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    cursorBrush = SolidColor(SapphireGlow),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { emailFocused = it.isFocused }
+                                        .typingLoveBubbleAnchor(email)
+                                        .testTag("email_input")
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (email.isEmpty()) {
-                                        Text(
-                                            text = "Email or Username",
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.Light,
-                                            color = Color(0xFFC2D4EA),
-                                            fontSize = 12.5.sp,
-                                            letterSpacing = 0.2.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = email,
-                                        onValueChange = { email = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.Light,
-                                            color = IceDiamondWhite,
-                                            fontSize = 13.sp
-                                        ),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                                        cursorBrush = SolidColor(SapphireGlow),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onFocusChanged { emailFocused = it.isFocused }
-                                            .typingLoveBubbleAnchor(email)
-                                            .testTag("email_input")
-                                    )
-                                }
                             }
                         }
 
-                        // 4. Real Interactive Password Input + Visibility Toggle + Biometric Scanner aligned in lower slot
                         val passW = pwDp * 0.635f
                         val passH = maxOf(48.dp, phDp * 0.046f)
                         Row(
@@ -758,7 +538,6 @@ internal fun SapphireCrystalAuthView(
                                 }
                             }
 
-                            // Biometric Fingerprint Scanner button inside crisp corner brackets
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -792,7 +571,6 @@ internal fun SapphireCrystalAuthView(
                             }
                         }
 
-                        // 5. Real Interactive "SIGN IN ->" aligned cleanly on the ray-traced 3D platinum bar
                         val signW = pwDp * 0.53f
                         val signH = maxOf(48.dp, phDp * 0.052f)
                         Box(
@@ -818,11 +596,7 @@ internal fun SapphireCrystalAuthView(
                                     interactionSource = signInInteraction,
                                     indication = null
                                 ) {
-                                    if (isMobileMode && onMobilePasswordLogin != null) {
-                                        onMobilePasswordLogin(selectedCountry.dialCode, mobileDigits, password)
-                                    } else {
-                                        onLoginClick(email.trim(), password)
-                                    }
+                                    onLoginClick(email.trim(), password)
                                 }
                                 .testTag("email_auth_submit_button")
                         ) {
@@ -856,7 +630,6 @@ internal fun SapphireCrystalAuthView(
                             }
                         }
 
-                        // 6. Real Multicolor Google "G" sitting directly inside the ray-traced 3D brilliant-cut diamond jewel
                         val jewelSize = maxOf(64.dp, pwDp * 0.21f)
                         Box(
                             contentAlignment = Alignment.Center,
@@ -873,7 +646,6 @@ internal fun SapphireCrystalAuthView(
                                 .clickable(enabled = !isLoading) { onGoogleSignIn() }
                                 .testTag("google_sign_in_button")
                         ) {
-                            // Subtle dark contrast backing inside the diamond table makes the Google G pop sharply
                             Box(
                                 modifier = Modifier
                                     .size(jewelSize * 0.56f)
@@ -916,7 +688,6 @@ internal fun SapphireCrystalAuthView(
                         )
                     }
 
-                    // 7. Minimal Ultra-Thin Diamond Footer Links (no bulky boxes — exact match to reference!)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -953,7 +724,7 @@ internal fun SapphireCrystalAuthView(
                                                 fontWeight = FontWeight.ExtraLight
                                             )
                                         ) {
-                                            append("New to Xflox? ")
+                                            append("New to X Flox? ")
                                         }
                                         withStyle(
                                             SpanStyle(
@@ -1031,115 +802,44 @@ internal fun SapphireCrystalAuthView(
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
-                                            NeonCyan.copy(alpha = 0.20f),
-                                            NeonMagenta.copy(alpha = 0.18f),
-                                            NeonCyan.copy(alpha = 0.20f)
+                                            Color(0x66121C33),
+                                            Color(0x881A2744),
+                                            Color(0x66121C33)
                                         )
                                     )
                                 )
-                                .border(
-                                    BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-                                    RoundedCornerShape(50)
-                                )
-                                .clickable(enabled = !isLoading) {
-                                    if (onSendFreeMobileOtp != null) {
-                                        onSendFreeMobileOtp(selectedCountry, mobileDigits)
-                                    } else {
-                                        onMobileOtpClick()
-                                    }
-                                }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("send_free_inapp_otp_button")
+                                .clickable(enabled = !isLoading) { onPasswordlessOtpClick() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("passwordless_otp_button")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Sms,
+                                    imageVector = Icons.Outlined.Email,
                                     contentDescription = null,
                                     tint = NeonCyan,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Send Free In-App OTP (${selectedCountry.dialCode})",
+                                    text = "Continue with Email Code (No Password)",
                                     style = TextStyle(
                                         fontFamily = SpaceGroteskFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
                                         letterSpacing = 0.3.sp,
-                                        color = IceDiamondWhite
+                                        color = DiamondIceBlue
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-
-                        if (!isMobileMode) {
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                Color(0x66121C33),
-                                                Color(0x881A2744),
-                                                Color(0x66121C33)
-                                            )
-                                        )
-                                    )
-                                    .clickable(enabled = !isLoading) { onPasswordlessOtpClick() }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag("passwordless_otp_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Email,
-                                        contentDescription = null,
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Continue with Email Code (No Password)",
-                                        style = TextStyle(
-                                            fontFamily = SpaceGroteskFamily,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 12.sp,
-                                            letterSpacing = 0.3.sp,
-                                            color = DiamondIceBlue
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
 
-            if (showCountryPicker) {
-                GlobalCountryPickerDialog(
-                    countries = countries,
-                    selected = selectedCountry,
-                    onSelect = { chosen ->
-                        selectedCountry = chosen
-                        showCountryPicker = false
-                    },
-                    onDismiss = { showCountryPicker = false }
-                )
-            }
-
-            // FOREGROUND FULL-PERIMETER PLATINUM, VIOLET & DIAMOND TRAVELING EDGE RAILS
-            // Keeps the loved moving side lights while eliminating the muddy sky-blue color.
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -1178,7 +878,6 @@ internal fun SapphireCrystalAuthView(
                     )
                 )
 
-                // Soft smoked-platinum & violet aura hugging side edges
                 drawRect(
                     brush = Brush.horizontalGradient(
                         listOf(RoyalVioletEdge.copy(alpha = 0.18f * rimBreath), Color.Transparent),
@@ -1198,19 +897,16 @@ internal fun SapphireCrystalAuthView(
                     size = Size(14.dp.toPx(), h)
                 )
 
-                // Mid glowing rails
                 drawLine(leftRailBrush, Offset(railX, 0f), Offset(railX, h), strokeWidth = 4.5.dp.toPx(), alpha = 0.34f * rimBreath)
                 drawLine(rightRailBrush, Offset(w - railX, 0f), Offset(w - railX, h), strokeWidth = 4.5.dp.toPx(), alpha = 0.34f * rimBreath)
                 drawLine(topEdgeBrush, Offset(0f, railTop), Offset(w, railTop), strokeWidth = 3.8.dp.toPx(), alpha = 0.30f * rimBreath)
                 drawLine(bottomEdgeBrush, Offset(0f, railBot), Offset(w, railBot), strokeWidth = 4.2.dp.toPx(), alpha = 0.36f * rimBreath)
 
-                // Razor-sharp inner diamond-platinum filaments
                 drawLine(leftRailBrush, Offset(railX, 0f), Offset(railX, h), strokeWidth = 1.25.dp.toPx())
                 drawLine(rightRailBrush, Offset(w - railX, 0f), Offset(w - railX, h), strokeWidth = 1.25.dp.toPx())
                 drawLine(topEdgeBrush, Offset(0f, railTop), Offset(w, railTop), strokeWidth = 1.15.dp.toPx())
                 drawLine(bottomEdgeBrush, Offset(0f, railBot), Offset(w, railBot), strokeWidth = 1.25.dp.toPx())
 
-                // Animated traveling liquid-diamond & violet comets along both side edges
                 val leftPulseY = h * edgeTravel
                 val rightPulseY = h * (1f - edgeTravel)
                 val pulseLen = h * 0.25f
@@ -1237,7 +933,6 @@ internal fun SapphireCrystalAuthView(
                     cap = StrokeCap.Round
                 )
 
-                // Crisp diamond comet flare orbs on both edges + 4 corner optical specular flares
                 drawCircle(
                     brush = Brush.radialGradient(
                         listOf(IceDiamondWhite.copy(alpha = 0.94f), RoyalVioletEdge.copy(alpha = 0.42f), Color.Transparent),

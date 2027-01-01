@@ -120,7 +120,7 @@ object DevicePerformanceOptimizer {
     /**
      * Creates a memory-bounded ExoPlayer tuned to the current device RAM tier
      * and network tier, with cross-protocol redirect support and generous HTTP
-     * timeouts so cloud videos (Cloudinary / Supabase / Firebase) play reliably
+     * timeouts so cloud videos (Cloudinary) play reliably
      * on all Android versions and networks.
      */
     @OptIn(UnstableApi::class)

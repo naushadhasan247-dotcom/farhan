@@ -15,15 +15,11 @@ import androidx.core.content.FileProvider
 import com.arshfaris.xflox.BuildConfig
 import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.model.AppUpdateConfig
-import com.google.firebase.Firebase
-import com.google.firebase.remoteconfig.remoteConfig
-import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,17 +47,6 @@ object AutoUpdateManager {
 
     const val SOURCE_CUSTOM_SERVER = "CUSTOM_SERVER"
     const val SOURCE_GITHUB = "GITHUB"
-    const val SOURCE_REMOTE_CONFIG = "FIREBASE_REMOTE_CONFIG"
-    const val SOURCE_SUPABASE = "SUPABASE"
-    const val SOURCE_RTDB = "FIREBASE_RTDB"
-
-    private const val RC_KEY_LATEST_VERSION_CODE = "latest_version_code"
-    private const val RC_KEY_MIN_VERSION_CODE = "min_required_version_code"
-    private const val RC_KEY_LATEST_VERSION_NAME = "latest_version_name"
-    private const val RC_KEY_APK_URL = "apk_download_url"
-    private const val RC_KEY_FORCE_UPDATE = "force_update"
-    private const val RC_KEY_TITLE = "update_title"
-    private const val RC_KEY_NOTES = "release_notes"
 
     private const val MIN_VALID_APK_BYTES = 10_240L
 
@@ -85,12 +70,10 @@ object AutoUpdateManager {
      * Multi-source Automatic Update Check Pipeline:
      * 0) Custom Self-Owned Backend (`/api/app/version`)
      * 1) Primary: GitHub Latest Release API
-     * 2) Fallback 1: Firebase Remote Config
-     * 3) Fallback 2: Supabase `app_updates` table
-     * 4) Fallback 3: Firebase Realtime Database (`app_config/update_policy`)
+     * 2) Fallback: Passed-in server policy fallback
      */
     suspend fun checkForMandatoryUpdate(
-        rtdbFallback: AppUpdateConfig = AppUpdateConfig(),
+        policyFallback: AppUpdateConfig = AppUpdateConfig(),
         forceRemoteFetch: Boolean = false
     ): AppUpdateConfig? {
         val currentCode = BuildConfig.VERSION_CODE
@@ -105,7 +88,7 @@ object AutoUpdateManager {
         }
 
         // 1. Primary: GitHub Releases Latest API
-        val repoSlug = rtdbFallback.githubRepo.trim()
+        val repoSlug = policyFallback.githubRepo.trim()
             .takeIf { AppConfig.isGitHubReleasesConfigured(it) }
             ?: AppConfig.GITHUB_RELEASES_REPO.takeIf { AppConfig.isGitHubReleasesConfigured(it) }
             ?: AppConfig.DEFAULT_GITHUB_RELEASES_REPO
@@ -120,23 +103,8 @@ object AutoUpdateManager {
             }
         }
 
-        // 2. Fallback 1: Firebase Remote Config
-        val rcConfig = fetchFromFirebaseRemoteConfig(forceFetch = forceRemoteFetch)
-        if (rcConfig != null && rcConfig.requiresForceUpdate(currentCode, currentName)) {
-            return rcConfig
-        }
-
-        // 3. Fallback 2: Supabase `app_updates` table
-        if (AppConfig.isSupabaseConfigured()) {
-            val sbConfig = fetchFromSupabaseAppUpdates()
-            if (sbConfig != null && sbConfig.requiresForceUpdate(currentCode, currentName)) {
-                return sbConfig
-            }
-        }
-
-        // 4. Fallback 3: Existing Firebase RTDB live Admin Control Center policy
-        if (rtdbFallback.requiresForceUpdate(currentCode, currentName)) {
-            return rtdbFallback.copy(source = SOURCE_RTDB)
+        if (policyFallback.requiresForceUpdate(currentCode, currentName)) {
+            return policyFallback.copy(source = SOURCE_CUSTOM_SERVER)
         }
 
         return null
@@ -258,84 +226,6 @@ object AutoUpdateManager {
         }
     }
 
-    private suspend fun fetchFromFirebaseRemoteConfig(
-        forceFetch: Boolean
-    ): AppUpdateConfig? = try {
-        val remoteConfig = Firebase.remoteConfig
-        val settings = remoteConfigSettings {
-            minimumFetchIntervalInSeconds = if (forceFetch) 0L else 300L
-        }
-        remoteConfig.setConfigSettingsAsync(settings).await()
-        remoteConfig.setDefaultsAsync(
-            mapOf(
-                RC_KEY_LATEST_VERSION_CODE to 0L,
-                RC_KEY_MIN_VERSION_CODE to 0L,
-                RC_KEY_LATEST_VERSION_NAME to "",
-                RC_KEY_APK_URL to "",
-                RC_KEY_FORCE_UPDATE to false,
-                RC_KEY_TITLE to "New X Flox Update Available",
-                RC_KEY_NOTES to "A mandatory update is available. Please install the latest version."
-            )
-        ).await()
-        remoteConfig.fetchAndActivate().await()
-
-        val latestCode = remoteConfig.getLong(RC_KEY_LATEST_VERSION_CODE).toInt()
-        val minCode = remoteConfig.getLong(RC_KEY_MIN_VERSION_CODE).toInt()
-        val latestName = remoteConfig.getString(RC_KEY_LATEST_VERSION_NAME).trim()
-        val apkUrl = remoteConfig.getString(RC_KEY_APK_URL).trim()
-        val force = remoteConfig.getBoolean(RC_KEY_FORCE_UPDATE)
-        val title = remoteConfig.getString(RC_KEY_TITLE).trim()
-        val notes = remoteConfig.getString(RC_KEY_NOTES).trim()
-
-        if (latestCode <= 0 && minCode <= 0 && latestName.isBlank()) {
-            null
-        } else {
-            AppUpdateConfig(
-                minRequiredVersionCode = minCode.coerceAtLeast(0),
-                latestVersionCode = latestCode.coerceAtLeast(minCode),
-                latestVersionName = latestName.ifBlank { latestCode.toString() },
-                forceUpdate = force,
-                updateTitle = title.ifBlank { "New X Flox Update Available" },
-                releaseNotes = notes.ifBlank { "Install the latest X Flox release to continue." },
-                updateUrl = apkUrl,
-                apkDownloadUrl = apkUrl,
-                source = SOURCE_REMOTE_CONFIG
-            )
-        }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        Log.d(TAG, "Firebase Remote Config check skipped: ${e.message}")
-        null
-    }
-
-    private suspend fun fetchFromSupabaseAppUpdates(): AppUpdateConfig? = withContext(Dispatchers.IO) {
-        try {
-            val baseUrl = AppConfig.SUPABASE_URL.trimEnd('/')
-            val url = "$baseUrl/rest/v1/app_updates?select=*&order=latest_version_code.desc&limit=1"
-            val request = Request.Builder()
-                .url(url)
-                .header("apikey", AppConfig.SUPABASE_ANON_KEY)
-                .header("Authorization", "Bearer ${AppConfig.SUPABASE_ANON_KEY}")
-                .header("Accept", "application/json")
-                .build()
-            apiClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.d(TAG, "Supabase app_updates HTTP ${response.code}")
-                    return@withContext null
-                }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@withContext null
-                parseSupabaseAppUpdatesJson(body)
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.d(TAG, "Supabase update check skipped: ${e.message}")
-            null
-        }
-    }
-
     fun parseGitHubReleaseJson(
         json: String,
         repoSlug: String = "",
@@ -409,55 +299,6 @@ object AutoUpdateManager {
                     githubRepo = repoSlug
                 )
             }
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    fun parseSupabaseAppUpdatesJson(json: String): AppUpdateConfig? = try {
-        val trimmed = json.trim()
-        val obj = when {
-            trimmed.startsWith("[") -> {
-                val arr = JSONArray(trimmed)
-                if (arr.length() == 0) return null
-                arr.optJSONObject(0) ?: return null
-            }
-            trimmed.startsWith("{") -> JSONObject(trimmed)
-            else -> return null
-        }
-
-        val latestCode = obj.optInt("latest_version_code", obj.optInt("version_code", 0))
-        val minCode = obj.optInt("min_required_version_code", latestCode)
-        val latestName = obj.optString("latest_version_name")
-            .ifBlank { obj.optString("version_name") }
-            .trim()
-        val apkUrl = obj.optString("apk_download_url")
-            .ifBlank { obj.optString("download_url") }
-            .ifBlank { obj.optString("update_url") }
-            .trim()
-        val force = obj.optBoolean("force_update", true)
-        val title = obj.optString("update_title")
-            .ifBlank { obj.optString("title") }
-            .ifBlank { "New X Flox Update Available" }
-            .trim()
-        val notes = obj.optString("release_notes")
-            .ifBlank { "Please install the latest X Flox update to continue." }
-            .trim()
-
-        if (latestCode <= 0 && latestName.isBlank()) {
-            null
-        } else {
-            AppUpdateConfig(
-                minRequiredVersionCode = minCode.coerceAtLeast(0),
-                latestVersionCode = latestCode.coerceAtLeast(minCode),
-                latestVersionName = latestName.ifBlank { latestCode.toString() },
-                forceUpdate = force,
-                updateTitle = title,
-                releaseNotes = notes,
-                updateUrl = apkUrl,
-                apkDownloadUrl = apkUrl,
-                source = SOURCE_SUPABASE
-            )
         }
     } catch (_: Exception) {
         null

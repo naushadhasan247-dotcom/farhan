@@ -68,7 +68,7 @@ data class StreamingProfile(
     /**
      * Applies lightweight Cloudinary server-side transcoding transforms for 4G / slow cellular
      * so mobile users get smooth, clear playback with minimal data usage.
-     * Leaves 5G, Wi-Fi, Firebase Storage, and non-Cloudinary URLs untouched for maximum quality.
+     * Leaves 5G, Wi-Fi, and non-Cloudinary URLs untouched for maximum quality.
      */
     fun optimizeStreamUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()

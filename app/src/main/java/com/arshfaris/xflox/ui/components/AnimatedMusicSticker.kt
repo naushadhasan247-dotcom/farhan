@@ -7,10 +7,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -294,25 +298,84 @@ fun SongTrimmerCard(
                 }
             }
 
-            if (maxStartMs > 0L) {
-                Slider(
-                    value = safeStart.toFloat(),
-                    onValueChange = { onChangeStartMs(it.toLong()) },
-                    valueRange = 0f..maxStartMs.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = NeonCyan,
-                        activeTrackColor = NeonMagenta,
-                        inactiveTrackColor = GlassBorderLight
-                    ),
+            // Interactive Neon Waveform Audio Trimmer Scrubber
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF0A1020))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val startFrac = if (safeRawMs > 0L) safeStart.toFloat() / safeRawMs.toFloat() else 0f
+                val endFrac = if (safeRawMs > 0L) endMs.toFloat() / safeRawMs.toFloat() else 1f
+                val seed = track.title.hashCode()
+
+                Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("song_trim_start_slider")
-                )
-            } else {
+                        .height(34.dp)
+                ) {
+                    val bars = 46
+                    val gap = 2.5.dp.toPx()
+                    val barW = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(2f)
+                    for (i in 0 until bars) {
+                        val pos = i.toFloat() / (bars - 1).coerceAtLeast(1)
+                        val pseudoAmp = 0.28f + 0.72f * abs(sin((i + (seed and 0xFF)) * 0.62f))
+                        val barH = (size.height * pseudoAmp).coerceAtLeast(4.dp.toPx())
+                        val x = i * (barW + gap)
+                        val y = (size.height - barH) / 2f
+                        val inWindow = pos in startFrac..endFrac
+                        val color = when {
+                            inWindow && pos < (startFrac + endFrac) / 2f -> NeonCyan
+                            inWindow -> NeonMagenta
+                            else -> Color.White.copy(alpha = 0.22f)
+                        }
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(x, y),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                    }
+                }
+
+                if (maxStartMs > 0L) {
+                    Slider(
+                        value = safeStart.toFloat(),
+                        onValueChange = { onChangeStartMs(it.toLong()) },
+                        valueRange = 0f..maxStartMs.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("song_trim_start_slider")
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    text = "Full ${safeClip / 1000L}s clip selected",
+                    text = OnlineMusicService.formatPreviewDuration(safeStart),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonCyan
+                )
+                Text(
+                    text = if (maxStartMs > 0L) "Drag waveform to pick start" else "Full ${safeClip / 1000L}s clip selected",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
+                )
+                Text(
+                    text = OnlineMusicService.formatPreviewDuration(endMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonMagenta
                 )
             }
 

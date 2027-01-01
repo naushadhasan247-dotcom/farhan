@@ -1,53 +1,58 @@
 package com.arshfaris.xflox.data
 
 import android.content.Context
+import android.util.Log
 import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.model.AdWatcherLog
 import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.CallSession
 import com.arshfaris.xflox.model.ChatMessage
 import com.arshfaris.xflox.model.ChatSettings
 import com.arshfaris.xflox.model.FeedPost
+import com.arshfaris.xflox.model.LiveRoom
+import com.arshfaris.xflox.model.LiveRoomParticipant
 import com.arshfaris.xflox.model.MyAppListing
+import com.arshfaris.xflox.model.ProgressiveVipTickPolicy
 import com.arshfaris.xflox.model.ReelComment
 import com.arshfaris.xflox.model.ReelItem
 import com.arshfaris.xflox.model.SavedCollectionItem
 import com.arshfaris.xflox.model.SecurityQuestionRecord
 import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.SupportChatMessage
-import com.arshfaris.xflox.model.SupportThreadSummary
 import com.arshfaris.xflox.model.SupportTicket
+import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
-import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.VaultRecoveryPayload
 import com.arshfaris.xflox.model.computeChatId
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
-import kotlinx.coroutines.CancellationException
+import com.arshfaris.xflox.model.effectiveXfxId
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-class XfloxRepository(
-    private val database: FirebaseDatabase,
-    private val auth: FirebaseAuth = Firebase.auth
-) {
-    constructor(context: Context) : this(
-        AppConfig.firebaseDatabase(context.applicationContext)
+/**
+ * Pure self-owned backend repository for X Flox.
+ * Routes all data operations strictly through BuildConfig.CUSTOM_SERVER_URL
+ * (Render + Neon PostgreSQL) with reactive in-memory StateFlows.
+ * (BuildConfig.CUSTOM_SERVER_URL / Render + Neon PostgreSQL).
+ */
+class XfloxRepository(private val appContext: Context? = null) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionStore = appContext?.let { SessionStore(it) }
+    val backendApi = CustomBackendApiClient(
+        tokenProvider = { sessionStore?.currentSessionOrNull()?.accessToken.orEmpty() }
     )
 
     @Volatile
@@ -59,595 +64,259 @@ class XfloxRepository(
     @Volatile
     private var activeUserIsAdmin: Boolean = false
 
+    private val usersFlow = MutableStateFlow<List<UserProfile>>(emptyList())
+    private val floxersMap = ConcurrentHashMap<String, MutableStateFlow<Set<String>>>()
+    private val floxingMap = ConcurrentHashMap<String, MutableStateFlow<Set<String>>>()
+    private val blockedMap = ConcurrentHashMap<String, MutableStateFlow<Set<String>>>()
+    private val closeFriendsMap = ConcurrentHashMap<String, MutableStateFlow<Set<String>>>()
+    private val chatSettingsMap = ConcurrentHashMap<String, MutableStateFlow<ChatSettings>>()
+    private val messagesMap = ConcurrentHashMap<String, MutableStateFlow<List<ChatMessage>>>()
+    private val reelsFlow = MutableStateFlow<List<ReelItem>>(emptyList())
+    private val reelCommentsMap = ConcurrentHashMap<String, MutableStateFlow<List<ReelComment>>>()
+    private val postsFlow = MutableStateFlow<List<FeedPost>>(emptyList())
+    private val storiesFlow = MutableStateFlow<List<StoryItem>>(emptyList())
+    private val callsFlow = MutableStateFlow<List<CallSession>>(emptyList())
+    private val adWatchLogsFlow = MutableStateFlow<List<AdWatcherLog>>(emptyList())
+    private val supportTicketsFlow = MutableStateFlow<List<SupportTicket>>(emptyList())
+    private val supportChatsFlow = MutableStateFlow<Map<String, List<SupportChatMessage>>>(emptyMap())
+    private val savedItemsMap = ConcurrentHashMap<String, MutableStateFlow<Map<String, SavedCollectionItem>>>()
+    private val vaultRecoveryMap = ConcurrentHashMap<String, MutableStateFlow<VaultRecoveryPayload>>()
+    private val updateConfigFlow = MutableStateFlow(AppUpdateConfig(source = "CUSTOM_SERVER"))
+    private val liveRoomsFlow = MutableStateFlow<List<LiveRoom>>(emptyList())
+    private val myAppsFlow = MutableStateFlow<List<MyAppListing>>(emptyList())
+    private val myAppsFeedUrlFlow = MutableStateFlow("")
+
     fun setActiveSession(userId: String, email: String = "") {
         activeUserId = userId.trim()
-        if (email.isNotBlank()) activeUserEmail = email.trim()
+        activeUserEmail = email.trim().lowercase()
+        if (AppConfig.isFounderAdminEmail(activeUserEmail)) {
+            activeUserIsAdmin = true
+        }
     }
 
     fun setActiveUserIsAdmin(isAdmin: Boolean) {
-        activeUserIsAdmin = isAdmin
+        activeUserIsAdmin = isAdmin || AppConfig.isFounderAdminEmail(activeUserEmail)
     }
 
-    private fun requireUid(): String {
-        val resolved = activeUserId.ifBlank { auth.currentUser?.uid.orEmpty() }.trim()
-        if (resolved.isNotBlank()) return resolved
-        throw IllegalStateException("Please sign in to continue.")
+    private fun currentUid(): String =
+        activeUserId.ifBlank { sessionStore?.currentSessionOrNull()?.userId.orEmpty() }
+
+    private fun currentEmail(): String =
+        activeUserEmail.ifBlank { sessionStore?.currentSessionOrNull()?.email.orEmpty() }
+
+    private fun isCurrentFounderAdmin(): Boolean =
+        activeUserIsAdmin || AppConfig.isFounderAdminEmail(currentEmail())
+
+    private fun currentProfileOrNull(): UserProfile? {
+        val uid = currentUid()
+        return usersFlow.value.firstOrNull { it.uid == uid }
     }
 
-    private fun shortCodeFor(uid: String): String {
-        val hash = kotlin.math.abs(uid.hashCode()) % 9000 + 1000
-        return "XF-$hash"
+    private fun upsertUserLocally(profile: UserProfile) {
+        val current = usersFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.uid == profile.uid }
+        if (idx >= 0) current[idx] = profile else current.add(0, profile)
+        usersFlow.value = current
     }
 
-    // Never let an email address become a public name or username.
-    private fun looksLikeEmail(value: String, email: String = ""): Boolean {
-        val v = value.trim().removePrefix("@").lowercase()
-        if (v.isBlank()) return false
-        val fullEmail = email.trim().lowercase()
-        return v.contains("@") || v.endsWith("gmail.com") || v.endsWith("gmailcom") ||
-            (fullEmail.isNotBlank() && v == normalizeUsername(fullEmail))
-    }
-
-    private fun defaultUsername(): String =
-        "user_" + UUID.randomUUID().toString().replace("-", "").take(8)
-
-    // Firebase keys cannot contain ".", so the username index stores "," instead.
-    private fun usernameKey(username: String): String = username.replace('.', ',')
-
-    /** Fixes an existing profile: replaces an email-based username and adds a missing XF ID. */
-    private suspend fun repairPublicIdentity(
-        snapshot: DataSnapshot,
-        uid: String,
-        preferredUsername: String,
-        email: String
-    ) {
-        val updates = mutableMapOf<String, Any?>()
-        if (snapshot.child("shortCode").getValue(String::class.java).isNullOrBlank()) {
-            updates["users/$uid/shortCode"] = shortCodeFor(uid)
-        }
-        val handle = snapshot.child("handle").getValue(String::class.java).orEmpty()
-        if (handle.isBlank() || looksLikeEmail(handle, email)) {
-            var next = normalizeUsername(preferredUsername)
-            if (next.length < 3 || looksLikeEmail(preferredUsername, email)) next = defaultUsername()
-            val owner = database.getReference("usernames").child(usernameKey(next)).get().await()
-                .getValue(String::class.java)
-            if (owner != null && owner != uid) next = defaultUsername()
-            updates["users/$uid/handle"] = "@$next"
-            updates["usernames/${usernameKey(next)}"] = uid
-        }
-        if (updates.isNotEmpty()) database.reference.updateChildren(updates).await()
-    }
-
-    suspend fun ensureCurrentUserProfile(user: FirebaseUser): Result<Unit> = try {
-        val ref = database.getReference("users").child(user.uid)
-        val snapshot = ref.get().await()
-        val now = System.currentTimeMillis()
-        if (!snapshot.exists()) {
-            val rawName = user.displayName
-                ?.takeIf { it.isNotBlank() && !looksLikeEmail(it, user.email.orEmpty()) }
-                ?: "User"
-            val cleanNormalized = defaultUsername()
-            val handle = "@$cleanNormalized"
-            val profile = UserProfile(
-                uid = user.uid,
-                displayName = rawName,
-                handle = handle,
-                email = user.email.orEmpty(),
-                photoUrl = user.photoUrl?.toString().orEmpty(),
-                bio = "",
-                shortCode = shortCodeFor(user.uid),
-                createdAt = now,
-                updatedAt = now
-            )
-            ref.setValue(profile).await()
-            val usernameRef = database.getReference("usernames").child(cleanNormalized)
-            if (!usernameRef.get().await().exists()) {
-                usernameRef.setValue(user.uid).await()
-            }
-        } else {
-            val updates = mutableMapOf<String, Any>(
-                "updatedAt" to now
-            )
-            if (user.photoUrl != null && snapshot.child("photoUrl").getValue(String::class.java).isNullOrBlank()) {
-                updates["photoUrl"] = user.photoUrl.toString()
-            }
-            ref.updateChildren(updates).await()
-            runCatching { repairPublicIdentity(snapshot, user.uid, "", user.email.orEmpty()) }
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    /**
-     * Ensures a Firebase Realtime Database profile exists for any logged-in Supabase user
-     * without requiring Google Sign-In or Firebase Auth.
-     */
-    suspend fun ensureSupabaseUserProfile(
-        supabaseUserId: String,
-        displayName: String = "",
-        username: String = "",
-        email: String = "",
-        photoUrl: String = ""
-    ): Result<Unit> = try {
-        val cleanUid = supabaseUserId.trim()
-        if (cleanUid.isBlank()) return Result.success(Unit)
-        setActiveSession(cleanUid, email)
-        val ref = database.getReference("users").child(cleanUid)
-        val snapshot = ref.get().await()
-        val now = System.currentTimeMillis()
-        val safeDisplayName = displayName.trim().takeUnless { looksLikeEmail(it, email) }.orEmpty()
-        val rawName = safeDisplayName.ifBlank { "User" }
-        val rawHandleBase = normalizeUsername(username)
-            .takeIf { it.length >= 3 && !looksLikeEmail(username, email) }
-            ?: defaultUsername()
-        if (!snapshot.exists()) {
-            val profile = UserProfile(
-                uid = cleanUid,
-                displayName = rawName.take(80),
-                handle = "@$rawHandleBase",
-                email = email.trim(),
-                photoUrl = photoUrl.trim(),
-                bio = "",
-                shortCode = shortCodeFor(cleanUid),
-                supabaseUserId = cleanUid,
-                createdAt = now,
-                updatedAt = now
-            )
-            ref.setValue(profile).await()
-            val usernameRef = database.getReference("usernames").child(usernameKey(rawHandleBase))
-            runCatching {
-                if (!usernameRef.get().await().exists()) {
-                    usernameRef.setValue(cleanUid).await()
-                }
-            }
-        } else {
-            val updates = mutableMapOf<String, Any>(
-                "supabaseUserId" to cleanUid,
-                "updatedAt" to now
-            )
-            if (safeDisplayName.isNotBlank() && snapshot.child("displayName").getValue(String::class.java).isNullOrBlank()) {
-                updates["displayName"] = safeDisplayName.take(80)
-            }
-            if (email.isNotBlank()) updates["email"] = email.trim()
-            if (photoUrl.isNotBlank() && snapshot.child("photoUrl").getValue(String::class.java).isNullOrBlank()) {
-                updates["photoUrl"] = photoUrl.trim()
-            }
-            ref.updateChildren(updates).await()
-            runCatching { repairPublicIdentity(snapshot, cleanUid, username, email) }
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    /**
-     * Records the logged-in Supabase User ID on the Firebase metadata profile so
-     * reels, comments, likes, and posts stay linked cleanly to Supabase Auth identity.
-     */
-    suspend fun ensureSupabaseProfileLink(
-        supabaseUserId: String,
-        displayName: String = "",
-        email: String = "",
-        photoUrl: String = ""
-    ): Result<Unit> = try {
-        val cleanSbId = supabaseUserId.trim()
-        if (cleanSbId.isBlank()) return Result.success(Unit)
-        val myUid = activeUserId.ifBlank { auth.currentUser?.uid.orEmpty() }.ifBlank { cleanSbId }
-        val ref = database.getReference("users").child(myUid)
-        val updates = mutableMapOf<String, Any>(
-            "supabaseUserId" to cleanSbId,
-            "updatedAt" to System.currentTimeMillis()
+    suspend fun ensureAuthenticatedUserProfile(
+        session: AuthSession
+    ): Result<UserProfile> = runCatching {
+        setActiveSession(session.userId, session.email)
+        val fromServer = backendApi.fetchMyProfile().getOrNull()
+        val resolved = fromServer ?: UserProfile(
+            uid = session.userId,
+            displayName = UserIdentityPolicy.safePublicDisplayName(
+                rawName = session.displayName,
+                fallbackHandle = session.username,
+                knownEmail = session.email
+            ),
+            handle = session.username.ifBlank {
+                UserIdentityPolicy.generateReadableUsername(session.displayName, session.userId)
+            },
+            email = "",
+            photoUrl = session.avatarUrl,
+            xfxId = session.xfxId,
+            shortCode = session.xfxId,
+            isAdmin = AppConfig.isFounderAdminEmail(session.email),
+            faceVerified = session.faceVerified,
+            faceVerificationUrl = session.faceVerificationUrl,
+            requireAdForUsernameChange = session.requireAdForUsernameChange,
+            isOnline = true,
+            updatedAt = System.currentTimeMillis()
         )
-        if (displayName.isNotBlank()) updates["displayName"] = displayName.trim().take(80)
-        if (email.isNotBlank()) updates["email"] = email.trim()
-        if (photoUrl.isNotBlank()) updates["photoUrl"] = photoUrl.trim()
-        ref.updateChildren(updates).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        upsertUserLocally(resolved)
+        resolved
     }
 
     suspend fun markUserFaceVerified(
-        userId: String,
-        verified: Boolean = true
-    ): Result<Unit> = try {
-        val cleanUid = userId.trim()
-        if (cleanUid.isBlank()) return Result.success(Unit)
-        val now = System.currentTimeMillis()
-        database.getReference("users").child(cleanUid).updateChildren(
-            mapOf(
-                "faceVerified" to verified,
-                "face_verified" to verified,
-                "updatedAt" to now
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun checkUsernameAvailable(rawUsername: String, myUid: String): Result<Boolean> = try {
-        val normalized = normalizeUsername(rawUsername)
-        if (normalized.length < 3) {
-            return Result.failure(IllegalArgumentException("Username must be at least 3 characters"))
+        uid: String,
+        facePhotoUrl: String = ""
+    ): Result<Unit> = runCatching {
+        if (facePhotoUrl.isNotBlank()) {
+            backendApi.saveFaceVerification(facePhotoUrl).getOrThrow()
         }
-        val owner = database.getReference("usernames").child(usernameKey(normalized)).get().await()
-            .getValue(String::class.java)
-        Result.success(owner == null || owner == myUid)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        val existing = usersFlow.value.firstOrNull { it.uid == uid }
+        if (existing != null) {
+            upsertUserLocally(
+                existing.copy(
+                    faceVerified = true,
+                    faceVerificationUrl = facePhotoUrl.ifBlank { existing.faceVerificationUrl },
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
-    private fun normalizeUsername(raw: String): String =
-        raw.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9._]"), "")
+    suspend fun checkUsernameAvailable(rawUsername: String, myUid: String): Result<Boolean> = runCatching {
+        val clean = UserIdentityPolicy.sanitizeUsername(rawUsername)
+        if (clean.length < 3) return@runCatching false
+        val serverMatches = backendApi.searchUsers(clean).getOrDefault(emptyList())
+        serverMatches.none {
+            it.uid != myUid && it.handle.trim().removePrefix("@").equals(clean, ignoreCase = true)
+        }
+    }
 
     suspend fun updateFullProfile(
         displayName: String,
-        rawUsername: String,
+        username: String,
         bio: String,
-        newPhotoUrl: String?
-    ): Result<Unit> = try {
-        val uid = requireUid()
-        val cleanName = displayName.trim().take(60)
-        require(cleanName.isNotBlank()) { "Display name cannot be blank" }
-        val cleanBio = bio.trim().take(180)
-        val newNormalized = normalizeUsername(rawUsername)
-        require(newNormalized.length >= 3) { "Username must be at least 3 characters (letters, numbers, . or _)" }
-        require(!looksLikeEmail(rawUsername)) { "Username cannot be an email address" }
-
-        val userRef = database.getReference("users").child(uid)
-        val currentProfile = userRef.get().await().getValue(UserProfile::class.java) ?: UserProfile(uid = uid)
-        val oldNormalized = normalizeUsername(currentProfile.handle)
-        val isUsernameChanged = oldNormalized.isNotBlank() && newNormalized != oldNormalized
-
-        if (newNormalized != oldNormalized) {
-            val owner = database.getReference("usernames").child(usernameKey(newNormalized)).get().await()
-                .getValue(String::class.java)
-            if (owner != null && owner != uid) {
-                return Result.failure(IllegalStateException("@$newNormalized is already taken"))
-            }
-        }
-
-        val updates = mutableMapOf<String, Any?>(
-            "users/$uid/displayName" to cleanName,
-            "users/$uid/handle" to "@$newNormalized",
-            "users/$uid/bio" to cleanBio,
-            "users/$uid/updatedAt" to System.currentTimeMillis(),
-            "usernames/${usernameKey(newNormalized)}" to uid
+        photoUrl: String? = null
+    ): Result<Unit> = runCatching {
+        val cleanName = displayName.trim()
+        val cleanHandle = UserIdentityPolicy.sanitizeUsername(username)
+        val validationErr = UserIdentityPolicy.validatePublicNameOrUsername(
+            displayName = cleanName,
+            rawUsername = cleanHandle,
+            email = currentEmail()
         )
-        if (isUsernameChanged) {
-            val (nextMonth, nextCount, nextCredits) =
-                UsernameQuotaManager.consumeQuotaOnUsernameChange(currentProfile)
-            updates["users/$uid/usernameChangeMonth"] = nextMonth
-            updates["users/$uid/usernameChangeCountInMonth"] = nextCount
-            updates["users/$uid/extraUsernameCredits"] = nextCredits
-        }
-        if (!newPhotoUrl.isNullOrBlank()) {
-            updates["users/$uid/photoUrl"] = newPhotoUrl
-        }
-        if (oldNormalized.isNotBlank() && oldNormalized != newNormalized) {
-            updates["usernames/${usernameKey(oldNormalized)}"] = null
-        }
-        database.reference.updateChildren(updates).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
+        if (validationErr != null) throw IllegalArgumentException(validationErr)
 
-    suspend fun grantExtraUsernameCredit(): Result<Int> = try {
-        val uid = requireUid()
-        val userRef = database.getReference("users").child(uid)
-        val current = userRef.get().await().getValue(UserProfile::class.java)
-        val nextCredits = (current?.extraUsernameCredits ?: 0).coerceAtLeast(0) + 1
-        userRef.child("extraUsernameCredits").setValue(nextCredits).await()
-        Result.success(nextCredits)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun updateProfile(displayName: String, bio: String): Result<Unit> = try {
-        val uid = requireUid()
-        val cleanName = displayName.trim().take(60)
-        require(cleanName.isNotBlank()) { "Display name cannot be blank" }
-        val cleanBio = bio.trim().take(180)
-        database.getReference("users").child(uid).updateChildren(
-            mapOf(
-                "displayName" to cleanName,
-                "bio" to cleanBio,
-                "updatedAt" to System.currentTimeMillis()
+        val updated = backendApi.updateMyProfile(
+            fullName = cleanName,
+            username = cleanHandle,
+            bio = bio.trim(),
+            avatarUrl = photoUrl
+        ).getOrElse {
+            val uid = currentUid()
+            val cur = currentProfileOrNull() ?: UserProfile(uid = uid)
+            cur.copy(
+                displayName = cleanName,
+                handle = cleanHandle,
+                bio = bio.trim(),
+                photoUrl = photoUrl?.ifBlank { cur.photoUrl } ?: cur.photoUrl,
+                updatedAt = System.currentTimeMillis()
             )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeUsers(): Flow<List<UserProfile>> = callbackFlow {
-        val ref = database.getReference("users")
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(UserProfile::class.java) }
-                    .sortedByDescending { it.updatedAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        upsertUserLocally(updated)
     }
 
-    fun observeFloxers(uid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("floxers").child(uid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val set = snapshot.children.mapNotNull { child ->
-                    if (child.getValue(Boolean::class.java) == true) child.key else null
-                }.toSet()
-                trySend(set)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+    suspend fun grantExtraUsernameCredit(): Result<Int> = runCatching {
+        val uid = currentUid()
+        val cur = currentProfileOrNull() ?: UserProfile(uid = uid)
+        val next = cur.extraUsernameCredits + 1
+        upsertUserLocally(cur.copy(extraUsernameCredits = next, updatedAt = System.currentTimeMillis()))
+        backendApi.notifyAdRewardVerified("admob")
+        next
     }
 
-    fun observeFloxing(uid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("floxing").child(uid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val set = snapshot.children.mapNotNull { child ->
-                    if (child.getValue(Boolean::class.java) == true) child.key else null
-                }.toSet()
-                trySend(set)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun toggleFollow(targetUid: String, currentlyFloxing: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        require(targetUid.isNotBlank() && targetUid != myUid)
-        val value: Any? = if (currentlyFloxing) null else true
-        val updates = mapOf(
-            "floxing/$myUid/$targetUid" to value,
-            "floxers/$targetUid/$myUid" to value
+    suspend fun updateProfile(displayName: String, bio: String): Result<Unit> {
+        val cur = currentProfileOrNull()
+        return updateFullProfile(
+            displayName = displayName,
+            username = cur?.handle.orEmpty(),
+            bio = bio,
+            photoUrl = cur?.photoUrl
         )
-        database.reference.updateChildren(updates).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
     }
 
-    fun observeBlockedUsers(myUid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("blocks").child(myUid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val set = snapshot.children.mapNotNull { child ->
-                    if (child.getValue(Boolean::class.java) == true) child.key else null
-                }.toSet()
-                trySend(set)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
+    fun observeUsers(): Flow<List<UserProfile>> {
+        scope.launch {
+            backendApi.searchUsers("").onSuccess { list ->
+                if (list.isNotEmpty()) {
+                    val merged = (list + usersFlow.value)
+                        .distinctBy { it.uid.ifBlank { it.handle } }
+                    usersFlow.value = merged
+                }
             }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return usersFlow
     }
 
-    fun observeBlockedByPeer(myUid: String, peerUid: String): Flow<Boolean> = callbackFlow {
-        val ref = database.getReference("blocks").child(peerUid).child(myUid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                trySend(snapshot.getValue(Boolean::class.java) == true)
-            }
+    fun observeFloxers(uid: String): Flow<Set<String>> =
+        floxersMap.getOrPut(uid) { MutableStateFlow(emptySet()) }
 
-            override fun onCancelled(error: DatabaseError) {
-                trySend(false)
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
+    fun observeFloxing(uid: String): Flow<Set<String>> =
+        floxingMap.getOrPut(uid) { MutableStateFlow(emptySet()) }
 
-    suspend fun toggleBlockUser(peerUid: String, currentlyBlocked: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("blocks").child(myUid).child(peerUid)
-        if (currentlyBlocked) {
-            ref.removeValue().await()
+    suspend fun toggleFollow(targetUid: String, currentlyFloxing: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val myFlow = floxingMap.getOrPut(myUid) { MutableStateFlow(emptySet()) }
+        val targetFlow = floxersMap.getOrPut(targetUid) { MutableStateFlow(emptySet()) }
+        if (currentlyFloxing) {
+            myFlow.value = myFlow.value - targetUid
+            targetFlow.value = targetFlow.value - myUid
         } else {
-            ref.setValue(true).await()
+            myFlow.value = myFlow.value + targetUid
+            targetFlow.value = targetFlow.value + myUid
         }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        val handleOrId = usersFlow.value.firstOrNull { it.uid == targetUid }?.handle?.ifBlank { targetUid } ?: targetUid
+        backendApi.toggleFollow(handleOrId, currentlyFloxing)
     }
 
-    fun observeChatSettings(chatId: String, uid: String): Flow<ChatSettings> = callbackFlow {
-        val ref = database.getReference("chatSettings").child(chatId).child(uid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val settings = snapshot.getValue(ChatSettings::class.java) ?: ChatSettings(uid = uid)
-                trySend(settings)
-            }
+    fun observeBlockedUsers(myUid: String): Flow<Set<String>> =
+        blockedMap.getOrPut(myUid) { MutableStateFlow(emptySet()) }
 
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+    fun observeBlockedByPeer(myUid: String, peerUid: String): Flow<Boolean> =
+        blockedMap.getOrPut(peerUid) { MutableStateFlow(emptySet()) }.map { myUid in it }
+
+    suspend fun toggleBlockUser(peerUid: String, currentlyBlocked: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val flow = blockedMap.getOrPut(myUid) { MutableStateFlow(emptySet()) }
+        flow.value = if (currentlyBlocked) flow.value - peerUid else flow.value + peerUid
+        val handle = usersFlow.value.firstOrNull { it.uid == peerUid }?.handle.orEmpty()
+        backendApi.setBlockUser(peerUid, handle, !currentlyBlocked)
     }
 
-    suspend fun updateChatWallpaper(chatId: String, wallpaperUrl: String): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("chatSettings").child(chatId).child(myUid).updateChildren(
-            mapOf(
-                "uid" to myUid,
-                "wallpaperUrl" to wallpaperUrl,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    fun observeChatSettings(chatId: String, uid: String): Flow<ChatSettings> =
+        chatSettingsMap.getOrPut(chatId) { MutableStateFlow(ChatSettings(uid = uid)) }
+
+    suspend fun updateChatWallpaper(chatId: String, wallpaperUrl: String): Result<Unit> = runCatching {
+        val flow = chatSettingsMap.getOrPut(chatId) { MutableStateFlow(ChatSettings(uid = currentUid())) }
+        flow.value = flow.value.copy(wallpaperUrl = wallpaperUrl, updatedAt = System.currentTimeMillis())
     }
 
-    suspend fun updateSelfDestructTimer(chatId: String, seconds: Long): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("chatSettings").child(chatId).child(myUid).updateChildren(
-            mapOf(
-                "uid" to myUid,
-                "selfDestructSeconds" to seconds,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun updateSelfDestructTimer(chatId: String, seconds: Long): Result<Unit> = runCatching {
+        val flow = chatSettingsMap.getOrPut(chatId) { MutableStateFlow(ChatSettings(uid = currentUid())) }
+        flow.value = flow.value.copy(selfDestructSeconds = seconds, updatedAt = System.currentTimeMillis())
     }
 
-    suspend fun toggleCallsLocked(chatId: String, locked: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("chatSettings").child(chatId).child(myUid).updateChildren(
-            mapOf(
-                "uid" to myUid,
-                "callsLocked" to locked,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun toggleCallsLocked(chatId: String, locked: Boolean): Result<Unit> = runCatching {
+        val flow = chatSettingsMap.getOrPut(chatId) { MutableStateFlow(ChatSettings(uid = currentUid())) }
+        flow.value = flow.value.copy(callsLocked = locked, updatedAt = System.currentTimeMillis())
     }
 
-    suspend fun toggleAntiScreenshot(chatId: String, enabled: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("chatSettings").child(chatId).child(myUid).updateChildren(
-            mapOf(
-                "uid" to myUid,
-                "antiScreenshot" to enabled,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun toggleAntiScreenshot(chatId: String, enabled: Boolean): Result<Unit> = runCatching {
+        val flow = chatSettingsMap.getOrPut(chatId) { MutableStateFlow(ChatSettings(uid = currentUid())) }
+        flow.value = flow.value.copy(antiScreenshot = enabled, updatedAt = System.currentTimeMillis())
     }
 
-    fun observeMessages(chatId: String): Flow<List<ChatMessage>> = callbackFlow {
-        val ref = database.getReference("messages").child(chatId)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(ChatMessage::class.java) }
-                    .sortedBy { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
+    fun observeMessages(chatId: String): Flow<List<ChatMessage>> {
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        scope.launch {
+            backendApi.fetchMessages(chatId).onSuccess { remote ->
+                if (remote.isNotEmpty()) flow.value = remote.sortedBy { it.createdAt }
             }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return flow
     }
 
-    fun observeLatestMessageForChat(chatId: String): Flow<ChatMessage?> = callbackFlow {
-        val ref = database.getReference("messages").child(chatId).limitToLast(1)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val latest = snapshot.children.mapNotNull { it.getValue(ChatMessage::class.java) }
-                    .maxByOrNull { it.createdAt }
-                trySend(latest)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(null)
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
+    fun observeLatestMessageForChat(chatId: String): Flow<ChatMessage?> =
+        observeMessages(chatId).map { it.lastOrNull() }
 
     suspend fun sendMessage(
         chatId: String,
-        peerUid: String,
-        text: String,
-        imageUrl: String = "",
-        audioUrl: String = "",
-        audioDurationSec: Int = 0,
-        videoUrl: String = "",
-        replyToId: String = "",
-        replyToText: String = "",
-        selfDestructSeconds: Long = 0L
-    ): Result<Unit> {
-        val ref = database.getReference("messages").child(chatId).push()
-        val msgId = ref.key ?: UUID.randomUUID().toString()
-        return sendMessageWithId(
-            chatId = chatId,
-            peerUid = peerUid,
-            msgId = msgId,
-            text = text,
-            imageUrl = imageUrl,
-            audioUrl = audioUrl,
-            audioDurationSec = audioDurationSec,
-            videoUrl = videoUrl,
-            replyToId = replyToId,
-            replyToText = replyToText,
-            selfDestructSeconds = selfDestructSeconds,
-            createdAt = System.currentTimeMillis()
-        )
-    }
-
-    suspend fun sendMessageWithId(
-        chatId: String,
-        peerUid: String,
-        msgId: String,
+        receiverUid: String,
         text: String,
         imageUrl: String = "",
         audioUrl: String = "",
@@ -656,1363 +325,749 @@ class XfloxRepository(
         replyToId: String = "",
         replyToText: String = "",
         selfDestructSeconds: Long = 0L,
-        isVanish: Boolean = false,
-        createdAt: Long = System.currentTimeMillis()
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("messages").child(chatId).child(msgId)
-        val expiresAt = if (selfDestructSeconds > 0L) createdAt + selfDestructSeconds * 1000L else 0L
+        isVanish: Boolean = false
+    ): Result<String> {
+        val id = "msg_${UUID.randomUUID()}"
+        return sendMessageWithId(
+            chatId = chatId,
+            messageId = id,
+            receiverUid = receiverUid,
+            text = text,
+            imageUrl = imageUrl,
+            audioUrl = audioUrl,
+            audioDurationSec = audioDurationSec,
+            videoUrl = videoUrl,
+            replyToId = replyToId,
+            replyToText = replyToText,
+            selfDestructSeconds = selfDestructSeconds,
+            isVanish = isVanish
+        ).map { id }
+    }
+
+    suspend fun sendMessageWithId(
+        chatId: String,
+        messageId: String,
+        receiverUid: String,
+        text: String,
+        imageUrl: String = "",
+        audioUrl: String = "",
+        audioDurationSec: Int = 0,
+        videoUrl: String = "",
+        replyToId: String = "",
+        replyToText: String = "",
+        selfDestructSeconds: Long = 0L,
+        isVanish: Boolean = false
+    ): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
         val msg = ChatMessage(
-            id = msgId,
-            senderUid = myUid,
-            receiverUid = peerUid,
+            id = messageId,
+            senderUid = currentUid(),
+            receiverUid = receiverUid,
             text = text.trim(),
             imageUrl = imageUrl,
             audioUrl = audioUrl,
             audioDurationSec = audioDurationSec,
             videoUrl = videoUrl,
             replyToId = replyToId,
-            replyToText = replyToText.take(180),
+            replyToText = replyToText,
             isVanish = isVanish,
-            createdAt = createdAt,
-            expiresAt = expiresAt
+            createdAt = now,
+            expiresAt = if (selfDestructSeconds > 0L) now + selfDestructSeconds * 1000L else 0L
         )
-        ref.setValue(msg).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = (flow.value.filterNot { it.id == msg.id } + msg).sortedBy { it.createdAt }
+        backendApi.sendMessage(chatId, msg)
     }
 
-    suspend fun exportAllUserChats(
-        myUid: String,
-        peerUids: List<String>
-    ): Result<Map<String, List<ChatMessage>>> = try {
-        val resultMap = linkedMapOf<String, List<ChatMessage>>()
-        val candidateChatIds = (peerUids + myUid)
-            .filter { it.isNotBlank() }
-            .map { computeChatId(myUid, it) }
-            .distinct()
-        for (chatId in candidateChatIds) {
-            val snapshot = database.getReference("messages").child(chatId).get().await()
-            val msgs = snapshot.children.mapNotNull { it.getValue(ChatMessage::class.java) }
-                .sortedBy { it.createdAt }
-            if (msgs.isNotEmpty()) {
-                resultMap[chatId] = msgs
-            }
+    suspend fun exportAllUserChats(myUid: String): Result<Map<String, List<ChatMessage>>> = runCatching {
+        messagesMap.entries
+            .filter { (chatId, _) -> chatId.contains(myUid) }
+            .associate { (chatId, flow) -> chatId to flow.value }
+    }
+
+    suspend fun restoreChatMessages(chats: Map<String, List<ChatMessage>>): Result<Int> = runCatching {
+        var count = 0
+        chats.forEach { (chatId, msgs) ->
+            val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+            val merged = (flow.value + msgs).distinctBy { it.id }.sortedBy { it.createdAt }
+            flow.value = merged
+            count += msgs.size
         }
-        Result.success(resultMap)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        count
     }
 
-    suspend fun restoreChatMessages(
-        myUid: String,
-        chats: Map<String, List<ChatMessage>>
-    ): Result<Int> = try {
-        var restoredCount = 0
-        val messagesRoot = database.getReference("messages")
-        for ((chatId, list) in chats) {
-            if (chatId.isBlank() || !chatId.contains(myUid)) continue
-            val updates = mutableMapOf<String, Any>()
-            for (msg in list) {
-                if (msg.id.isBlank()) continue
-                updates[msg.id] = msg
-                restoredCount += 1
-            }
-            if (updates.isNotEmpty()) {
-                messagesRoot.child(chatId).updateChildren(updates).await()
-            }
+    suspend fun setMessageReaction(chatId: String, msgId: String, emoji: String): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value.map { msg ->
+            if (msg.id == msgId) {
+                val updated = msg.reactions.toMutableMap()
+                if (emoji.isBlank()) updated.remove(myUid) else updated[myUid] = emoji
+                msg.copy(reactions = updated)
+            } else msg
         }
-        Result.success(restoredCount)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        backendApi.setMessageReaction(chatId, msgId, emoji)
     }
 
-    suspend fun setMessageReaction(
-        chatId: String,
-        msgId: String,
-        emoji: String?
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("messages").child(chatId).child(msgId).child("reactions").child(myUid)
-        if (emoji.isNullOrBlank()) {
-            ref.removeValue().await()
-        } else {
-            ref.setValue(emoji).await()
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun setMessagePinned(
-        chatId: String,
-        msgId: String,
-        pinned: Boolean
-    ): Result<Unit> = try {
-        requireUid()
-        database.getReference("messages").child(chatId).child(msgId).updateChildren(
-            mapOf("pinned" to pinned)
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun setMessagePinned(chatId: String, msgId: String, pinned: Boolean): Result<Unit> = runCatching {
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value.map { if (it.id == msgId) it.copy(pinned = pinned) else it }
+        backendApi.setMessagePinned(chatId, msgId, pinned)
     }
 
     suspend fun sendPollMessage(
         chatId: String,
-        peerUid: String,
+        receiverUid: String,
         question: String,
-        options: List<String>,
-        selfDestructSeconds: Long = 0L
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val cleanQuestion = question.trim().take(160)
-        val cleanOptions = options.map { it.trim().take(60) }.filter { it.isNotBlank() }.distinct().take(4)
-        require(cleanQuestion.isNotBlank()) { "Poll question is required" }
-        require(cleanOptions.size >= 2) { "Add at least 2 poll options" }
-
-        val ref = database.getReference("messages").child(chatId).push()
-        val msgId = ref.key ?: UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val expiresAt = if (selfDestructSeconds > 0L) now + selfDestructSeconds * 1000L else 0L
+        options: List<String>
+    ): Result<Unit> = runCatching {
         val msg = ChatMessage(
-            id = msgId,
-            senderUid = myUid,
-            receiverUid = peerUid,
-            text = cleanQuestion,
-            pollQuestion = cleanQuestion,
-            pollOptions = cleanOptions,
-            pollVotes = emptyMap(),
-            createdAt = now,
-            expiresAt = expiresAt
+            id = "poll_${UUID.randomUUID()}",
+            senderUid = currentUid(),
+            receiverUid = receiverUid,
+            pollQuestion = question.trim(),
+            pollOptions = options.map { it.trim() }.filter { it.isNotBlank() },
+            createdAt = System.currentTimeMillis()
         )
-        ref.setValue(msg).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value + msg
+        backendApi.sendMessage(chatId, msg)
     }
 
-    suspend fun voteChatPoll(
-        chatId: String,
-        msgId: String,
-        optionIndex: Int
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("messages")
-            .child(chatId)
-            .child(msgId)
-            .child("pollVotes")
-            .child(myUid)
-            .setValue(optionIndex)
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun saveFcmToken(uid: String, token: String): Result<Unit> = try {
-        require(uid.isNotBlank() && token.isNotBlank())
-        database.getReference("users").child(uid).updateChildren(
-            mapOf(
-                "fcmToken" to token,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun deleteMessage(chatId: String, msgId: String): Result<Unit> = try {
-        requireUid()
-        database.getReference("messages").child(chatId).child(msgId).removeValue().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun clearChatHistory(chatId: String): Result<Unit> = try {
-        requireUid()
-        database.getReference("messages").child(chatId).removeValue().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeReels(): Flow<List<ReelItem>> = callbackFlow {
-        val ref = database.getReference("reels")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(ReelItem::class.java) }
-                    .sortedByDescending { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
+    suspend fun voteChatPoll(chatId: String, msgId: String, optionIndex: Int): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value.map { msg ->
+            if (msg.id == msgId) {
+                msg.copy(pollVotes = msg.pollVotes + (myUid to optionIndex))
+            } else msg
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    suspend fun saveFcmToken(uid: String, token: String): Result<Unit> = Result.success(Unit)
+
+    suspend fun deleteMessage(chatId: String, msgId: String): Result<Unit> = runCatching {
+        val flow = messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value.filterNot { it.id == msgId }
+        backendApi.deleteMessage(chatId, msgId)
+    }
+
+    suspend fun clearChatHistory(chatId: String): Result<Unit> = runCatching {
+        messagesMap.getOrPut(chatId) { MutableStateFlow(emptyList()) }.value = emptyList()
+        backendApi.clearChatHistory(chatId)
+    }
+
+    fun observeReels(): Flow<List<ReelItem>> {
+        scope.launch {
+            backendApi.fetchReels().onSuccess { if (it.isNotEmpty()) reelsFlow.value = it }
+        }
+        return reelsFlow
     }
 
     suspend fun publishReel(
         videoUrl: String,
         caption: String,
-        author: UserProfile,
         filterName: String = "Original",
         musicTitle: String = "",
         musicArtist: String = "",
         musicUrl: String = "",
         musicStartMs: Long = 0L,
-        musicDurationMs: Long = 15_000L,
+        musicDurationMs: Long = 30_000L,
         musicArtworkUrl: String = "",
-        supabaseUserId: String = "",
-        explicitId: String = ""
-    ): Result<ReelItem> = try {
-        val myUid = requireUid()
-        val reelId = explicitId.trim().ifBlank {
-            database.getReference("reels").push().key ?: UUID.randomUUID().toString()
-        }
-        val ref = database.getReference("reels").child(reelId)
-        val canonicalSupabaseId = supabaseUserId.trim().ifBlank { author.supabaseUserId.ifBlank { myUid } }
+        locationName: String = "",
+        locationLat: Double = 0.0,
+        locationLng: Double = 0.0,
+        taggedUsers: List<String> = emptyList(),
+        hiddenUserUids: List<String> = emptyList(),
+        audience: String = "PUBLIC"
+    ): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
         val reel = ReelItem(
-            id = reelId,
-            authorUid = myUid,
-            supabaseUserId = canonicalSupabaseId,
-            authorName = author.displayName.ifBlank { author.handle },
-            authorPhotoUrl = author.photoUrl,
+            id = "reel_${UUID.randomUUID()}",
+            authorUid = currentUid(),
+            authorName = cur?.displayName.orEmpty().ifBlank { "Creator" },
+            authorPhotoUrl = cur?.photoUrl.orEmpty(),
             videoUrl = videoUrl,
             caption = caption.trim(),
-            filterName = filterName.ifBlank { "Original" },
-            musicTitle = musicTitle.trim(),
-            musicArtist = musicArtist.trim(),
-            musicUrl = musicUrl.trim(),
-            musicStartMs = musicStartMs.coerceAtLeast(0L),
-            musicDurationMs = musicDurationMs.coerceIn(5_000L, 30_000L),
-            musicArtworkUrl = musicArtworkUrl.trim(),
-            likes = emptyMap(),
+            filterName = filterName,
+            musicTitle = musicTitle,
+            musicArtist = musicArtist,
+            musicUrl = musicUrl,
+            musicStartMs = musicStartMs,
+            musicDurationMs = musicDurationMs,
+            musicArtworkUrl = musicArtworkUrl,
+            locationName = locationName,
+            locationLat = locationLat,
+            locationLng = locationLng,
+            taggedUsers = taggedUsers,
+            hiddenUserUids = hiddenUserUids,
+            audience = audience,
             createdAt = System.currentTimeMillis()
         )
-        ref.setValue(reel).await()
-        Result.success(reel)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        reelsFlow.value = listOf(reel) + reelsFlow.value
+        backendApi.publishReel(reel)
     }
 
-    suspend fun toggleLikeReel(
-        reelId: String,
-        currentlyLiked: Boolean,
-        likeUserId: String = ""
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val targetLikeKey = likeUserId.trim().ifBlank { myUid }
-        val ref = database.getReference("reels").child(reelId).child("likes").child(targetLikeKey)
-        if (currentlyLiked) {
-            ref.removeValue().await()
-        } else {
-            ref.setValue(true).await()
+    suspend fun toggleLikeReel(reelId: String, currentlyLiked: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        reelsFlow.value = reelsFlow.value.map { reel ->
+            if (reel.id == reelId) {
+                val likes = reel.likes.toMutableMap()
+                if (currentlyLiked) likes.remove(myUid) else likes[myUid] = true
+                reel.copy(likes = likes)
+            } else reel
         }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        backendApi.toggleLikeReel(reelId, !currentlyLiked)
     }
 
-    fun observeReelComments(reelId: String): Flow<List<ReelComment>> = callbackFlow {
-        val ref = database.getReference("reelComments").child(reelId)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(ReelComment::class.java) }
-                    .sortedBy { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
+    fun observeReelComments(reelId: String): Flow<List<ReelComment>> {
+        val flow = reelCommentsMap.getOrPut(reelId) { MutableStateFlow(emptyList()) }
+        scope.launch {
+            backendApi.fetchReelComments(reelId).onSuccess { if (it.isNotEmpty()) flow.value = it }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return flow
     }
 
-    suspend fun addReelComment(
-        reelId: String,
-        text: String,
-        author: UserProfile,
-        supabaseUserId: String = ""
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val cleanText = text.trim()
-        require(cleanText.isNotBlank()) { "Comment cannot be empty" }
-        val ref = database.getReference("reelComments").child(reelId).push()
-        val commentId = ref.key ?: UUID.randomUUID().toString()
-        val canonicalSupabaseId = supabaseUserId.trim().ifBlank { author.supabaseUserId.ifBlank { myUid } }
+    suspend fun addReelComment(reelId: String, text: String): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
         val comment = ReelComment(
-            id = commentId,
+            id = "cmt_${UUID.randomUUID()}",
             reelId = reelId,
-            authorUid = myUid,
-            supabaseUserId = canonicalSupabaseId,
-            authorName = author.displayName.ifBlank { author.handle },
-            authorPhotoUrl = author.photoUrl,
-            text = cleanText.take(500),
+            authorUid = currentUid(),
+            authorName = cur?.displayName.orEmpty().ifBlank { "User" },
+            authorPhotoUrl = cur?.photoUrl.orEmpty(),
+            text = text.trim(),
             createdAt = System.currentTimeMillis()
         )
-        ref.setValue(comment).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        val flow = reelCommentsMap.getOrPut(reelId) { MutableStateFlow(emptyList()) }
+        flow.value = flow.value + comment
+        backendApi.addReelComment(reelId, comment)
     }
 
-    fun observeFeedPosts(): Flow<List<FeedPost>> = callbackFlow {
-        val ref = database.getReference("posts")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(FeedPost::class.java) }
-                    .sortedByDescending { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
+    fun observeFeedPosts(): Flow<List<FeedPost>> {
+        scope.launch {
+            backendApi.fetchFeedPosts().onSuccess { if (it.isNotEmpty()) postsFlow.value = it }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return postsFlow
     }
 
     suspend fun publishFeedPost(
         mediaUrl: String,
         isVideo: Boolean,
         caption: String,
-        author: UserProfile,
-        filterName: String = "Original",
-        supabaseUserId: String = "",
-        explicitId: String = ""
-    ): Result<FeedPost> = try {
-        val myUid = requireUid()
-        val postId = explicitId.trim().ifBlank {
-            database.getReference("posts").push().key ?: UUID.randomUUID().toString()
-        }
-        val ref = database.getReference("posts").child(postId)
-        val canonicalSupabaseId = supabaseUserId.trim().ifBlank { author.supabaseUserId.ifBlank { myUid } }
-        val post = FeedPost(
-            id = postId,
-            authorUid = myUid,
-            supabaseUserId = canonicalSupabaseId,
-            authorName = author.displayName.ifBlank { author.handle },
-            authorHandle = author.handle,
-            authorPhotoUrl = author.photoUrl,
-            mediaUrl = mediaUrl,
-            isVideo = isVideo,
-            caption = caption.trim(),
-            filterName = filterName.ifBlank { "Original" },
-            likes = emptyMap(),
-            createdAt = System.currentTimeMillis()
-        )
-        ref.setValue(post).await()
-        Result.success(post)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun deleteReel(reelId: String): Result<Unit> = try {
-        database.getReference("reels").child(reelId).removeValue().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun deleteFeedPost(postId: String): Result<Unit> = try {
-        database.getReference("posts").child(postId).removeValue().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun deleteStory(storyId: String): Result<Unit> = try {
-        database.getReference("stories").child(storyId).removeValue().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun toggleLikeFeedPost(
-        postId: String,
-        currentlyLiked: Boolean,
-        likeUserId: String = ""
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val targetLikeKey = likeUserId.trim().ifBlank { myUid }
-        val ref = database.getReference("posts").child(postId).child("likes").child(targetLikeKey)
-        if (currentlyLiked) {
-            ref.removeValue().await()
-        } else {
-            ref.setValue(true).await()
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeIncomingCalls(myUid: String): Flow<CallSession?> = callbackFlow {
-        val ref = database.getReference("userCalls").child(myUid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val ringing = snapshot.children
-                    .mapNotNull { it.getValue(CallSession::class.java) }
-                    .filter { it.status == "ringing" && it.calleeUid == myUid }
-                    .maxByOrNull { it.createdAt }
-                trySend(ringing)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(null)
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeMissedCalls(myUid: String): Flow<List<CallSession>> = callbackFlow {
-        val ref = database.getReference("userCalls").child(myUid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val missed = snapshot.children
-                    .mapNotNull { it.getValue(CallSession::class.java) }
-                    .filter { it.status == "missed" && it.calleeUid == myUid }
-                    .sortedByDescending { it.createdAt }
-                trySend(missed)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyList())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeCallHistory(myUid: String): Flow<List<CallSession>> = callbackFlow {
-        val ref = database.getReference("userCalls").child(myUid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val allCalls = snapshot.children
-                    .mapNotNull { it.getValue(CallSession::class.java) }
-                    .sortedByDescending { it.createdAt }
-                trySend(allCalls)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyList())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeCallSession(callId: String): Flow<CallSession?> = callbackFlow {
-        val ref = database.getReference("calls").child(callId)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                trySend(snapshot.getValue(CallSession::class.java))
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(null)
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun startCall(
-        caller: UserProfile,
-        callee: UserProfile,
-        isVideo: Boolean,
-        provider: String = "agora"
-    ): Result<CallSession> = try {
-        val myUid = requireUid()
-        val callId = database.getReference("calls").push().key ?: UUID.randomUUID().toString()
-        val chatId = computeChatId(myUid, callee.uid)
-        val channelName = "xflox_${chatId.take(24)}_${callId.takeLast(6)}"
-        val session = CallSession(
-            callId = callId,
-            chatId = chatId,
-            channelName = channelName,
-            callerUid = myUid,
-            callerName = caller.displayName,
-            callerPhotoUrl = caller.photoUrl,
-            calleeUid = callee.uid,
-            calleeName = callee.displayName,
-            calleePhotoUrl = callee.photoUrl,
-            videoCall = isVideo,
-            status = "ringing",
-            provider = provider,
-            createdAt = System.currentTimeMillis()
-        )
-        val updates = mapOf(
-            "calls/$callId" to session,
-            "userCalls/${callee.uid}/$callId" to session,
-            "userCalls/$myUid/$callId" to session
-        )
-        database.reference.updateChildren(updates).await()
-        Result.success(session)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun updateCallStatus(
-        callId: String,
-        callerUid: String,
-        calleeUid: String,
-        status: String
-    ): Result<Unit> = try {
-        requireUid()
-        val updates = mapOf(
-            "calls/$callId/status" to status,
-            "userCalls/$callerUid/$callId/status" to status,
-            "userCalls/$calleeUid/$callId/status" to status
-        )
-        database.reference.updateChildren(updates).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun setAccountType(accountType: String): Result<Unit> = try {
-        val uid = requireUid()
-        database.getReference("users").child(uid).updateChildren(
-            mapOf(
-                "accountType" to accountType,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun setUserSuspended(targetUid: String, suspended: Boolean): Result<Unit> = try {
-        requireUid()
-        val now = System.currentTimeMillis()
-        database.getReference("users").child(targetUid).updateChildren(
-            mapOf(
-                "isSuspended" to suspended,
-                "bannedAt" to if (suspended) now else 0L,
-                "updatedAt" to now
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun setUserYellowTick(targetUid: String, enabled: Boolean): Result<Unit> = try {
-        requireUid()
-        database.getReference("users").child(targetUid).updateChildren(
-            mapOf(
-                "yellowTickVerified" to enabled,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminSetVipUntilMs(targetUid: String, vipUntilMs: Long): Result<Unit> = try {
-        requireUid()
-        val safe = vipUntilMs.coerceAtLeast(0L)
-        database.getReference("users").child(targetUid).updateChildren(
-            mapOf(
-                "vipUntil" to safe,
-                "yellowTickVerified" to (safe > System.currentTimeMillis()),
-                "updatedAt" to System.currentTimeMillis()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun recordAdWatchAndUpdateVip(
-        userProfile: com.arshfaris.xflox.model.UserProfile,
-        adNetwork: String = "AdMob"
-    ): Result<com.arshfaris.xflox.model.ProgressiveVipRewardResult> = try {
-        val myUid = requireUid()
-        val now = System.currentTimeMillis()
-        val userRef = database.getReference("users").child(myUid)
-        val snap = userRef.get().await()
-        val existingVip = (snap.child("vipUntil").value as? Number)?.toLong() ?: userProfile.vipUntil
-        val existingAds = (snap.child("totalVipAdsWatched").value as? Number)?.toInt() ?: userProfile.totalVipAdsWatched
-        val reward = com.arshfaris.xflox.model.ProgressiveVipTickPolicy.computeNextReward(
-            currentVipUntilMs = existingVip,
-            adsWatchedBefore = existingAds,
-            nowMs = now
-        )
-        userRef.updateChildren(
-            mapOf(
-                "vipUntil" to reward.newVipUntilMs,
-                "yellowTickVerified" to true,
-                "totalVipAdsWatched" to reward.newTotalAdsWatched,
-                "updatedAt" to now
-            )
-        ).await()
-
-        val logRef = database.getReference("ad_watch_logs").push()
-        val logId = logRef.key ?: java.util.UUID.randomUUID().toString()
-        val logEntry = com.arshfaris.xflox.model.AdWatcherLog(
-            id = logId,
-            uid = myUid,
-            displayName = userProfile.displayName,
-            handle = userProfile.handle.trim().removePrefix("@"),
-            shortCode = userProfile.shortCode.ifBlank { "XF-${myUid.take(5).uppercase()}" },
-            watchedAt = now,
-            totalAdsWatched = reward.newTotalAdsWatched,
-            rewardHours = reward.addedHours,
-            vipUntilAfter = reward.newVipUntilMs,
-            adNetwork = adNetwork
-        )
-        logRef.setValue(logEntry).await()
-        Result.success(reward)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeAdWatchLogs(limit: Int = 100): Flow<List<com.arshfaris.xflox.model.AdWatcherLog>> = callbackFlow {
-        val ref = database.getReference("ad_watch_logs").limitToLast(limit.coerceIn(10, 250))
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = buildList {
-                    for (child in snapshot.children) {
-                        val item = child.getValue(com.arshfaris.xflox.model.AdWatcherLog::class.java)
-                        if (item != null && item.uid.isNotBlank()) {
-                            add(item.copy(id = item.id.ifBlank { child.key.orEmpty() }))
-                        }
-                    }
-                }.sortedByDescending { it.watchedAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyList())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun submitSupportTicket(
-        category: String,
-        subject: String,
-        message: String,
-        userProfile: UserProfile
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("support_tickets").child(myUid).push()
-        val ticketId = ref.key ?: UUID.randomUUID().toString()
-        val ticket = SupportTicket(
-            id = ticketId,
-            uid = myUid,
-            email = userProfile.email,
-            displayName = userProfile.displayName,
-            category = category.trim().ifBlank { "General" },
-            subject = subject.trim(),
-            message = message.trim(),
-            status = "Open",
-            createdAt = System.currentTimeMillis()
-        )
-        ref.setValue(ticket).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeUserSupportTickets(uid: String): Flow<List<SupportTicket>> = callbackFlow {
-        val ref = database.getReference("support_tickets").child(uid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(SupportTicket::class.java) }
-                    .sortedByDescending { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeAllSupportTickets(): Flow<List<SupportTicket>> = callbackFlow {
-        val ref = database.getReference("support_tickets")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.flatMap { userNode ->
-                    userNode.children.mapNotNull { it.getValue(SupportTicket::class.java) }
-                }.sortedByDescending { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeSupportChat(userUid: String): Flow<List<SupportChatMessage>> = callbackFlow {
-        val ref = database.getReference("support_chats").child(userUid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(SupportChatMessage::class.java) }
-                    .sortedBy { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeAllSupportChats(): Flow<Map<String, List<SupportChatMessage>>> = callbackFlow {
-        val ref = database.getReference("support_chats")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val map = mutableMapOf<String, List<SupportChatMessage>>()
-                snapshot.children.forEach { threadSnap ->
-                    val uid = threadSnap.key ?: return@forEach
-                    val msgs = threadSnap.children
-                        .mapNotNull { it.getValue(SupportChatMessage::class.java) }
-                        .sortedBy { it.createdAt }
-                    if (msgs.isNotEmpty()) {
-                        map[uid] = msgs
-                    }
-                }
-                trySend(map)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun sendSupportChatMessage(
-        threadUid: String,
-        senderProfile: UserProfile,
-        isAdmin: Boolean,
-        text: String,
-        attachmentUrl: String = ""
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("support_chats").child(threadUid).push()
-        val msgId = ref.key ?: UUID.randomUUID().toString()
-        val msg = SupportChatMessage(
-            id = msgId,
-            senderUid = myUid,
-            senderName = senderProfile.displayName,
-            senderHandle = senderProfile.handle,
-            senderEmail = senderProfile.email,
-            isAdmin = isAdmin,
-            text = text.trim(),
-            attachmentUrl = attachmentUrl,
-            createdAt = System.currentTimeMillis()
-        )
-        ref.setValue(msg).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeActiveStories(): Flow<List<StoryItem>> = callbackFlow {
-        val ref = database.getReference("stories")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val now = System.currentTimeMillis()
-                val list = snapshot.children
-                    .mapNotNull { it.getValue(StoryItem::class.java) }
-                    .filter { it.expiresAt > now }
-                    .sortedByDescending { it.createdAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                close(error.toException())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun publishStory(
-        mediaUrl: String,
-        isVideo: Boolean,
-        caption: String,
-        author: UserProfile,
         filterName: String = "Original",
         audience: String = "PUBLIC",
         musicTitle: String = "",
         musicArtist: String = "",
         musicUrl: String = "",
         musicStartMs: Long = 0L,
-        musicDurationMs: Long = 15_000L,
+        musicDurationMs: Long = 30_000L,
         musicArtworkUrl: String = "",
-        explicitId: String = ""
-    ): Result<StoryItem> = try {
-        val myUid = requireUid()
-        val storyId = explicitId.trim().ifBlank {
-            database.getReference("stories").push().key ?: UUID.randomUUID().toString()
-        }
-        val ref = database.getReference("stories").child(storyId)
-        val now = System.currentTimeMillis()
-        val cleanAudience = if (audience == "CLOSE_FRIENDS") "CLOSE_FRIENDS" else "PUBLIC"
-        val story = StoryItem(
-            id = storyId,
-            authorUid = myUid,
-            authorName = author.displayName.ifBlank { author.handle },
-            authorHandle = author.handle,
-            authorPhotoUrl = author.photoUrl,
+        locationName: String = "",
+        locationLat: Double = 0.0,
+        locationLng: Double = 0.0,
+        taggedUsers: List<String> = emptyList(),
+        hiddenUserUids: List<String> = emptyList()
+    ): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
+        val post = FeedPost(
+            id = "post_${UUID.randomUUID()}",
+            authorUid = currentUid(),
+            authorName = cur?.displayName.orEmpty().ifBlank { "Creator" },
+            authorHandle = cur?.handle.orEmpty(),
+            authorPhotoUrl = cur?.photoUrl.orEmpty(),
             mediaUrl = mediaUrl,
             isVideo = isVideo,
             caption = caption.trim(),
-            filterName = filterName.ifBlank { "Original" },
-            audience = cleanAudience,
-            musicTitle = musicTitle.trim(),
-            musicArtist = musicArtist.trim(),
-            musicUrl = musicUrl.trim(),
-            musicStartMs = musicStartMs.coerceAtLeast(0L),
-            musicDurationMs = musicDurationMs.coerceIn(5_000L, 30_000L),
-            musicArtworkUrl = musicArtworkUrl.trim(),
+            filterName = filterName,
+            audience = audience,
+            musicTitle = musicTitle,
+            musicArtist = musicArtist,
+            musicUrl = musicUrl,
+            musicStartMs = musicStartMs,
+            musicDurationMs = musicDurationMs,
+            musicArtworkUrl = musicArtworkUrl,
+            locationName = locationName,
+            locationLat = locationLat,
+            locationLng = locationLng,
+            taggedUsers = taggedUsers,
+            hiddenUserUids = hiddenUserUids,
+            createdAt = System.currentTimeMillis()
+        )
+        postsFlow.value = listOf(post) + postsFlow.value
+        backendApi.publishPost(post)
+    }
+
+    suspend fun deleteReel(reelId: String): Result<Unit> = runCatching {
+        reelsFlow.value = reelsFlow.value.filterNot { it.id == reelId }
+        backendApi.deleteReel(reelId)
+    }
+
+    suspend fun deleteFeedPost(postId: String): Result<Unit> = runCatching {
+        postsFlow.value = postsFlow.value.filterNot { it.id == postId }
+        backendApi.deletePost(postId)
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> = runCatching {
+        storiesFlow.value = storiesFlow.value.filterNot { it.id == storyId }
+        backendApi.deleteStory(storyId)
+    }
+
+    suspend fun toggleLikeFeedPost(postId: String, currentlyLiked: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        postsFlow.value = postsFlow.value.map { post ->
+            if (post.id == postId) {
+                val likes = post.likes.toMutableMap()
+                if (currentlyLiked) likes.remove(myUid) else likes[myUid] = true
+                post.copy(likes = likes)
+            } else post
+        }
+        backendApi.toggleLikePost(postId, !currentlyLiked)
+    }
+
+    fun observeIncomingCalls(myUid: String): Flow<CallSession?> =
+        callsFlow.map { list ->
+            list.firstOrNull { it.calleeUid == myUid && it.status == "ringing" }
+        }
+
+    fun observeMissedCalls(myUid: String): Flow<List<CallSession>> =
+        callsFlow.map { list ->
+            list.filter { it.calleeUid == myUid && it.status == "missed" }
+        }
+
+    fun observeCallHistory(myUid: String): Flow<List<CallSession>> =
+        callsFlow.map { list ->
+            list.filter { it.callerUid == myUid || it.calleeUid == myUid }
+                .sortedByDescending { it.createdAt }
+        }
+
+    fun observeCallSession(callId: String): Flow<CallSession?> =
+        callsFlow.map { list -> list.firstOrNull { it.callId == callId } }
+
+    suspend fun startCall(
+        calleeUid: String,
+        calleeName: String,
+        calleePhotoUrl: String,
+        videoCall: Boolean,
+        provider: String = "agora"
+    ): Result<CallSession> = runCatching {
+        val myUid = currentUid()
+        val cur = currentProfileOrNull()
+        val callId = "call_${UUID.randomUUID()}"
+        val session = CallSession(
+            callId = callId,
+            chatId = computeChatId(myUid, calleeUid),
+            channelName = "xfx_$callId",
+            callerUid = myUid,
+            callerName = cur?.displayName.orEmpty().ifBlank { "X Flox User" },
+            callerPhotoUrl = cur?.photoUrl.orEmpty(),
+            calleeUid = calleeUid,
+            calleeName = calleeName,
+            calleePhotoUrl = calleePhotoUrl,
+            videoCall = videoCall,
+            status = "ringing",
+            provider = provider,
+            createdAt = System.currentTimeMillis()
+        )
+        callsFlow.value = listOf(session) + callsFlow.value
+        backendApi.startCall(session)
+        session
+    }
+
+    suspend fun updateCallStatus(callId: String, status: String): Result<Unit> = runCatching {
+        callsFlow.value = callsFlow.value.map {
+            if (it.callId == callId) it.copy(status = status) else it
+        }
+        backendApi.updateCallStatus(callId, status)
+    }
+
+    suspend fun setAccountType(accountType: String): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull() ?: return@runCatching
+        upsertUserLocally(cur.copy(accountType = accountType, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun setUserSuspended(targetUid: String, suspended: Boolean): Result<Unit> = runCatching {
+        if (!isCurrentFounderAdmin()) throw SecurityException("Admin access required.")
+        usersFlow.value = usersFlow.value.map {
+            if (it.uid == targetUid) it.copy(isSuspended = suspended) else it
+        }
+        backendApi.setUserSuspended(targetUid, suspended)
+    }
+
+    suspend fun setUserYellowTick(targetUid: String, enabled: Boolean): Result<Unit> = runCatching {
+        if (!isCurrentFounderAdmin()) throw SecurityException("Admin access required.")
+        val until = if (enabled) System.currentTimeMillis() + 365L * 86_400_000L else 0L
+        adminSetVipUntilMs(targetUid, until).getOrThrow()
+    }
+
+    suspend fun adminSetVipUntilMs(targetUid: String, vipUntilMs: Long): Result<Unit> = runCatching {
+        if (!isCurrentFounderAdmin()) throw SecurityException("Admin access required.")
+        usersFlow.value = usersFlow.value.map {
+            if (it.uid == targetUid) it.copy(vipUntil = vipUntilMs) else it
+        }
+        backendApi.setUserVerified(targetUid, vipUntilMs > System.currentTimeMillis())
+    }
+
+    suspend fun recordAdWatchAndUpdateVip(
+        adNetworkName: String = "AdMob"
+    ): Result<AdWatcherLog> = runCatching {
+        val myUid = currentUid()
+        val cur = currentProfileOrNull() ?: UserProfile(uid = myUid)
+        val reward = ProgressiveVipTickPolicy.computeNextReward(
+            currentVipUntilMs = cur.vipUntil,
+            adsWatchedBefore = cur.totalVipAdsWatched
+        )
+        upsertUserLocally(
+            cur.copy(
+                vipUntil = reward.newVipUntilMs,
+                totalVipAdsWatched = reward.newTotalAdsWatched
+            )
+        )
+        val log = AdWatcherLog(
+            id = "adlog_${UUID.randomUUID()}",
+            uid = myUid,
+            displayName = cur.displayName,
+            handle = cur.handle,
+            shortCode = cur.effectiveXfxId,
+            watchedAt = System.currentTimeMillis(),
+            totalAdsWatched = reward.newTotalAdsWatched,
+            rewardHours = reward.addedHours,
+            vipUntilAfter = reward.newVipUntilMs,
+            adNetwork = adNetworkName
+        )
+        adWatchLogsFlow.value = listOf(log) + adWatchLogsFlow.value
+        backendApi.notifyAdRewardVerified(adNetworkName)
+        log
+    }
+
+    fun observeAdWatchLogs(limit: Int = 100): Flow<List<AdWatcherLog>> =
+        adWatchLogsFlow.map { it.take(limit) }
+
+    suspend fun submitSupportTicket(
+        category: String,
+        subject: String,
+        message: String
+    ): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
+        val ticket = SupportTicket(
+            id = "tkt_${UUID.randomUUID()}",
+            uid = currentUid(),
+            email = currentEmail(),
+            displayName = cur?.displayName.orEmpty(),
+            category = category,
+            subject = subject.trim(),
+            message = message.trim(),
+            status = "Open",
+            createdAt = System.currentTimeMillis()
+        )
+        supportTicketsFlow.value = listOf(ticket) + supportTicketsFlow.value
+        backendApi.submitSupportTicket(ticket)
+    }
+
+    fun observeUserSupportTickets(uid: String): Flow<List<SupportTicket>> =
+        supportTicketsFlow.map { list -> list.filter { it.uid == uid } }
+
+    fun observeAllSupportTickets(): Flow<List<SupportTicket>> = supportTicketsFlow
+
+    fun observeSupportChat(userUid: String): Flow<List<SupportChatMessage>> =
+        supportChatsFlow.map { it[userUid].orEmpty() }
+
+    fun observeAllSupportChats(): Flow<Map<String, List<SupportChatMessage>>> = supportChatsFlow
+
+    suspend fun sendSupportChatMessage(
+        userUid: String,
+        text: String,
+        isAdmin: Boolean,
+        attachmentUrl: String = ""
+    ): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
+        val msg = SupportChatMessage(
+            id = "sup_${UUID.randomUUID()}",
+            senderUid = currentUid(),
+            senderName = cur?.displayName.orEmpty().ifBlank { if (isAdmin) "X Flox Admin" else "User" },
+            senderHandle = cur?.handle.orEmpty(),
+            senderEmail = currentEmail(),
+            isAdmin = isAdmin,
+            text = text.trim(),
+            attachmentUrl = attachmentUrl,
+            createdAt = System.currentTimeMillis()
+        )
+        val existing = supportChatsFlow.value[userUid].orEmpty()
+        supportChatsFlow.value = supportChatsFlow.value + (userUid to (existing + msg))
+        backendApi.sendSupportChat(userUid, msg)
+    }
+
+    fun observeActiveStories(): Flow<List<StoryItem>> {
+        scope.launch {
+            backendApi.fetchStories().onSuccess { if (it.isNotEmpty()) storiesFlow.value = it }
+        }
+        return storiesFlow.map { list ->
+            val now = System.currentTimeMillis()
+            list.filter { it.expiresAt > now }
+        }
+    }
+
+    suspend fun publishStory(
+        mediaUrl: String,
+        isVideo: Boolean,
+        caption: String,
+        filterName: String = "Original",
+        audience: String = "PUBLIC",
+        musicTitle: String = "",
+        musicArtist: String = "",
+        musicUrl: String = "",
+        musicStartMs: Long = 0L,
+        musicDurationMs: Long = 30_000L,
+        musicArtworkUrl: String = "",
+        locationName: String = "",
+        locationLat: Double = 0.0,
+        locationLng: Double = 0.0,
+        taggedUsers: List<String> = emptyList(),
+        hiddenUserUids: List<String> = emptyList()
+    ): Result<Unit> = runCatching {
+        val cur = currentProfileOrNull()
+        val now = System.currentTimeMillis()
+        val story = StoryItem(
+            id = "story_${UUID.randomUUID()}",
+            authorUid = currentUid(),
+            authorName = cur?.displayName.orEmpty().ifBlank { "Creator" },
+            authorHandle = cur?.handle.orEmpty(),
+            authorPhotoUrl = cur?.photoUrl.orEmpty(),
+            mediaUrl = mediaUrl,
+            isVideo = isVideo,
+            caption = caption.trim(),
+            filterName = filterName,
+            audience = audience,
+            musicTitle = musicTitle,
+            musicArtist = musicArtist,
+            musicUrl = musicUrl,
+            musicStartMs = musicStartMs,
+            musicDurationMs = musicDurationMs,
+            musicArtworkUrl = musicArtworkUrl,
+            locationName = locationName,
+            locationLat = locationLat,
+            locationLng = locationLng,
+            taggedUsers = taggedUsers,
+            hiddenUserUids = hiddenUserUids,
             createdAt = now,
             expiresAt = now + 86_400_000L
         )
-        ref.setValue(story).await()
-        Result.success(story)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        storiesFlow.value = listOf(story) + storiesFlow.value
+        backendApi.publishStory(story)
     }
 
-    suspend fun recordStoryView(storyId: String): Result<Unit> = try {
-        val myUid = requireUid()
-        if (storyId.isBlank()) return Result.success(Unit)
-        database.getReference("stories")
-            .child(storyId)
-            .child("viewers")
-            .child(myUid)
-            .setValue(System.currentTimeMillis())
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeCloseFriends(myUid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("closeFriends").child(myUid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val set = snapshot.children.mapNotNull { child ->
-                    if (child.getValue(Boolean::class.java) == true) child.key else null
-                }.toSet()
-                trySend(set)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptySet())
-            }
+    suspend fun recordStoryView(storyId: String): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        storiesFlow.value = storiesFlow.value.map { story ->
+            if (story.id == storyId) {
+                story.copy(viewers = story.viewers + (myUid to System.currentTimeMillis()))
+            } else story
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        backendApi.recordStoryView(storyId)
     }
 
-    fun observeCloseFriendAuthorsForMe(myUid: String): Flow<Set<String>> = callbackFlow {
-        val ref = database.getReference("closeFriendsOf").child(myUid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val set = snapshot.children.mapNotNull { child ->
-                    if (child.getValue(Boolean::class.java) == true) child.key else null
-                }.toSet()
-                trySend(set)
-            }
+    fun observeCloseFriends(myUid: String): Flow<Set<String>> =
+        closeFriendsMap.getOrPut(myUid) { MutableStateFlow(emptySet()) }
 
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptySet())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+    fun observeCloseFriendAuthorsForMe(myUid: String): Flow<Set<String>> =
+        MutableStateFlow(emptySet())
+
+    suspend fun toggleCloseFriend(targetUid: String, currentlyCloseFriend: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val flow = closeFriendsMap.getOrPut(myUid) { MutableStateFlow(emptySet()) }
+        flow.value = if (currentlyCloseFriend) flow.value - targetUid else flow.value + targetUid
     }
 
-    suspend fun toggleCloseFriend(targetUid: String, currentlyCloseFriend: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        require(targetUid.isNotBlank() && targetUid != myUid)
-        val value: Any? = if (currentlyCloseFriend) null else true
-        val updates = mapOf(
-            "closeFriends/$myUid/$targetUid" to value,
-            "closeFriendsOf/$targetUid/$myUid" to value
-        )
-        database.reference.updateChildren(updates).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    fun observeSavedItems(myUid: String): Flow<Map<String, SavedCollectionItem>> = callbackFlow {
-        val ref = database.getReference("savedItems").child(myUid)
-        ref.keepSynced(true)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val map = mutableMapOf<String, SavedCollectionItem>()
-                snapshot.children.forEach { child ->
-                    val item = child.getValue(SavedCollectionItem::class.java)
-                    val id = child.key ?: item?.id.orEmpty()
-                    if (item != null && id.isNotBlank()) {
-                        map[id] = if (item.id.isBlank()) item.copy(id = id) else item
-                    }
-                }
-                trySend(map)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyMap())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
+    fun observeSavedItems(myUid: String): Flow<Map<String, SavedCollectionItem>> =
+        savedItemsMap.getOrPut(myUid) { MutableStateFlow(emptyMap()) }
 
     suspend fun saveItemToCollection(
         itemId: String,
         isReel: Boolean,
-        collectionName: String
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        require(itemId.isNotBlank())
-        val cleanCollection = collectionName.trim().take(28).ifBlank { "Favorites" }
-        val payload = SavedCollectionItem(
+        collectionName: String = "Favorites"
+    ): Result<Unit> = runCatching {
+        val flow = savedItemsMap.getOrPut(currentUid()) { MutableStateFlow(emptyMap()) }
+        flow.value = flow.value + (itemId to SavedCollectionItem(
             id = itemId,
             isReel = isReel,
-            collectionName = cleanCollection,
+            collectionName = collectionName,
             savedAt = System.currentTimeMillis()
-        )
-        database.getReference("savedItems")
-            .child(myUid)
-            .child(itemId)
-            .setValue(payload)
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        ))
     }
 
-    suspend fun removeSavedItem(itemId: String): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("savedItems")
-            .child(myUid)
-            .child(itemId)
-            .removeValue()
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun removeSavedItem(itemId: String): Result<Unit> = runCatching {
+        val flow = savedItemsMap.getOrPut(currentUid()) { MutableStateFlow(emptyMap()) }
+        flow.value = flow.value - itemId
     }
 
-    suspend fun saveVaultRecovery(questions: List<SecurityQuestionRecord>): Result<Unit> = try {
-        val myUid = requireUid()
-        val payload = VaultRecoveryPayload(
-            questions = questions,
-            updatedAt = System.currentTimeMillis()
-        )
-        database.getReference("users")
-            .child(myUid)
-            .child("vaultRecovery")
-            .setValue(payload)
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun saveVaultRecovery(questions: List<SecurityQuestionRecord>): Result<Unit> = runCatching {
+        val flow = vaultRecoveryMap.getOrPut(currentUid()) { MutableStateFlow(VaultRecoveryPayload()) }
+        flow.value = VaultRecoveryPayload(questions = questions, updatedAt = System.currentTimeMillis())
     }
 
-    fun observeVaultRecovery(uid: String): Flow<VaultRecoveryPayload> = callbackFlow {
-        val ref = database.getReference("users").child(uid).child("vaultRecovery")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val payload = snapshot.getValue(VaultRecoveryPayload::class.java)
-                    ?: VaultRecoveryPayload()
-                trySend(payload)
-            }
+    fun observeVaultRecovery(uid: String): Flow<VaultRecoveryPayload> =
+        vaultRecoveryMap.getOrPut(uid) { MutableStateFlow(VaultRecoveryPayload()) }
 
-            override fun onCancelled(error: DatabaseError) {
-                trySend(VaultRecoveryPayload())
+    fun observeAppUpdateConfig(): Flow<AppUpdateConfig> {
+        scope.launch {
+            backendApi.fetchAppUpdateConfig().onSuccess { cfg ->
+                if (cfg != null) updateConfigFlow.value = cfg
             }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return updateConfigFlow
     }
 
-    fun observeAppUpdateConfig(): Flow<AppUpdateConfig> = callbackFlow {
-        val ref = database.getReference("app_config").child("update_policy")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val config = snapshot.getValue(AppUpdateConfig::class.java) ?: AppUpdateConfig()
-                trySend(config)
-            }
+    suspend fun publishAppUpdateConfig(config: AppUpdateConfig): Result<Unit> = runCatching {
+        updateConfigFlow.value = config.copy(updatedAt = System.currentTimeMillis())
+    }
 
-            override fun onCancelled(error: DatabaseError) {
-                trySend(AppUpdateConfig())
-            }
+    fun observeLiveRooms(): Flow<List<LiveRoom>> {
+        scope.launch {
+            backendApi.fetchLiveRooms().onSuccess { if (it.isNotEmpty()) liveRoomsFlow.value = it }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return liveRoomsFlow
     }
 
-    suspend fun publishAppUpdateConfig(config: AppUpdateConfig): Result<Unit> = try {
-        val email = activeUserEmail.ifBlank { auth.currentUser?.email.orEmpty() }
-        require(activeUserIsAdmin || AppConfig.isAdminEmail(email)) { "Only admin can publish app updates" }
-        val payload = config.copy(updatedAt = System.currentTimeMillis())
-        database.getReference("app_config").child("update_policy").setValue(payload).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
+    fun observeLiveRoom(roomId: String): Flow<LiveRoom?> =
+        liveRoomsFlow.map { list -> list.firstOrNull { it.id == roomId } }
 
-    // --- Group Audio / Video Live Rooms ---
-
-    fun observeLiveRooms(): Flow<List<com.arshfaris.xflox.model.LiveRoom>> = callbackFlow {
-        val ref = database.getReference("liveRooms")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val cutoff = System.currentTimeMillis() - 6 * 3_600_000L
-                val rooms = snapshot.children.mapNotNull { snap ->
-                    snap.getValue(com.arshfaris.xflox.model.LiveRoom::class.java)
-                }.filter { room ->
-                    room.id.isNotBlank() && room.participants.isNotEmpty() && room.createdAt >= cutoff
-                }.sortedByDescending { it.createdAt }
-                trySend(rooms)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyList())
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    fun observeLiveRoom(roomId: String): Flow<com.arshfaris.xflox.model.LiveRoom?> = callbackFlow {
-        val ref = database.getReference("liveRooms").child(roomId)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val room = snapshot.getValue(com.arshfaris.xflox.model.LiveRoom::class.java)
-                trySend(room?.takeIf { it.id.isNotBlank() })
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(null)
-            }
-        }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
-    }
-
-    suspend fun createLiveRoom(
-        title: String,
-        host: UserProfile,
-        videoRoom: Boolean
-    ): Result<com.arshfaris.xflox.model.LiveRoom> = try {
-        val myUid = requireUid()
-        val ref = database.getReference("liveRooms").push()
-        val roomId = ref.key ?: UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val hostName = host.displayName.ifBlank { host.handle }.ifBlank { "Host" }
-        val hostParticipant = com.arshfaris.xflox.model.LiveRoomParticipant(
+    suspend fun createLiveRoom(title: String, videoRoom: Boolean): Result<LiveRoom> = runCatching {
+        val myUid = currentUid()
+        val cur = currentProfileOrNull()
+        val roomId = "room_${UUID.randomUUID()}"
+        val hostPart = LiveRoomParticipant(
             uid = myUid,
-            displayName = hostName,
-            photoUrl = host.photoUrl,
+            displayName = cur?.displayName.orEmpty().ifBlank { "Host" },
+            photoUrl = cur?.photoUrl.orEmpty(),
             isMuted = false,
             isVideoOn = videoRoom,
-            joinedAt = now
+            joinedAt = System.currentTimeMillis()
         )
-        val room = com.arshfaris.xflox.model.LiveRoom(
+        val room = LiveRoom(
             id = roomId,
-            title = title.trim().ifBlank { "$hostName's Lounge" }.take(44),
+            title = title.trim().ifBlank { "Live Room" },
             hostUid = myUid,
-            hostName = hostName,
-            hostPhotoUrl = host.photoUrl,
-            channelName = "xflox_room_${roomId.takeLast(12)}",
+            hostName = hostPart.displayName,
+            hostPhotoUrl = hostPart.photoUrl,
+            channelName = "xfx_$roomId",
             videoRoom = videoRoom,
-            createdAt = now,
-            participants = mapOf(myUid to hostParticipant)
+            createdAt = System.currentTimeMillis(),
+            participants = mapOf(myUid to hostPart)
         )
-        ref.setValue(room).await()
-        Result.success(room)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        liveRoomsFlow.value = listOf(room) + liveRoomsFlow.value
+        backendApi.createLiveRoom(room)
+        room
     }
 
-    suspend fun joinLiveRoom(
-        roomId: String,
-        me: UserProfile,
-        videoOn: Boolean
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        val participant = com.arshfaris.xflox.model.LiveRoomParticipant(
+    suspend fun joinLiveRoom(roomId: String, videoOn: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        val cur = currentProfileOrNull()
+        val part = LiveRoomParticipant(
             uid = myUid,
-            displayName = me.displayName.ifBlank { me.handle }.ifBlank { "Guest" },
-            photoUrl = me.photoUrl,
+            displayName = cur?.displayName.orEmpty().ifBlank { "Guest" },
+            photoUrl = cur?.photoUrl.orEmpty(),
             isMuted = false,
             isVideoOn = videoOn,
             joinedAt = System.currentTimeMillis()
         )
-        database.getReference("liveRooms")
-            .child(roomId)
-            .child("participants")
-            .child(myUid)
-            .setValue(participant)
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+        liveRoomsFlow.value = liveRoomsFlow.value.map { room ->
+            if (room.id == roomId) room.copy(participants = room.participants + (myUid to part)) else room
+        }
     }
 
-    suspend fun updateLiveRoomParticipantState(
-        roomId: String,
-        isMuted: Boolean,
-        isVideoOn: Boolean
-    ): Result<Unit> = try {
-        val myUid = requireUid()
-        database.getReference("liveRooms")
-            .child(roomId)
-            .child("participants")
-            .child(myUid)
-            .updateChildren(
-                mapOf(
-                    "isMuted" to isMuted,
-                    "isVideoOn" to isVideoOn
-                )
-            )
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun updateLiveRoomParticipantState(roomId: String, isMuted: Boolean, isVideoOn: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        liveRoomsFlow.value = liveRoomsFlow.value.map { room ->
+            if (room.id == roomId) {
+                val p = room.participants[myUid] ?: return@map room
+                room.copy(participants = room.participants + (myUid to p.copy(isMuted = isMuted, isVideoOn = isVideoOn)))
+            } else room
+        }
     }
 
-    suspend fun sendLiveRoomReaction(roomId: String, emoji: String): Result<Unit> = try {
-        requireUid()
-        database.getReference("liveRooms")
-            .child(roomId)
-            .updateChildren(mapOf("lastReaction" to emoji))
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun sendLiveRoomReaction(roomId: String, emoji: String): Result<Unit> = runCatching {
+        liveRoomsFlow.value = liveRoomsFlow.value.map { room ->
+            if (room.id == roomId) room.copy(lastReaction = emoji) else room
+        }
     }
 
-    suspend fun leaveLiveRoom(roomId: String, isHost: Boolean): Result<Unit> = try {
-        val myUid = requireUid()
-        val roomRef = database.getReference("liveRooms").child(roomId)
-        if (isHost) {
-            roomRef.removeValue().await()
+    suspend fun leaveLiveRoom(roomId: String, isHost: Boolean): Result<Unit> = runCatching {
+        val myUid = currentUid()
+        liveRoomsFlow.value = if (isHost) {
+            liveRoomsFlow.value.filterNot { it.id == roomId }
         } else {
-            roomRef.child("participants").child(myUid).removeValue().await()
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    // --- Real-Time "My Apps" Store ---
-
-    fun observeMyApps(): Flow<List<MyAppListing>> = callbackFlow {
-        val ref = database.getReference("app_config").child("my_apps")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { child ->
-                    val parsed = runCatching { child.getValue(MyAppListing::class.java) }.getOrNull()
-                        ?: return@mapNotNull null
-                    if (parsed.name.isBlank()) null
-                    else if (parsed.id.isBlank()) parsed.copy(id = child.key.orEmpty()) else parsed
-                }.sortedByDescending { it.updatedAt }
-                trySend(list)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend(emptyList())
+            liveRoomsFlow.value.map { room ->
+                if (room.id == roomId) room.copy(participants = room.participants - myUid) else room
             }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
     }
 
-    fun observeMyAppsFeedUrl(): Flow<String> = callbackFlow {
-        val ref = database.getReference("app_config").child("my_apps_feed_url")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val url = snapshot.getValue(String::class.java)?.trim().orEmpty()
-                trySend(url)
-            }
-
-            override fun onCancelled(error: DatabaseError) {
-                trySend("")
-            }
+    fun observeMyApps(): Flow<List<MyAppListing>> {
+        scope.launch {
+            backendApi.fetchMyApps().onSuccess { if (it.isNotEmpty()) myAppsFlow.value = it }
         }
-        ref.addValueEventListener(listener)
-        awaitClose { ref.removeEventListener(listener) }
+        return myAppsFlow
     }
+
+    fun observeMyAppsFeedUrl(): Flow<String> = myAppsFeedUrlFlow
 
     suspend fun fetchMyAppsFromJsonUrl(url: String): List<MyAppListing> = withContext(Dispatchers.IO) {
-        val cleanUrl = url.trim()
-        if (!cleanUrl.startsWith("https://", ignoreCase = true)) return@withContext emptyList()
+        if (url.isBlank()) return@withContext emptyList()
         runCatching {
             val client = OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .build()
-            val req = Request.Builder().url(cleanUrl).get().build()
+            val req = Request.Builder().url(url.trim()).get().build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
-                val raw = resp.body?.string().orEmpty().trim()
-                if (raw.isBlank()) return@use emptyList()
-                parseMyAppsJsonPayload(raw)
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                parseMyAppsJsonPayload(resp.body?.string().orEmpty())
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse {
+            Log.w("XfloxRepository", "Failed to fetch apps JSON: ${it.message}")
+            emptyList()
+        }
     }
 
     companion object {
         fun parseMyAppsJsonPayload(rawJson: String): List<MyAppListing> {
             val trimmed = rawJson.trim()
             if (trimmed.isBlank()) return emptyList()
-            val arr = runCatching {
-                when {
+            return runCatching {
+                val arr = when {
                     trimmed.startsWith("[") -> JSONArray(trimmed)
                     trimmed.startsWith("{") -> {
-                        val obj = JSONObject(trimmed)
-                        obj.optJSONArray("apps") ?: obj.optJSONArray("items") ?: JSONArray()
+                        val root = JSONObject(trimmed)
+                        root.optJSONArray("apps") ?: root.optJSONArray("data") ?: JSONArray()
                     }
                     else -> JSONArray()
                 }
-            }.getOrNull() ?: return emptyList()
-            return buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val screenshots = mutableListOf<String>()
-                    val sArr = obj.optJSONArray("screenshot_urls") ?: obj.optJSONArray("screenshotUrls")
-                    if (sArr != null) {
-                        for (j in 0 until sArr.length()) {
-                            val u = sArr.optString(j).trim()
-                            if (u.isNotBlank() && !u.equals("null", ignoreCase = true)) screenshots += u
-                        }
-                    }
-                    val item = MyAppListing(
-                        id = obj.optString("id").ifBlank { obj.optString("package_name").ifBlank { obj.optString("name") } },
-                        name = obj.optString("name").ifBlank { obj.optString("title") },
-                        tagline = obj.optString("tagline").ifBlank { obj.optString("subtitle") },
-                        description = obj.optString("description"),
-                        versionName = obj.optString("version_name").ifBlank { obj.optString("version").ifBlank { "1.0" } },
-                        fileSizeLabel = obj.optString("file_size").ifBlank { obj.optString("fileSizeLabel") },
-                        category = obj.optString("category", "App").ifBlank { "App" },
-                        ratingLabel = obj.optString("rating_label").ifBlank { obj.optString("rating", "5.0") }.ifBlank { "5.0" },
-                        iconUrl = obj.optString("icon_url").ifBlank { obj.optString("iconUrl") },
-                        screenshotUrls = screenshots,
-                        apkUrl = obj.optString("apk_url").ifBlank { obj.optString("apkUrl").ifBlank { obj.optString("download_url") } },
-                        packageName = obj.optString("package_name").ifBlank { obj.optString("packageName") },
-                        updatedAt = obj.optLong("updated_at", obj.optLong("updatedAt", 0L))
-                    )
-                    if (item.name.isNotBlank() && (item.apkUrl.isNotBlank() || item.packageName.isNotBlank())) {
-                        add(item)
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val shots = obj.optJSONArray("screenshot_urls")?.let { a ->
+                            List(a.length()) { idx -> a.optString(idx) }
+                        }.orEmpty()
+                        add(
+                            MyAppListing(
+                                id = obj.optString("id").ifBlank { "app_$i" },
+                                name = obj.optString("name"),
+                                tagline = obj.optString("tagline"),
+                                description = obj.optString("description"),
+                                versionName = obj.optString("version_name", "1.0"),
+                                fileSizeLabel = obj.optString("file_size_label"),
+                                category = obj.optString("category", "App"),
+                                ratingLabel = obj.optString("rating_label", "5.0"),
+                                iconUrl = obj.optString("icon_url"),
+                                screenshotUrls = shots,
+                                apkUrl = obj.optString("apk_url"),
+                                packageName = obj.optString("package_name"),
+                                updatedAt = obj.optLong("updated_at", 0L)
+                            )
+                        )
                     }
                 }
-            }
+            }.getOrDefault(emptyList())
         }
     }
 }

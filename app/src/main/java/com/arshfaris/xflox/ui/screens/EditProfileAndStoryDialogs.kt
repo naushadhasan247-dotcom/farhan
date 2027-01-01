@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,14 +107,19 @@ import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.UsernameQuotaManager
 import com.arshfaris.xflox.model.bakeColorFilterToJpeg
 import com.arshfaris.xflox.model.effectiveXfxId
+import com.arshfaris.xflox.data.LocationPlace
 import com.arshfaris.xflox.ui.components.AnimatedMusicSticker
+import com.arshfaris.xflox.ui.components.ComposerTextOverlay
+import com.arshfaris.xflox.ui.components.CyberGlassPostComposer
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.HeartUserAvatar
-import com.arshfaris.xflox.ui.theme.NeonCyan
-import com.arshfaris.xflox.ui.theme.NeonMagenta
+import com.arshfaris.xflox.ui.components.HideFromDialog
+import com.arshfaris.xflox.ui.components.LocationPickerDialog
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.NeonHeartStoryFrame
+import com.arshfaris.xflox.ui.components.TagPeopleDialog
+import com.arshfaris.xflox.ui.components.TextOverlayEditorDialog
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
@@ -887,6 +893,7 @@ fun StoryCreatorDialog(
     val scope = rememberCoroutineScope()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val allUsers by viewModel.users.collectAsStateWithLifecycle()
 
     var mediaUri by remember { mutableStateOf<Uri?>(null) }
     var isVideo by remember { mutableStateOf(false) }
@@ -894,10 +901,21 @@ fun StoryCreatorDialog(
     var caption by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var storyAudience by remember { mutableStateOf("PUBLIC") }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var selectedMusic by remember { mutableStateOf<MusicAttachment?>(null) }
+    var selectedLocation by remember { mutableStateOf<LocationPlace?>(null) }
+    var taggedUserUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hiddenUserUids by remember(currentUser.hiddenStoryUsers) {
+        mutableStateOf(currentUser.hiddenStoryUsers.toSet())
+    }
+    var textOverlays by remember { mutableStateOf<List<ComposerTextOverlay>>(emptyList()) }
+
     var showMusicPicker by remember { mutableStateOf(false) }
-    var showStoryPrivacyPicker by remember { mutableStateOf(false) }
+    var musicInitialTab by remember { mutableIntStateOf(0) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    var showTextEditor by remember { mutableStateOf(false) }
+    var showTagPeople by remember { mutableStateOf(false) }
+    var showLocationPicker by remember { mutableStateOf(false) }
+    var showHideFrom by remember { mutableStateOf(false) }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -909,378 +927,91 @@ fun StoryCreatorDialog(
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { ok ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (ok && uri != null) {
-            isVideo = false
-            mediaUri = uri
-        }
-    }
-
-    fun launchCameraCapture(ctx: Context) {
-        val file = File(ctx.cacheDir, "story_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        pendingCameraUri = uri
-        cameraLauncher.launch(uri)
-    }
-
-    val cameraPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            launchCameraCapture(context)
-        } else {
-            viewModel.postStatusMessage("Camera permission required to take story photo")
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = GlassSurfaceElevated,
-        title = { Text("New Story", color = TextPrimary, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            galleryPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("story_gallery_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = NeonCyan)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Gallery", color = NeonCyan)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                launchCameraCapture(context)
-                            } else {
-                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("story_camera_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.6f))
-                    ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = NeonMagenta)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Camera", color = NeonMagenta)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenArCamera()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("story_open_ar_camera_studio"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta)))
-                ) {
-                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = NeonCyan)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open In-App AR Camera Studio", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-
-                val selected = mediaUri
-                if (selected != null) {
-                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-                        if (isVideo) {
-                            val previewPlayer = remember(selected) {
-                                com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
-                                    repeatMode = Player.REPEAT_MODE_ONE
-                                    setMediaItem(MediaItem.fromUri(selected))
-                                    volume = 0f
-                                    prepare()
-                                    playWhenReady = true
-                                }
-                            }
-                            DisposableEffect(previewPlayer) {
-                                onDispose { previewPlayer.release() }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp)
-                            ) {
-                                FilteredVideoPlayerView(
-                                    exoPlayer = previewPlayer,
-                                    filter = selectedFilter,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (selectedFilter.overlayAlpha > 0f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(selectedFilter.overlayTint.copy(alpha = selectedFilter.overlayAlpha))
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp)
-                            ) {
-                                AsyncImage(
-                                    model = selected,
-                                    contentDescription = "Selected story preview",
-                                    contentScale = ContentScale.Crop,
-                                    colorFilter = selectedFilter.toComposeColorFilter(),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (selectedFilter.overlayAlpha > 0f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(selectedFilter.overlayTint.copy(alpha = selectedFilter.overlayAlpha))
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(CameraFilterPreset.entries, key = { it.name }) { preset ->
-                            FilterChip(
-                                selected = selectedFilter == preset,
-                                onClick = { selectedFilter = preset },
-                                label = { Text(preset.displayName, maxLines = 1) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = GlassSurface,
-                                    selectedContainerColor = preset.glowAccent.copy(alpha = 0.25f),
-                                    labelColor = TextSecondary,
-                                    selectedLabelColor = preset.glowAccent
-                                ),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (isVideo) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = !publishAsReel,
-                            onClick = { publishAsReel = false },
-                            label = { Text("24h Story") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = GlassSurface,
-                                selectedContainerColor = NeonCyan.copy(alpha = 0.22f),
-                                labelColor = TextSecondary,
-                                selectedLabelColor = NeonCyan
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("creator_dest_story")
-                        )
-                        FilterChip(
-                            selected = publishAsReel,
-                            onClick = { publishAsReel = true },
-                            label = { Text("Reel") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = GlassSurface,
-                                selectedContainerColor = NeonMagenta.copy(alpha = 0.24f),
-                                labelColor = TextSecondary,
-                                selectedLabelColor = NeonMagenta
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("creator_dest_reel")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isPublic = storyAudience != "CLOSE_FRIENDS"
-                    FilterChip(
-                        selected = isPublic,
-                        onClick = { storyAudience = "PUBLIC" },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text("Everyone") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = GlassSurface,
-                            selectedContainerColor = NeonCyan.copy(alpha = 0.22f),
-                            labelColor = TextSecondary,
-                            selectedLabelColor = NeonCyan
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("story_dialog_audience_everyone")
-                    )
-                    val closeColor = Color(0xFF10B981)
-                    FilterChip(
-                        selected = !isPublic,
-                        onClick = { storyAudience = "CLOSE_FRIENDS" },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text("Close Friends") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = GlassSurface,
-                            selectedContainerColor = closeColor.copy(alpha = 0.24f),
-                            labelColor = TextSecondary,
-                            selectedLabelColor = closeColor
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("story_dialog_audience_close_friends")
-                    )
-                }
-
-                // Hide Story From (...) inline privacy shortcut before posting
-                val hiddenCount = currentUser.hiddenStoryUsers.size
-                OutlinedButton(
-                    onClick = { showStoryPrivacyPicker = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("story_dialog_hide_from_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (hiddenCount > 0) NeonMagenta.copy(alpha = 0.72f) else GlassBorderLight
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        tint = if (hiddenCount > 0) NeonMagenta else TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (hiddenCount > 0) {
-                            "Hide Story From ($hiddenCount selected)"
-                        } else {
-                            "Hide Story From..."
-                        },
-                        color = if (hiddenCount > 0) NeonMagenta else TextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                // Add Music (Device Gallery or Online Search)
-                Surface(
-                    onClick = { showMusicPicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selectedMusic != null) NeonMagenta.copy(alpha = 0.18f) else GlassSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (selectedMusic != null) NeonCyan else GlassBorderLight
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("story_dialog_add_music_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Add Music",
-                            tint = if (selectedMusic != null) NeonCyan else NeonMagenta,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        val musicSummary = selectedMusic?.let {
-                            "${it.title} • ${it.artist} (${it.clipDurationMs / 1000L}s)"
-                        }
-                        Text(
-                            text = musicSummary ?: "Add Music (Online / Device)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (musicSummary != null) Color.White else TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selectedMusic != null) {
-                            IconButton(
-                                onClick = { selectedMusic = null },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Remove music", tint = TextSecondary, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it },
-                    label = { Text("Story Caption (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = dialogFieldColors()
+    val deviceAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = mediaUri != null && !isBusy,
-                onClick = {
-                    val target = mediaUri ?: return@Button
+            selectedMusic = OnlineMusicService.resolveLocalAudioInfo(context, uri)
+        }
+    }
+
+    val selected = mediaUri
+    if (selected != null) {
+        Dialog(
+            onDismissRequest = { if (!isBusy) onDismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            CyberGlassPostComposer(
+                modeTitle = if (publishAsReel && isVideo) "New Reel" else "New Story",
+                primaryActionLabel = "Post",
+                caption = caption,
+                onCaptionChange = { caption = it },
+                captionPlaceholder = "Write a caption or #hashtags...",
+                selectedMusic = selectedMusic,
+                audience = if (storyAudience == "CLOSE_FRIENDS") "inner_circle" else "public",
+                onAudienceChange = { key ->
+                    storyAudience = if (key == "inner_circle") "CLOSE_FRIENDS" else "PUBLIC"
+                },
+                hiddenCount = hiddenUserUids.size,
+                onOpenHideFrom = { showHideFrom = true },
+                selectedLocation = selectedLocation,
+                taggedCount = taggedUserUids.size,
+                textOverlays = textOverlays,
+                onUpdateOverlayOffset = { id, x, y ->
+                    textOverlays = textOverlays.map {
+                        if (it.id == id) it.copy(offsetXFraction = x, offsetYFraction = y) else it
+                    }
+                },
+                onRemoveOverlay = { id ->
+                    textOverlays = textOverlays.filterNot { it.id == id }
+                },
+                onOpenTextEditor = { showTextEditor = true },
+                onOpenFilters = { showFiltersSheet = true },
+                onOpenTagPeople = { showTagPeople = true },
+                onOpenLocationPicker = { showLocationPicker = true },
+                onClearLocation = { selectedLocation = null },
+                onOpenOnlineMusic = {
+                    musicInitialTab = 0
+                    showMusicPicker = true
+                },
+                onOpenDeviceAudio = { deviceAudioPicker.launch(arrayOf("audio/*")) },
+                onDiscard = onDismiss,
+                onSubmit = {
                     scope.launch {
                         val bakedPhoto = !isVideo && selectedFilter != CameraFilterPreset.ORIGINAL
                         val finalUri = if (bakedPhoto) {
-                            bakeColorFilterToJpeg(context, target, selectedFilter)
+                            bakeColorFilterToJpeg(context, selected, selectedFilter)
                         } else {
-                            target
+                            selected
                         }
                         val publishFilter = if (bakedPhoto) {
                             "${CameraFilterPreset.BAKED_PREFIX}${selectedFilter.displayName}"
                         } else {
                             selectedFilter.displayName
                         }
+                        val locName = selectedLocation?.name.orEmpty()
+                        val locLat = selectedLocation?.lat ?: 0.0
+                        val locLng = selectedLocation?.lng ?: 0.0
+                        val taggedList = taggedUserUids.toList()
+                        val hiddenList = hiddenUserUids.toList()
                         if (publishAsReel && isVideo) {
                             viewModel.uploadAndPublishReel(
                                 videoUri = finalUri,
                                 caption = caption,
                                 filterName = publishFilter,
                                 music = selectedMusic,
+                                audience = storyAudience,
+                                locationName = locName,
+                                locationLat = locLat,
+                                locationLng = locLng,
+                                taggedUsers = taggedList,
+                                hiddenUserUids = hiddenList,
                                 onComplete = onDismiss
                             )
                         } else {
@@ -1291,54 +1022,231 @@ fun StoryCreatorDialog(
                                 filterName = publishFilter,
                                 audience = storyAudience,
                                 music = selectedMusic,
+                                locationName = locName,
+                                locationLat = locLat,
+                                locationLng = locLng,
+                                taggedUsers = taggedList,
+                                hiddenUserUids = hiddenList,
                                 onComplete = onDismiss
                             )
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("publish_story_button")
+                isPublishing = isBusy,
+                headerExtraSlot = if (isVideo) {
+                    {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { publishAsReel = false },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (!publishAsReel) NeonCyan.copy(alpha = 0.2f) else Color(0xCC0D1326),
+                                border = BorderStroke(1.dp, if (!publishAsReel) NeonCyan else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("creator_dest_story")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("24h Story", color = if (!publishAsReel) NeonCyan else Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                onClick = { publishAsReel = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (publishAsReel) NeonMagenta.copy(alpha = 0.2f) else Color(0xCC0D1326),
+                                border = BorderStroke(1.dp, if (publishAsReel) NeonMagenta else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("creator_dest_reel")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("Reel", color = if (publishAsReel) NeonMagenta else Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                } else null
             ) {
-                Box(
-                    modifier = Modifier
-                        .background(XfloxPrimaryButtonGradient, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    } else {
-                        Text(
-                            text = if (publishAsReel && isVideo) "Publish Reel" else "Publish Story",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
+                if (isVideo) {
+                    val previewPlayer = remember(selected) {
+                        com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
+                            repeatMode = Player.REPEAT_MODE_ONE
+                            setMediaItem(MediaItem.fromUri(selected))
+                            volume = 0f
+                            prepare()
+                            playWhenReady = true
+                        }
+                    }
+                    DisposableEffect(previewPlayer) {
+                        onDispose { previewPlayer.release() }
+                    }
+                    FilteredVideoPlayerView(
+                        exoPlayer = previewPlayer,
+                        filter = selectedFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = selected,
+                        contentDescription = "Selected story preview",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = selectedFilter.toComposeColorFilter(),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (selectedFilter.overlayAlpha > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(selectedFilter.overlayTint.copy(alpha = selectedFilter.overlayAlpha))
+                    )
+                }
+            }
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xF50A1020),
+            title = { Text("New Story", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Capture with the built-in AR Camera Studio or pick media from your gallery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenArCamera()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("story_open_ar_camera_studio"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .background(Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta)), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = Color.White)
+                                Text("Open In-App AR Camera", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            galleryPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("story_gallery_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, NeonCyan.copy(alpha = 0.7f))
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = NeonCyan)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Pick Photo or Video from Gallery", color = NeonCyan, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showFiltersSheet) {
+        AlertDialog(
+            onDismissRequest = { showFiltersSheet = false },
+            containerColor = Color(0xF50B1020),
+            title = { Text("Select Filter", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(CameraFilterPreset.entries, key = { it.name }) { preset ->
+                        FilterChip(
+                            selected = selectedFilter == preset,
+                            onClick = { selectedFilter = preset },
+                            label = { Text(preset.displayName, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = GlassSurface,
+                                selectedContainerColor = preset.glowAccent.copy(alpha = 0.25f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = preset.glowAccent
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFiltersSheet = false }) {
+                    Text("Done", color = NeonCyan, fontWeight = FontWeight.Bold)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
+        )
+    }
 
     if (showMusicPicker) {
         MusicPickerDialog(
             currentMusic = selectedMusic,
+            initialTab = musicInitialTab,
             onSelectMusic = { selectedMusic = it },
             onDismiss = { showMusicPicker = false }
         )
     }
-    if (showStoryPrivacyPicker) {
-        StoryPrivacyDialog(
-            viewModel = viewModel,
-            initialTab = if (storyAudience == "CLOSE_FRIENDS") 1 else 0,
-            onDismiss = { showStoryPrivacyPicker = false }
+    if (showTextEditor) {
+        TextOverlayEditorDialog(
+            onAddOverlay = { textOverlays = textOverlays + it },
+            onDismiss = { showTextEditor = false }
+        )
+    }
+    if (showTagPeople) {
+        TagPeopleDialog(
+            users = allUsers,
+            currentUserUid = currentUser.uid,
+            initiallyTagged = taggedUserUids,
+            onConfirm = { taggedUserUids = it },
+            onDismiss = { showTagPeople = false }
+        )
+    }
+    if (showLocationPicker) {
+        LocationPickerDialog(
+            selectedPlace = selectedLocation,
+            onSelectLocation = { selectedLocation = it },
+            onDismiss = { showLocationPicker = false }
+        )
+    }
+    if (showHideFrom) {
+        HideFromDialog(
+            users = allUsers,
+            currentUserUid = currentUser.uid,
+            initiallyHidden = hiddenUserUids,
+            onConfirm = {
+                hiddenUserUids = it
+                viewModel.setHiddenStoryUsers(it.toList())
+            },
+            onDismiss = { showHideFrom = false }
         )
     }
 }

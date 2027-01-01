@@ -88,7 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arshfaris.xflox.data.SavedAccountEntry
-import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.SessionStore
 import com.arshfaris.xflox.model.ChatVaultState
 import com.arshfaris.xflox.model.MyAppListing
 import com.arshfaris.xflox.model.SecretMediaVaultState
@@ -167,7 +167,7 @@ internal fun SettingsSplitPaneContent(
             subtitle.contains(searchQuery, ignoreCase = true)
     }
 
-    val sessionStore = remember(context) { SupabaseSessionStore(context) }
+    val sessionStore = remember(context) { SessionStore(context) }
     var savedAccounts by remember { mutableStateOf<List<SavedAccountEntry>>(emptyList()) }
     LaunchedEffect(profile.uid) {
         savedAccounts = runCatching { sessionStore.loadSavedAccounts() }.getOrDefault(emptyList())
@@ -190,7 +190,7 @@ internal fun SettingsSplitPaneContent(
         list.add(profile.photoUrl to profile.displayName)
         savedAccounts.filter { it.session.userId != profile.uid }.forEach { entry ->
             if (list.size < 3) {
-                val label = entry.session.fullName.ifBlank { entry.session.username }
+                val label = entry.session.displayName.ifBlank { entry.session.username }
                 list.add(entry.session.avatarUrl to label)
             }
         }

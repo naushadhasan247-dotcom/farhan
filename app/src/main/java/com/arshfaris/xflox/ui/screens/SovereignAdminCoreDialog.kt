@@ -131,7 +131,7 @@ fun SovereignAdminCoreDialog(
     val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
     val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
     val floxerCountUpdatingUids by viewModel.floxerCountUpdatingUids.collectAsStateWithLifecycle()
-    val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
+    val isRealtimeConnected by viewModel.isRealtimeConnected.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val updatePolicy by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
@@ -290,7 +290,7 @@ fun SovereignAdminCoreDialog(
                     }
                 }
 
-                // 3-Pod Organic Liquid-Chrome Silk Wave Telemetry Row (Real live Firebase / Supabase counts)
+                // 3-Pod Organic Liquid-Chrome Silk Wave Telemetry Row (Real live server counts)
                 IridescentLiquidWavePodRow(
                     pods = listOf(
                         OrganicTelemetryPodData(
@@ -808,7 +808,7 @@ fun SovereignAdminCoreDialog(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
-                                                    text = if (isBusy) "Publishing Reel..." else "PUBLISH TO SUPABASE",
+                                                    text = if (isBusy) "Publishing Reel..." else "PUBLISH REEL",
                                                     color = Color(0xFF1A1200),
                                                     fontWeight = FontWeight.Black
                                                 )

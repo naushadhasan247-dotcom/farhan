@@ -9,7 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.arshfaris.xflox.config.AppConfig
-import com.arshfaris.xflox.data.SupabaseAuthService
+import com.arshfaris.xflox.data.AuthValidationUtils
 import com.arshfaris.xflox.model.AdNetworkType
 import com.arshfaris.xflox.model.AppUpdateConfig
 import com.arshfaris.xflox.model.CameraFilterPreset
@@ -82,16 +82,15 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("full_name_input")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("username_input")
+        composeRule.onNodeWithTag("signup_username_input")
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("tab_login")
             .assertIsDisplayed()
 
-        assertEquals("arshfaris5507@gmail.com", SupabaseAuthService.validateRealEmail("  ArshFaris5507@Gmail.com "))
-        assertTrue(runCatching { SupabaseAuthService.validateRealEmail("invalid-email") }.isFailure)
-        assertTrue(runCatching { SupabaseAuthService.validateRealEmail("user@test.com") }.isFailure)
-        assertTrue(runCatching { SupabaseAuthService.validateRealEmail("fake@mailinator.com") }.isFailure)
+        assertTrue(AuthValidationUtils.isValidEmail("arshfaris5507@gmail.com"))
+        assertFalse(AuthValidationUtils.isValidEmail("invalid-email"))
+        assertFalse(AuthValidationUtils.isValidEmail("not-an-email"))
     }
 
     @Test
@@ -453,29 +452,6 @@ class ExampleRobolectricTest {
         assertEquals("GITHUB", cfg!!.source)
         assertEquals("1.0.5", cfg.latestVersionName)
         assertTrue(cfg.apkDownloadUrl.endsWith(".apk"))
-        assertTrue(cfg.requiresForceUpdate(1, "1.0"))
-    }
-
-    @Test
-    fun parseSupabaseAppUpdatesReadsArrayResponse() {
-        val json = """
-            [
-              {
-                "latest_version_code": 3,
-                "min_required_version_code": 2,
-                "latest_version_name": "1.0.3",
-                "apk_download_url": "https://cdn.example.com/Xflox-v1.0.3.apk",
-                "force_update": true,
-                "update_title": "Critical Security Update",
-                "release_notes": "Upgrade now"
-              }
-            ]
-        """.trimIndent()
-        val cfg = com.arshfaris.xflox.update.AutoUpdateManager.parseSupabaseAppUpdatesJson(json)
-        org.junit.Assert.assertNotNull(cfg)
-        assertEquals("SUPABASE", cfg!!.source)
-        assertEquals(3, cfg.latestVersionCode)
-        assertEquals(2, cfg.minRequiredVersionCode)
         assertTrue(cfg.requiresForceUpdate(1, "1.0"))
     }
 
@@ -1104,7 +1080,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun threeServiceBackendArchitectureLinksProperly() {
+    fun backendArchitectureLinksReelsAndCloudinaryProperly() {
         val rawCloudinaryImg = "https://res.cloudinary.com/demo/image/upload/v12345/avatar.jpg"
         val fourGProfile = com.arshfaris.xflox.sync.StreamingProfile.forTier(
             com.arshfaris.xflox.sync.NetworkGenerationTier.FOUR_G
@@ -1118,25 +1094,23 @@ class ExampleRobolectricTest {
         )
         assertEquals(rawCloudinaryImg, fiveGProfile.optimizeImageUrl(rawCloudinaryImg))
 
-        val sbUid = "sb-550e8400-e29b-41d4-a716-446655440000"
+        val ownerUid = "usr-550e8400-e29b-41d4-a716-446655440000"
         val reel = com.arshfaris.xflox.model.ReelItem(
             id = "reel_1",
-            authorUid = "fb_bridge_uid",
-            supabaseUserId = sbUid,
+            authorUid = ownerUid,
             videoUrl = "https://res.cloudinary.com/demo/video/upload/v1/reel.mp4",
-            likes = mapOf(sbUid to true)
+            likes = mapOf(ownerUid to true)
         )
-        assertEquals(sbUid, reel.supabaseUserId)
-        assertTrue(sbUid in reel.likes)
+        assertEquals(ownerUid, reel.authorUid)
+        assertTrue(ownerUid in reel.likes)
 
         val comment = com.arshfaris.xflox.model.ReelComment(
             id = "c1",
             reelId = "reel_1",
-            authorUid = "fb_bridge_uid",
-            supabaseUserId = sbUid,
+            authorUid = ownerUid,
             text = "Awesome reel!"
         )
-        assertEquals(sbUid, comment.supabaseUserId)
+        assertEquals(ownerUid, comment.authorUid)
         assertEquals("reel_1", comment.reelId)
     }
 

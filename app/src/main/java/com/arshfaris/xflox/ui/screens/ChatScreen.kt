@@ -164,10 +164,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -226,6 +229,9 @@ import com.arshfaris.xflox.security.SecretTripleTapDetector
 import com.arshfaris.xflox.security.StudyNotesScratchpadOverlay
 import com.arshfaris.xflox.security.TouchlessAirGestureCameraGuard
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
+import com.arshfaris.xflox.ui.components.DiamondStarSendGlyph
+import com.arshfaris.xflox.ui.components.EmeraldOnlineBright
+import com.arshfaris.xflox.ui.components.EmeraldOnlineGreen
 import com.arshfaris.xflox.ui.components.FOUNDER_CROWN_REACTION
 import com.arshfaris.xflox.ui.components.FounderAnimatedGoldAvatarRing
 import com.arshfaris.xflox.ui.components.FounderCrownVerifiedBadge
@@ -233,11 +239,19 @@ import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GoldenCrownGlyph
 import com.arshfaris.xflox.ui.components.LikedByFounderPill
+import com.arshfaris.xflox.ui.components.LiquidChatTheme
+import com.arshfaris.xflox.ui.components.LiquidChatThemePickerDialog
+import com.arshfaris.xflox.ui.components.LiquidWaterDropletKeyboard
+import com.arshfaris.xflox.ui.components.LiquidWaveTypingGlow
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.ui.components.ObsidianGoldPalette
+import com.arshfaris.xflox.ui.components.OnlineEmeraldBadge
+import com.arshfaris.xflox.ui.components.PulsingTypingBadge
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.hasFounderCrownReaction
 import com.arshfaris.xflox.ui.components.isFounderAdminProfile
+import com.arshfaris.xflox.ui.components.loadSavedLiquidChatTheme
+import com.arshfaris.xflox.ui.components.saveLiquidChatTheme
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
 import androidx.compose.ui.draw.blur
 import com.arshfaris.xflox.ui.theme.CosmicBgTop
@@ -326,6 +340,14 @@ fun ChatScreen(
     }
     val isPeerFounder = isFounderAdminProfile(peer)
     val isCurrentUserFounder = isFounderAdminProfile(currentUserProfile)
+    val isPeerTyping = !isSelfChat && (typingPeers[peerUid] ?: 0L) > nowMillis
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var activeLiquidChatTheme by remember(peerUid) {
+        mutableStateOf(loadSavedLiquidChatTheme(context, peerUid))
+    }
+    var showLiquidThemeDialog by remember { mutableStateOf(false) }
+    var useCustomLiquidKeyboard by remember { mutableStateOf(true) }
+    var showLiquidKeyboard by remember { mutableStateOf(false) }
 
     LaunchedEffect(peerUid, messages.size, isStealthHidden) {
         if (!isStealthHidden) {
@@ -889,9 +911,9 @@ fun ChatScreen(
                         )
                     } else {
                         listOf(
-                            activeThemePalette.bgTop,
-                            activeThemePalette.bgMid,
-                            activeThemePalette.bgBottom
+                            activeLiquidChatTheme.bgTop,
+                            activeLiquidChatTheme.bgMid,
+                            activeLiquidChatTheme.bgBottom
                         )
                     }
                 )
@@ -904,21 +926,21 @@ fun ChatScreen(
                 ) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(activeThemePalette.tertiaryAccent.copy(alpha = 0.16f), Color.Transparent),
+                            colors = listOf(activeLiquidChatTheme.glowSecondary.copy(alpha = 0.22f), Color.Transparent),
                             center = Offset(size.width * 0.25f, size.height * 0.42f),
                             radius = size.width * 0.78f
                         )
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(activeThemePalette.primaryAccent.copy(alpha = 0.14f), Color.Transparent),
+                            colors = listOf(activeLiquidChatTheme.glowPrimary.copy(alpha = 0.20f), Color.Transparent),
                             center = Offset(size.width * 0.85f, size.height * 0.18f),
                             radius = size.width * 0.72f
                         )
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(activeThemePalette.secondaryAccent.copy(alpha = 0.08f), Color.Transparent),
+                            colors = listOf(activeLiquidChatTheme.glowPrimary.copy(alpha = 0.11f), Color.Transparent),
                             center = Offset(size.width * 0.78f, size.height * 0.78f),
                             radius = size.width * 0.68f
                         )
@@ -963,14 +985,21 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Sleek Frosted Dark-Glass Header Bar with Neon Cyan-Magenta Accent Rim & 3D Orbs
+            // Floating Frosted Dark-Sapphire Glass Header Bar with Neon Accent Rim & 3D Orbs
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xEA060913), Color(0xDF0A0E1C))
+                            listOf(
+                                activeLiquidChatTheme.headerFill,
+                                activeLiquidChatTheme.bgMid.copy(alpha = 0.88f)
+                            )
                         )
+                    )
+                    .border(
+                        width = 0.6.dp,
+                        color = activeLiquidChatTheme.incomingBorder.copy(alpha = 0.45f)
                     )
             ) {
                 Row(
@@ -1110,8 +1139,6 @@ fun ChatScreen(
                         }
                     }
 
-                    val isPeerTyping = !isSelfChat && (typingPeers[peerUid] ?: 0L) > nowMillis
-
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -1162,35 +1189,55 @@ fun ChatScreen(
                             }
                             if (callsLocked) add("Calls Locked")
                         }
-                        val subtitleText = when {
-                            isStealthHidden -> livePresenceText
-                            isPeerTyping && isPeerFounder -> "Xflox Founder is typing..."
-                            isPeerTyping -> "typing..."
-                            activeBadges.isNotEmpty() && livePresenceText.isNotBlank() ->
-                                "$livePresenceText • ${activeBadges.joinToString(" • ")}"
-                            activeBadges.isNotEmpty() -> activeBadges.joinToString(" • ")
-                            !isSelfChat && !isMutualUnlocked ->
-                                if (livePresenceText.isNotBlank()) "$livePresenceText • Mutual Lock" else "Mutual Lock"
-                            else -> livePresenceText
-                        }
-                        if (subtitleText.isNotBlank()) {
-                            Text(
-                                text = subtitleText,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isPeerTyping) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = when {
-                                    isPeerTyping && isPeerFounder -> ObsidianGoldPalette.GoldBright
-                                    isPeerTyping -> NeonCyan
-                                    isVanishMode -> Color(0xFFC084FC)
-                                    presenceStatus.visible && presenceStatus.isOnline -> Color(0xFF22C55E)
-                                    !isMutualUnlocked -> NeonOrange
-                                    else -> Color(0xFF8C9AB8)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        if (!isStealthHidden && isPeerTyping) {
+                            PulsingTypingBadge(
+                                label = if (isPeerFounder) "Founder typing..." else "Typing...",
+                                dotColor = if (isPeerFounder) ObsidianGoldPalette.GoldBright else activeLiquidChatTheme.glowPrimary,
+                                modifier = Modifier.padding(top = 2.dp)
                             )
+                        } else if (!isStealthHidden && presenceStatus.visible && presenceStatus.isOnline) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                OnlineEmeraldBadge(compact = false)
+                                if (activeBadges.isNotEmpty()) {
+                                    Text(
+                                        text = activeBadges.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color(0xFF9BB6D6),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            val subtitleText = when {
+                                isStealthHidden -> livePresenceText
+                                activeBadges.isNotEmpty() && livePresenceText.isNotBlank() ->
+                                    "$livePresenceText • ${activeBadges.joinToString(" • ")}"
+                                activeBadges.isNotEmpty() -> activeBadges.joinToString(" • ")
+                                !isSelfChat && !isMutualUnlocked ->
+                                    if (livePresenceText.isNotBlank()) "$livePresenceText • Mutual Lock" else "Mutual Lock"
+                                else -> livePresenceText
+                            }
+                            if (subtitleText.isNotBlank()) {
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Normal
+                                    ),
+                                    color = when {
+                                        isVanishMode -> Color(0xFFC084FC)
+                                        !isMutualUnlocked -> NeonOrange
+                                        else -> Color(0xFF8C9AB8)
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -1199,6 +1246,8 @@ fun ChatScreen(
                     FrostedHeaderCallCapsule(
                         enabled = audioEnabled,
                         callsLocked = callsLocked,
+                        audioTint = activeLiquidChatTheme.audioIconColor,
+                        videoTint = activeLiquidChatTheme.videoIconColor,
                         onAudioCall = { launchCallWithPermission(isVideo = false) },
                         onVideoCall = { launchCallWithPermission(isVideo = true) }
                     )
@@ -1287,7 +1336,7 @@ fun ChatScreen(
                                     imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = "Chat Security & Menu",
                                     metallicBrush = Brush.verticalGradient(
-                                        listOf(Color(0xFFFFFFFF), Color(0xFFBAE6FD), Color(0xFF94A3B8))
+                                        listOf(Color(0xFFFDE68A), Color(0xFFF5D06F), Color(0xFFD97706))
                                     ),
                                     iconSize = 19.dp
                                 )
@@ -1299,6 +1348,23 @@ fun ChatScreen(
                             onDismissRequest = { menuExpanded = false },
                             containerColor = GlassSurfaceElevated
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "Change Chat Theme 🎨",
+                                        color = activeLiquidChatTheme.glowPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Palette, null, tint = activeLiquidChatTheme.glowPrimary)
+                                },
+                                modifier = Modifier.testTag("chat_menu_change_theme_button"),
+                                onClick = {
+                                    menuExpanded = false
+                                    showLiquidThemeDialog = true
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Custom Wallpaper", color = TextPrimary) },
                                 leadingIcon = {
@@ -1778,6 +1844,7 @@ fun ChatScreen(
                                 message = msg,
                                 isMine = msgIsMine,
                                 isOwnerSender = isOwnerSender,
+                                liquidTheme = activeLiquidChatTheme,
                                 founderUid = founderProfile?.uid.orEmpty(),
                                 myUid = viewModel.currentUserId,
                                 nowMillis = nowMillis,
@@ -2025,26 +2092,80 @@ fun ChatScreen(
                         replyTargetMessage = null
                     }
                 )
-                // Sleek Frosted Dark-Glass Composer Capsule with Neon Cyan-Magenta Rim & 3D Glossy Send Orb
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xE8080D1B),
+                // Liquid-wave live ambient glow when typing + sleek keyboard switcher pill
+                LiquidWaveTypingGlow(
+                    active = isPeerTyping || messageDraft.isNotEmpty(),
+                    primaryColor = activeLiquidChatTheme.glowPrimary,
+                    secondaryColor = activeLiquidChatTheme.glowSecondary
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = {
+                            useCustomLiquidKeyboard = !useCustomLiquidKeyboard
+                            if (useCustomLiquidKeyboard) {
+                                keyboardController?.hide()
+                                showLiquidKeyboard = true
+                            } else {
+                                showLiquidKeyboard = false
+                                keyboardController?.show()
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = activeLiquidChatTheme.headerFill,
+                        border = BorderStroke(0.9.dp, activeLiquidChatTheme.glowPrimary.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .testTag("chat_keyboard_mode_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Keyboard,
+                                contentDescription = "Toggle keyboard mode",
+                                tint = activeLiquidChatTheme.glowPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (useCustomLiquidKeyboard) "Liquid 3D • System" else "Use Liquid 3D",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color(0xFFEAF2FF),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                // Sleek Frosted Dark-Glass Composer Capsule with Neon Accent Rim & Diamond-Star Send Orb
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = activeLiquidChatTheme.headerFill,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .shadow(
                             elevation = 14.dp,
                             shape = RoundedCornerShape(999.dp),
-                            ambientColor = NeonCyan.copy(alpha = 0.6f),
-                            spotColor = NeonMagenta.copy(alpha = 0.6f)
+                            ambientColor = activeLiquidChatTheme.glowPrimary.copy(alpha = 0.55f),
+                            spotColor = activeLiquidChatTheme.glowSecondary.copy(alpha = 0.55f)
                         )
                         .border(
                             width = 1.25.dp,
                             brush = Brush.horizontalGradient(
                                 listOf(
-                                    NeonCyan.copy(alpha = 0.85f),
-                                    NeonViolet.copy(alpha = 0.68f),
-                                    NeonMagenta.copy(alpha = 0.88f)
+                                    activeLiquidChatTheme.glowPrimary.copy(alpha = 0.88f),
+                                    activeLiquidChatTheme.glowSecondary.copy(alpha = 0.72f),
+                                    activeLiquidChatTheme.outgoingEnd.copy(alpha = 0.88f)
                                 )
                             ),
                             shape = RoundedCornerShape(999.dp)
@@ -2086,31 +2207,44 @@ fun ChatScreen(
                             )
                         }
 
-                        // Center Message... input
+                        // Center Message... input (Liquid 3D Keyboard or native system keyboard)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 4.dp, vertical = 11.dp),
+                                .heightIn(min = 44.dp)
+                                .clickable(enabled = useCustomLiquidKeyboard) {
+                                    keyboardController?.hide()
+                                    showLiquidKeyboard = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 11.dp)
+                                .typingLoveBubbleAnchor(messageDraft)
+                                .testTag("chat_message_input"),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (messageDraft.isEmpty()) {
                                 Text(
                                     text = "Message...",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                                    color = Color(0xFF8390AE)
+                                    color = Color(0xFF8CA5C9)
                                 )
                             }
-                            BasicTextField(
-                                value = messageDraft,
-                                onValueChange = { messageDraft = it },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontSize = 15.sp),
-                                cursorBrush = SolidColor(Color(0xFF38BDF8)),
-                                maxLines = 4,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .typingLoveBubbleAnchor(messageDraft)
-                                    .testTag("chat_message_input")
-                            )
+                            if (useCustomLiquidKeyboard) {
+                                Text(
+                                    text = messageDraft,
+                                    style = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontSize = 15.sp),
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                BasicTextField(
+                                    value = messageDraft,
+                                    onValueChange = { messageDraft = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(activeLiquidChatTheme.glowPrimary),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
 
                         // Animated & Musical Emojis toggle
@@ -2186,9 +2320,8 @@ fun ChatScreen(
                                     .background(
                                         Brush.linearGradient(
                                             colors = listOf(
-                                                NeonCyan,
-                                                NeonViolet,
-                                                NeonMagenta
+                                                activeLiquidChatTheme.sendGradStart,
+                                                activeLiquidChatTheme.sendGradEnd
                                             ),
                                             start = Offset(0f, 0f),
                                             end = Offset(95f, 95f)
@@ -2198,9 +2331,9 @@ fun ChatScreen(
                                         width = 1.25.dp,
                                         brush = Brush.verticalGradient(
                                             listOf(
-                                                Color.White.copy(alpha = 0.82f),
-                                                NeonCyan.copy(alpha = 0.78f),
-                                                NeonMagenta.copy(alpha = 0.72f)
+                                                Color.White.copy(alpha = 0.85f),
+                                                activeLiquidChatTheme.glowPrimary.copy(alpha = 0.82f),
+                                                activeLiquidChatTheme.glowSecondary.copy(alpha = 0.72f)
                                             )
                                         ),
                                         shape = CircleShape
@@ -2223,24 +2356,53 @@ fun ChatScreen(
                                             )
                                         )
                                 )
-                                GlossyMetallicIcon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
-                                    metallicBrush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White,
-                                            Color(0xFFE0F2FE),
-                                            Color(0xFFBAE6FD)
-                                        )
-                                    ),
-                                    iconSize = 18.dp
+                                DiamondStarSendGlyph(
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
+                LiquidWaterDropletKeyboard(
+                    visible = useCustomLiquidKeyboard && showLiquidKeyboard,
+                    text = messageDraft,
+                    actionLabel = "Send ✦",
+                    onTextChange = { messageDraft = it },
+                    onActionClick = {
+                        val draft = messageDraft
+                        if (draft.isNotBlank()) {
+                            val r = replyTargetMessage
+                            viewModel.sendTextMessage(
+                                peerUid = peerUid,
+                                text = draft,
+                                replyToId = r?.id.orEmpty(),
+                                replyToText = if (r != null) messagePreviewLabel(r) else ""
+                            )
+                            messageDraft = ""
+                            replyTargetMessage = null
+                        }
+                    },
+                    onSwitchToSystemKeyboard = {
+                        useCustomLiquidKeyboard = false
+                        showLiquidKeyboard = false
+                        keyboardController?.show()
+                    },
+                    onHide = { showLiquidKeyboard = false }
+                )
             }
             } // end if (!isOwnerShieldHidden)
+        }
+
+        if (showLiquidThemeDialog) {
+            LiquidChatThemePickerDialog(
+                currentTheme = activeLiquidChatTheme,
+                onSelectTheme = { chosen ->
+                    activeLiquidChatTheme = chosen
+                    saveLiquidChatTheme(context, peerUid, chosen)
+                },
+                onDismiss = { showLiquidThemeDialog = false }
+            )
         }
 
         if (isOwnerShieldHidden) {
@@ -3164,6 +3326,7 @@ private fun ChatMessageBubble(
     message: ChatMessage,
     isMine: Boolean,
     isOwnerSender: Boolean = false,
+    liquidTheme: LiquidChatTheme = LiquidChatTheme.SAPPHIRE_AURA,
     founderUid: String = "",
     myUid: String,
     nowMillis: Long,
@@ -3218,15 +3381,14 @@ private fun ChatMessageBubble(
                         isOwnerSender -> ObsidianGoldPalette.BubbleGradient
                         isMine -> Brush.linearGradient(
                             listOf(
-                                Color(0xE81C1130),
-                                Color(0xEB10172D),
-                                Color(0xEE0B1424)
+                                liquidTheme.outgoingStart,
+                                liquidTheme.outgoingEnd
                             )
                         )
                         else -> Brush.linearGradient(
                             listOf(
-                                Color(0xDF0B1222),
-                                Color(0xE8070B16)
+                                liquidTheme.incomingStart,
+                                liquidTheme.incomingEnd
                             )
                         )
                     }
@@ -3244,16 +3406,14 @@ private fun ChatMessageBubble(
                         isOwnerSender -> ObsidianGoldPalette.GoldLinearBrush
                         isMine -> Brush.linearGradient(
                             listOf(
-                                NeonMagenta.copy(alpha = 0.88f),
-                                NeonViolet.copy(alpha = 0.68f),
-                                NeonCyan.copy(alpha = 0.85f)
+                                liquidTheme.outgoingBorder,
+                                liquidTheme.glowSecondary.copy(alpha = 0.85f)
                             )
                         )
                         else -> Brush.linearGradient(
                             listOf(
-                                NeonCyan.copy(alpha = 0.56f),
-                                NeonViolet.copy(alpha = 0.32f),
-                                NeonMagenta.copy(alpha = 0.36f)
+                                liquidTheme.incomingBorder,
+                                liquidTheme.glowPrimary.copy(alpha = 0.35f)
                             )
                         )
                     },
@@ -3650,6 +3810,8 @@ private fun ChatMessageBubble(
 private fun FrostedHeaderCallCapsule(
     enabled: Boolean,
     callsLocked: Boolean,
+    audioTint: Color = Color(0xFF00F5FF),
+    videoTint: Color = Color(0xFFFF2E93),
     onAudioCall: () -> Unit,
     onVideoCall: () -> Unit
 ) {
@@ -3752,9 +3914,9 @@ private fun FrostedHeaderCallCapsule(
                         metallicBrush = if (enabled) {
                             Brush.linearGradient(
                                 colors = listOf(
-                                    Color(0xFFE0F7FF),
-                                    Color(0xFF38BDF8),
-                                    Color(0xFF2563EB)
+                                    Color.White,
+                                    audioTint,
+                                    audioTint
                                 ),
                                 start = Offset(0f, 0f),
                                 end = Offset(48f, 48f)
@@ -3818,9 +3980,9 @@ private fun FrostedHeaderCallCapsule(
                         metallicBrush = if (enabled) {
                             Brush.linearGradient(
                                 colors = listOf(
-                                    Color(0xFFF0F9FF),
-                                    Color(0xFF60A5FA),
-                                    Color(0xFFA855F7)
+                                    Color.White,
+                                    videoTint,
+                                    videoTint
                                 ),
                                 start = Offset(0f, 0f),
                                 end = Offset(50f, 50f)

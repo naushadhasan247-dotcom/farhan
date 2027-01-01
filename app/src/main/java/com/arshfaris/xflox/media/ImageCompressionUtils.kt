@@ -74,7 +74,7 @@ object ImageCompressionUtils {
 
     /**
      * Compresses an image [uri] into a resized, EXIF-oriented temporary JPEG file in cache
-     * so cloud uploads (Cloudinary / Supabase / Firebase) stay fast and reliable on all devices.
+     * so cloud uploads (Cloudinary) stay fast and reliable on all devices.
      */
     suspend fun compressImageToTempJpegFile(
         context: Context,

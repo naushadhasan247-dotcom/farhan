@@ -9,24 +9,12 @@ import android.os.Build
 import android.util.Base64
 import android.util.Log
 import com.arshfaris.xflox.config.AppConfig
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,26 +25,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "XfloxAiToolsService"
-private const val MODEL_STEP_TIMEOUT_MS = 25_000L
-private const val FINAL_MODEL_TIMEOUT_MS = 35_000L
 private const val MAX_INLINE_AUDIO_BYTES = 14 * 1024 * 1024
 private const val GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-    "not found",
-    "is not supported"
-)
 
 class XfloxAiToolsService {
 
@@ -65,79 +35,6 @@ class XfloxAiToolsService {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .build()
-    }
-
-    private fun createGeneralModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            }
-        )
-
-    private val firebaseGeneralChain: List<GenerativeModel> by lazy {
-        XaiSupportService.GEMINI_CHAT_MODEL_CHAIN.mapIndexed { index, modelName ->
-            val level = if (index == XaiSupportService.GEMINI_CHAT_MODEL_CHAIN.lastIndex) {
-                ThinkingLevel.MINIMAL
-            } else {
-                ThinkingLevel.LOW
-            }
-            createGeneralModel(modelName = modelName, level = level)
-        }
-    }
-
-    private val smartRepliesSchema = Schema.obj(
-        properties = mapOf(
-            "replies" to Schema.array(
-                items = Schema.string(description = "A concise natural chat reply under 8 words"),
-                description = "Exactly 3 distinct natural reply options matching the conversation language and tone"
-            )
-        )
-    )
-
-    private fun smartRepliesConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = smartRepliesSchema
-        maxOutputTokens = 1024
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val firebaseRepliesChain: List<GenerativeModel> by lazy {
-        XaiSupportService.GEMINI_CHAT_MODEL_CHAIN.mapIndexed { index, modelName ->
-            val level = if (index == XaiSupportService.GEMINI_CHAT_MODEL_CHAIN.lastIndex) {
-                ThinkingLevel.MINIMAL
-            } else {
-                ThinkingLevel.LOW
-            }
-            Firebase.ai.generativeModel(
-                modelName = modelName,
-                generationConfig = smartRepliesConfig(level)
-            )
-        }
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message ||
-                XaiSupportService.isKeyRejectedHttpError(400, message) ||
-                NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
-            ) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        val rawLower = e.message.orEmpty().lowercase()
-        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(rawLower) ||
-            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in rawLower }
     }
 
     private suspend fun callGeminiRestWithKeyFallback(
@@ -242,31 +139,6 @@ class XfloxAiToolsService {
         }.trim()
     }.getOrDefault("")
 
-    private suspend fun <T> runWithFallback(
-        models: List<GenerativeModel> = firebaseGeneralChain,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        var lastError: Exception? = null
-        for ((index, model) in models.withIndex()) {
-            val timeoutMs = if (index == models.lastIndex) FINAL_MODEL_TIMEOUT_MS else MODEL_STEP_TIMEOUT_MS
-            try {
-                return withTimeout(timeoutMs) { block(model) }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "AI Tools model #${index + 1} timed out; failing over", e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e) || index == models.lastIndex) {
-                    throw e
-                }
-                lastError = e
-                Log.w(TAG, "AI Tools model #${index + 1} failed transiently; failing over", e)
-            }
-        }
-        throw lastError ?: IllegalStateException("All AI Tools fallback models failed.")
-    }
 
     suspend fun generateCaptionAndHashtags(
         context: Context,
@@ -282,48 +154,25 @@ class XfloxAiToolsService {
             "Write a short, catchy social media caption (1-2 lines max) plus 4 to 5 trending hashtags for a $destinationLabel video clip (visual filter style: $filterName). Return ONLY the caption and hashtags, no quotes or markdown."
         }
 
-        val generated = try {
-            if (AppConfig.isGeminiConfigured()) {
-                val restParts = JSONArray().apply {
-                    if (bitmap != null) {
-                        val baos = ByteArrayOutputStream()
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-                        put(
-                            JSONObject().put(
-                                "inlineData",
-                                JSONObject()
-                                    .put("mimeType", "image/jpeg")
-                                    .put("data", Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
-                            )
+        val generated = if (AppConfig.isGeminiConfigured()) {
+            val restParts = JSONArray().apply {
+                if (bitmap != null) {
+                    val baos = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                    put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", "image/jpeg")
+                                .put("data", Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
                         )
-                    }
-                    put(JSONObject().put("text", promptText))
+                    )
                 }
-                callGeminiRestWithKeyFallback(restParts)
-            } else {
-                ""
+                put(JSONObject().put("text", promptText))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            ""
-        }.ifBlank {
-            runWithFallback { model ->
-                val requestContent = content {
-                    if (bitmap != null) {
-                        image(bitmap)
-                    }
-                    text(promptText)
-                }
-                val buffer = StringBuilder()
-                model.generateContentStream(requestContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                    }
-                }
-                buffer.toString().trim()
-            }
+            callGeminiRestWithKeyFallback(restParts)
+        } else {
+            throw IllegalStateException("GEMINI_API_KEY is not configured.")
         }
         bitmap?.recycle()
 
@@ -358,29 +207,12 @@ class XfloxAiToolsService {
             }
             val prompt = "$targetHint Return ONLY the translated text without quotes or commentary.\n\nMessage:\n$clean"
 
-            val translated = try {
-                if (AppConfig.isGeminiConfigured()) {
-                    callGeminiRestWithKeyFallback(
-                        JSONArray().put(JSONObject().put("text", prompt))
-                    )
-                } else {
-                    ""
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }.ifBlank {
-                runWithFallback { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                        }
-                    }
-                    buffer.toString().trim()
-                }
+            val translated = if (AppConfig.isGeminiConfigured()) {
+                callGeminiRestWithKeyFallback(
+                    JSONArray().put(JSONObject().put("text", prompt))
+                )
+            } else {
+                throw IllegalStateException("GEMINI_API_KEY is not configured.")
             }
             if (translated.isBlank()) {
                 Result.failure(IllegalStateException("Translation returned empty output."))
@@ -404,47 +236,26 @@ class XfloxAiToolsService {
         }
         return try {
             val (bytes, mimeType) = downloadAudioBytes(audioUrl)
-            val transcript = try {
-                if (AppConfig.isGeminiConfigured()) {
-                    val restParts = JSONArray().apply {
-                        put(
-                            JSONObject().put(
-                                "inlineData",
-                                JSONObject()
-                                    .put("mimeType", mimeType)
-                                    .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                            )
+            val transcript = if (AppConfig.isGeminiConfigured()) {
+                val restParts = JSONArray().apply {
+                    put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", mimeType)
+                                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
                         )
-                        put(
-                            JSONObject().put(
-                                "text",
-                                "Transcribe the spoken audio accurately in its original language (Hindi, Hinglish, or English). Return ONLY the transcript text."
-                            )
+                    )
+                    put(
+                        JSONObject().put(
+                            "text",
+                            "Transcribe the spoken audio accurately in its original language (Hindi, Hinglish, or English). Return ONLY the transcript text."
                         )
-                    }
-                    callGeminiRestWithKeyFallback(restParts)
-                } else {
-                    ""
+                    )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }.ifBlank {
-                val promptContent = content {
-                    inlineData(bytes, mimeType)
-                    text("Transcribe the spoken audio accurately in its original language (Hindi, Hinglish, or English). Return ONLY the transcript text.")
-                }
-                runWithFallback { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(promptContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                        }
-                    }
-                    buffer.toString().trim()
-                }
+                callGeminiRestWithKeyFallback(restParts)
+            } else {
+                throw IllegalStateException("GEMINI_API_KEY is not configured.")
             }
             if (transcript.isBlank()) {
                 Result.failure(IllegalStateException("Could not detect clear speech in this voice note."))
@@ -476,27 +287,13 @@ class XfloxAiToolsService {
             }
             val prompt = "Based on this real chat conversation, return a JSON object {\"replies\": [\"...\", \"...\", \"...\"]} with 3 short, natural reply suggestions I can send next (match the user's language: Hindi, Hinglish, or English). Keep each reply under 7 words.\n\n$transcript"
 
-            val jsonText = try {
-                if (AppConfig.isGeminiConfigured()) {
-                    callGeminiRestWithKeyFallback(
-                        parts = JSONArray().put(JSONObject().put("text", prompt)),
-                        responseMimeType = "application/json"
-                    )
-                } else {
-                    ""
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }.ifBlank {
-                runWithFallback(models = firebaseRepliesChain) { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        buffer.append(chunk.text.orEmpty())
-                    }
-                    buffer.toString()
-                }
+            val jsonText = if (AppConfig.isGeminiConfigured()) {
+                callGeminiRestWithKeyFallback(
+                    parts = JSONArray().put(JSONObject().put("text", prompt)),
+                    responseMimeType = "application/json"
+                )
+            } else {
+                throw IllegalStateException("GEMINI_API_KEY is not configured.")
             }
             if (jsonText.isBlank()) {
                 return Result.failure(IllegalStateException("Smart reply model returned empty output."))

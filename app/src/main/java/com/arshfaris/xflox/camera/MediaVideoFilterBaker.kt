@@ -63,12 +63,15 @@ object MediaVideoFilterBaker {
         arFilter: ArFaceFilter,
         faceArEngine: FaceArEngine,
         fallbackFaces: List<TrackedFaceState> = emptyList(),
-        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments()
+        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments(),
+        diamondShader: DiamondFilterShader? = null,
+        fairGlowAmount: Float = 0f
     ): Uri = withContext(Dispatchers.Default) {
         val alphaScale = intensity.coerceIn(0f, 1f)
-        val hasPresetColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasDiamond = diamondShader != null && (diamondShader != DiamondFilterShader.NORMAL || fairGlowAmount > 0.02f)
+        val hasPresetColor = !hasDiamond && preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
         val hasSnapseed = !snapseedAdjustments.isDefault
-        val hasColor = hasPresetColor || snapseedAdjustments.hasColorMatrixAdjustments
+        val hasColor = hasPresetColor || hasDiamond || snapseedAdjustments.hasColorMatrixAdjustments
         val hasAr = arFilter != ArFaceFilter.NONE
         if (!hasColor && !hasSnapseed && !hasAr) return@withContext sourceUri
 
@@ -103,12 +106,30 @@ object MediaVideoFilterBaker {
             }
         }
 
+        // 2b. Apply YCbCr skin-tone-aware brightening + bilateral smoothing when Diamond shader is active
+        if (hasDiamond && diamondShader != null) {
+            val skinProcessed = SkinToneShaderMath.applySkinGlowAndFilterToBitmap(
+                source = working,
+                shader = diamondShader,
+                fairGlowAmount = fairGlowAmount,
+                intensity = alphaScale
+            )
+            if (skinProcessed !== working) {
+                working.recycle()
+                working = skinProcessed
+            }
+        }
+
         val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            if (hasColor) {
+            if (!hasDiamond && (hasPresetColor || snapseedAdjustments.hasColorMatrixAdjustments)) {
                 colorFilter = ColorMatrixColorFilter(
                     snapseedAdjustments.combineWithPreset(preset, alphaScale)
+                )
+            } else if (hasDiamond && snapseedAdjustments.hasColorMatrixAdjustments) {
+                colorFilter = ColorMatrixColorFilter(
+                    snapseedAdjustments.combineWithPreset(CameraFilterPreset.ORIGINAL, 1f)
                 )
             }
         }
@@ -213,11 +234,14 @@ object MediaVideoFilterBaker {
         arFilter: ArFaceFilter,
         faceArEngine: FaceArEngine,
         fallbackFaces: List<TrackedFaceState> = emptyList(),
-        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments()
+        snapseedAdjustments: SnapseedAdjustments = SnapseedAdjustments(),
+        diamondShader: DiamondFilterShader? = null,
+        fairGlowAmount: Float = 0f
     ): Pair<Uri, Boolean> {
         val alphaScale = intensity.coerceIn(0f, 1f)
-        val hasPresetColor = preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
-        val hasColor = hasPresetColor || snapseedAdjustments.hasColorMatrixAdjustments
+        val hasDiamond = diamondShader != null && (diamondShader != DiamondFilterShader.NORMAL || fairGlowAmount > 0.02f)
+        val hasPresetColor = !hasDiamond && preset != CameraFilterPreset.ORIGINAL && alphaScale > 0.01f
+        val hasColor = hasPresetColor || hasDiamond || snapseedAdjustments.hasColorMatrixAdjustments
         val hasSnapseedVignette = abs(snapseedAdjustments.vignette) >= 0.02f
         val hasAr = arFilter != ArFaceFilter.NONE
         if (!hasColor && !hasSnapseedVignette && !hasAr) return sourceUri to false
@@ -236,7 +260,19 @@ object MediaVideoFilterBaker {
         val faceTrack = timelineData.snapshots
 
         val effects = buildList<Effect> {
-            if (hasColor) {
+            if (hasDiamond && diamondShader != null) {
+                add(
+                    SkinGlowGlEffect(
+                        shader = diamondShader,
+                        fairGlowAmount = fairGlowAmount,
+                        intensity = alphaScale
+                    )
+                )
+                if (snapseedAdjustments.hasColorMatrixAdjustments) {
+                    val tuneMatrix = snapseedAdjustments.toOpenGl4x4Matrix(CameraFilterPreset.ORIGINAL, 1f)
+                    add(RgbMatrix { _, _ -> tuneMatrix })
+                }
+            } else if (hasColor) {
                 val glMatrix = snapseedAdjustments.toOpenGl4x4Matrix(preset, alphaScale)
                 add(RgbMatrix { _, _ -> glMatrix })
             }

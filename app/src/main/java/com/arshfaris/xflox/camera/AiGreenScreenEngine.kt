@@ -67,6 +67,9 @@ class AiGreenScreenEngine(
     private var currentMode: GreenScreenMode = GreenScreenMode.OFF
 
     @Volatile
+    private var fairGlowStrength: Float = 0f
+
+    @Volatile
     private var customBgBitmap: Bitmap? = null
 
     @Volatile
@@ -97,6 +100,10 @@ class AiGreenScreenEngine(
         if (mode == GreenScreenMode.OFF) {
             lastComposited = null
         }
+    }
+
+    fun setFairGlowStrength(strength: Float) {
+        fairGlowStrength = strength.coerceIn(0f, 1f)
     }
 
     fun setCustomBackground(bitmap: Bitmap?) {
@@ -290,6 +297,7 @@ class AiGreenScreenEngine(
         val scaleX = maskWidth.toFloat() / w.toFloat()
         val scaleY = maskHeight.toFloat() / h.toFloat()
 
+        val glow = fairGlowStrength
         for (y in 0 until h) {
             val my = (y * scaleY).toInt().coerceIn(0, maskHeight - 1)
             val maskRow = my * maskWidth
@@ -298,7 +306,12 @@ class AiGreenScreenEngine(
                 val mx = (x * scaleX).toInt().coerceIn(0, maskWidth - 1)
                 val confidence = maskFloats.get(maskRow + mx)
                 val idx = rowOffset + x
-                outPixels[idx] = blendForegroundBackground(fgPixels[idx], activeBg[idx], confidence)
+                val fgPixel = if (glow > 0.03f && confidence > 0.42f) {
+                    SkinToneShaderMath.applySkinLiftPixel(fgPixels[idx], glow)
+                } else {
+                    fgPixels[idx]
+                }
+                outPixels[idx] = blendForegroundBackground(fgPixel, activeBg[idx], confidence)
             }
         }
 
@@ -381,49 +394,106 @@ class AiGreenScreenEngine(
         }
 
         /**
-         * Lightweight fast downsampled box blur for smooth real-time portrait background bokeh.
+         * Smooth 2-pass separable box blur with bilinear upsampling for creamy DSLR portrait bokeh.
          */
-        private fun fastBoxBlur(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
-            val step = 4
+        fun fastBoxBlur(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+            if (w <= 0 || h <= 0) return
+            val step = if (maxOf(w, h) >= 480) 4 else 3
             val smallW = (w / step).coerceAtLeast(1)
             val smallH = (h / step).coerceAtLeast(1)
             val small = IntArray(smallW * smallH)
             for (sy in 0 until smallH) {
-                val y = (sy * step).coerceAtMost(h - 1)
+                val y0 = (sy * step).coerceAtMost(h - 1)
+                val y1 = (y0 + step / 2).coerceAtMost(h - 1)
                 for (sx in 0 until smallW) {
-                    val x = (sx * step).coerceAtMost(w - 1)
-                    small[sy * smallW + sx] = src[y * w + x]
+                    val x0 = (sx * step).coerceAtMost(w - 1)
+                    val x1 = (x0 + step / 2).coerceAtMost(w - 1)
+                    val c00 = src[y0 * w + x0]
+                    val c10 = src[y0 * w + x1]
+                    val c01 = src[y1 * w + x0]
+                    val c11 = src[y1 * w + x1]
+                    val r = (((c00 ushr 16) and 0xFF) + ((c10 ushr 16) and 0xFF) + ((c01 ushr 16) and 0xFF) + ((c11 ushr 16) and 0xFF)) ushr 2
+                    val g = (((c00 ushr 8) and 0xFF) + ((c10 ushr 8) and 0xFF) + ((c01 ushr 8) and 0xFF) + ((c11 ushr 8) and 0xFF)) ushr 2
+                    val b = ((c00 and 0xFF) + (c10 and 0xFF) + (c01 and 0xFF) + (c11 and 0xFF)) ushr 2
+                    small[sy * smallW + sx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
-            val rBlur = (radius / 2).coerceIn(1, 4)
+
+            val rBlur = (radius / 2).coerceIn(1, 5)
+            val horiz = IntArray(smallW * smallH)
             val blurredSmall = IntArray(smallW * smallH)
+
+            // Pass 1: Horizontal separable blur
             for (y in 0 until smallH) {
+                val row = y * smallW
                 for (x in 0 until smallW) {
                     var sr = 0; var sg = 0; var sb = 0; var cnt = 0
-                    val y0 = (y - rBlur).coerceAtLeast(0)
-                    val y1 = (y + rBlur).coerceAtMost(smallH - 1)
                     val x0 = (x - rBlur).coerceAtLeast(0)
                     val x1 = (x + rBlur).coerceAtMost(smallW - 1)
-                    for (yy in y0..y1) {
-                        val row = yy * smallW
-                        for (xx in x0..x1) {
-                            val c = small[row + xx]
-                            sr += Color.red(c)
-                            sg += Color.green(c)
-                            sb += Color.blue(c)
-                            cnt++
-                        }
+                    for (xx in x0..x1) {
+                        val c = small[row + xx]
+                        sr += (c ushr 16) and 0xFF
+                        sg += (c ushr 8) and 0xFF
+                        sb += c and 0xFF
+                        cnt++
                     }
-                    blurredSmall[y * smallW + x] = Color.rgb(sr / cnt, sg / cnt, sb / cnt)
+                    horiz[row + x] = (0xFF shl 24) or ((sr / cnt) shl 16) or ((sg / cnt) shl 8) or (sb / cnt)
                 }
             }
+
+            // Pass 2: Vertical separable blur
+            for (y in 0 until smallH) {
+                val y0 = (y - rBlur).coerceAtLeast(0)
+                val y1 = (y + rBlur).coerceAtMost(smallH - 1)
+                for (x in 0 until smallW) {
+                    var sr = 0; var sg = 0; var sb = 0; var cnt = 0
+                    for (yy in y0..y1) {
+                        val c = horiz[yy * smallW + x]
+                        sr += (c ushr 16) and 0xFF
+                        sg += (c ushr 8) and 0xFF
+                        sb += c and 0xFF
+                        cnt++
+                    }
+                    blurredSmall[y * smallW + x] = (0xFF shl 24) or ((sr / cnt) shl 16) or ((sg / cnt) shl 8) or (sb / cnt)
+                }
+            }
+
+            // Smooth bilinear upsampling eliminates blocky pixelation in bokeh highlights
+            val scaleX = (smallW - 1).coerceAtLeast(0).toFloat() / (w - 1).coerceAtLeast(1)
+            val scaleY = (smallH - 1).coerceAtLeast(0).toFloat() / (h - 1).coerceAtLeast(1)
             for (y in 0 until h) {
-                val sy = (y / step).coerceAtMost(smallH - 1)
-                val sRow = sy * smallW
+                val fy = y * scaleY
+                val y0 = fy.toInt().coerceIn(0, smallH - 1)
+                val y1 = (y0 + 1).coerceAtMost(smallH - 1)
+                val ty = fy - y0
+                val ity = 1f - ty
                 val dRow = y * w
+                val r0 = y0 * smallW
+                val r1 = y1 * smallW
                 for (x in 0 until w) {
-                    val sx = (x / step).coerceAtMost(smallW - 1)
-                    dst[dRow + x] = blurredSmall[sRow + sx]
+                    val fx = x * scaleX
+                    val x0 = fx.toInt().coerceIn(0, smallW - 1)
+                    val x1 = (x0 + 1).coerceAtMost(smallW - 1)
+                    val tx = fx - x0
+                    val itx = 1f - tx
+
+                    val c00 = blurredSmall[r0 + x0]
+                    val c10 = blurredSmall[r0 + x1]
+                    val c01 = blurredSmall[r1 + x0]
+                    val c11 = blurredSmall[r1 + x1]
+
+                    val w00 = itx * ity
+                    val w10 = tx * ity
+                    val w01 = itx * ty
+                    val w11 = tx * ty
+
+                    val r = (((c00 ushr 16) and 0xFF) * w00 + ((c10 ushr 16) and 0xFF) * w10 +
+                        ((c01 ushr 16) and 0xFF) * w01 + ((c11 ushr 16) and 0xFF) * w11).toInt().coerceIn(0, 255)
+                    val g = (((c00 ushr 8) and 0xFF) * w00 + ((c10 ushr 8) and 0xFF) * w10 +
+                        ((c01 ushr 8) and 0xFF) * w01 + ((c11 ushr 8) and 0xFF) * w11).toInt().coerceIn(0, 255)
+                    val b = ((c00 and 0xFF) * w00 + (c10 and 0xFF) * w10 +
+                        (c01 and 0xFF) * w01 + (c11 and 0xFF) * w11).toInt().coerceIn(0, 255)
+                    dst[dRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
         }

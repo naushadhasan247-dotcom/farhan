@@ -47,7 +47,7 @@ data class CustomSocketMessageEvent(
 )
 
 data class CustomOtpSocketEvent(
-    val fullPhone: String,
+    val email: String,
     val otpCode: String
 )
 
@@ -113,7 +113,7 @@ class CustomSocketIoClient(
     private var stopped = false
     private var retryDelayMs = 2_000L
     @Volatile
-    private var pendingOtpPhone: String = ""
+    private var pendingOtpEmail: String = ""
 
     fun start(userId: String = "") {
         if (!AppConfig.isCustomServerConfigured()) return
@@ -121,10 +121,10 @@ class CustomSocketIoClient(
         connectInternal(userId)
     }
 
-    fun subscribeOtp(fullPhone: String) {
-        val clean = fullPhone.trim()
+    fun subscribeEmailOtp(email: String) {
+        val clean = email.trim().lowercase()
         if (clean.isBlank() || !AppConfig.isCustomServerConfigured()) return
-        pendingOtpPhone = clean
+        pendingOtpEmail = clean
         val activeWs = webSocket
         if (_isConnected.value && activeWs != null) {
             emitOtpSubscription(activeWs, clean)
@@ -134,15 +134,11 @@ class CustomSocketIoClient(
         }
     }
 
-    private fun emitOtpSubscription(ws: WebSocket, identifier: String) {
+    private fun emitOtpSubscription(ws: WebSocket, email: String) {
         runCatching {
             val payloadObj = JSONObject()
-                .put("identifier", identifier)
-                .put("full_phone", identifier)
-                .put("phone", identifier)
-            if (identifier.contains("@")) {
-                payloadObj.put("email", identifier.lowercase())
-            }
+                .put("identifier", email)
+                .put("email", email)
             val joinPayload = JSONArray()
                 .put("join")
                 .put(payloadObj)
@@ -156,7 +152,7 @@ class CustomSocketIoClient(
 
     fun stop() {
         stopped = true
-        pendingOtpPhone = ""
+        pendingOtpEmail = ""
         reconnectJob?.cancel()
         reconnectJob = null
         webSocket?.close(1000, "Session closed")
@@ -224,18 +220,14 @@ class CustomSocketIoClient(
     private fun handleEngineIoFrame(ws: WebSocket, frame: String, userId: String) {
         when {
             frame.startsWith("0") -> {
-                // Engine.IO open -> connect Socket.IO default namespace "/" with JWT auth payload
                 val token = tokenProvider().trim()
-                val connectFrame = if (token.isNotBlank() || pendingOtpPhone.isNotBlank() || userId.isNotBlank()) {
+                val connectFrame = if (token.isNotBlank() || pendingOtpEmail.isNotBlank() || userId.isNotBlank()) {
                     val auth = JSONObject()
                     if (token.isNotBlank()) auth.put("token", token)
                     if (userId.isNotBlank()) auth.put("user_id", userId)
-                    if (pendingOtpPhone.isNotBlank()) {
-                        auth.put("full_phone", pendingOtpPhone)
-                        auth.put("identifier", pendingOtpPhone)
-                        if (pendingOtpPhone.contains("@")) {
-                            auth.put("email", pendingOtpPhone.lowercase())
-                        }
+                    if (pendingOtpEmail.isNotBlank()) {
+                        auth.put("identifier", pendingOtpEmail)
+                        auth.put("email", pendingOtpEmail)
                     }
                     "40$auth"
                 } else {
@@ -244,7 +236,6 @@ class CustomSocketIoClient(
                 ws.send(connectFrame)
             }
             frame == "2" -> {
-                // Engine.IO ping -> respond with pong
                 ws.send("3")
             }
             frame.startsWith("40") -> {
@@ -257,9 +248,9 @@ class CustomSocketIoClient(
                         ws.send("42$joinPayload")
                     }
                 }
-                val otpPhone = pendingOtpPhone
-                if (otpPhone.isNotBlank()) {
-                    emitOtpSubscription(ws, otpPhone)
+                val otpEmail = pendingOtpEmail
+                if (otpEmail.isNotBlank()) {
+                    emitOtpSubscription(ws, otpEmail)
                 }
             }
             frame.startsWith("42") -> {
@@ -277,11 +268,10 @@ class CustomSocketIoClient(
             val data = arr.optJSONObject(1) ?: return
             when (eventName) {
                 "otp_received" -> {
-                    val identifier = data.optString("email")
+                    val email = data.optString("email")
                         .ifBlank { data.optString("identifier") }
-                        .ifBlank { data.optString("full_phone") }
-                        .ifBlank { data.optString("phone") }
                         .trim()
+                        .lowercase()
                     val code = data.optString("otp_code")
                         .ifBlank { data.optString("otp") }
                         .ifBlank { data.optString("code") }
@@ -289,7 +279,7 @@ class CustomSocketIoClient(
                     if (code.length == 6) {
                         _otpEvents.tryEmit(
                             CustomOtpSocketEvent(
-                                fullPhone = identifier,
+                                email = email,
                                 otpCode = code
                             )
                         )

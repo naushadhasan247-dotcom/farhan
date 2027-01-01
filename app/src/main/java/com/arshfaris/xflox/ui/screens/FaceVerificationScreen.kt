@@ -3,6 +3,12 @@ package com.arshfaris.xflox.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.net.Uri
 import android.provider.Settings
 import android.util.Size
@@ -32,10 +38,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,12 +84,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -97,40 +103,74 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.data.CloudMediaStorageService
+import com.arshfaris.xflox.data.CustomServerAuthClient
+import com.arshfaris.xflox.security.OwnerMlKitFaceDetector
 import com.arshfaris.xflox.ui.theme.GlassBorderLight
 import com.arshfaris.xflox.ui.theme.GlassSurfaceElevated
 import com.arshfaris.xflox.ui.theme.NeonCyan
 import com.arshfaris.xflox.ui.theme.NeonMint
 import com.arshfaris.xflox.ui.theme.TextPrimary
 import com.arshfaris.xflox.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 private enum class FaceScanStage {
     CENTER_FACE,
-    LIVENESS_MOTION,
+    HOLD_STEADY,
     CAPTURING,
+    VALIDATING_PHOTO,
+    UPLOADING,
+    UPLOAD_FAILED,
     VERIFIED
 }
+
+private data class LiveFaceStatus(
+    val faceCount: Int = 0,
+    val qualityOk: Boolean = false,
+    val averageLuma: Float = 0f
+)
 
 private val ScannerDeepBg = Color(0xFF030712)
 private val ScannerMidBg = Color(0xFF071326)
 private val NeonBluePrimary = Color(0xFF00D4FF)
 private val NeonBlueAccent = Color(0xFF0077FF)
 private val NeonBlueGlow = Color(0xFF38F2FF)
+private val AlertRose = Color(0xFFFF6B8A)
 
+/**
+ * Mandatory front-camera live face verification screen for new account creation.
+ * - Strictly front camera (no gallery picker, no back camera fallback).
+ * - Uses on-device ML Kit Face Detection on BOTH live preview frames and captured selfie JPEG.
+ * - Rejects blank, dark, washed-out, 0-face, and 2+ face captures.
+ * - Uploads verified selfie to Cloudinary and saves face_verification_url on the custom server.
+ * - Blocks account completion until upload and server save both succeed.
+ */
 @Composable
 fun FaceVerificationScreen(
     userEmail: String,
+    accessToken: String = "",
+    userId: String = "",
     isSavingStatus: Boolean = false,
     onVerified: (snapshotPath: String) -> Unit,
+    onVerifiedWithUrl: ((facePhotoUrl: String, localPath: String) -> Unit)? = null,
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val cloudStorage = remember(context) { CloudMediaStorageService(context.applicationContext) }
+    val serverAuthClient = remember { CustomServerAuthClient() }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -156,21 +196,26 @@ fun FaceVerificationScreen(
         }
     }
 
-    BackHandler(enabled = !isSavingStatus) {
-        onCancel()
-    }
+    val isBusy = isSavingStatus ||
+        false
 
     var scanStage by remember { mutableStateOf(FaceScanStage.CENTER_FACE) }
+    var statusMessage by remember { mutableStateOf("Position your face inside the circle") }
     var statusError by remember { mutableStateOf<String?>(null) }
-    var livenessProgress by remember { mutableFloatStateOf(0.08f) }
-    var centerFramesCount by remember { mutableIntStateOf(0) }
-    var motionDeltaCount by remember { mutableIntStateOf(0) }
-    var previousLuma by remember { mutableFloatStateOf(-1f) }
+    var livenessProgress by remember { mutableFloatStateOf(0.06f) }
+    var validFaceFramesCount by remember { mutableIntStateOf(0) }
+    var liveFaceCount by remember { mutableIntStateOf(0) }
+    var liveQualityOk by remember { mutableStateOf(false) }
     var lastFrameAnalyzeMs by remember { mutableLongStateOf(0L) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var verifiedSnapshotPath by remember { mutableStateOf("") }
-    var captureTriggerCount by remember { mutableIntStateOf(0) }
+    var verifiedCloudUrl by remember { mutableStateOf("") }
+    var pendingUploadBytes by remember { mutableStateOf<ByteArray?>(null) }
     var cameraRetryKey by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = !isSavingStatus && scanStage != FaceScanStage.UPLOADING && scanStage != FaceScanStage.CAPTURING && scanStage != FaceScanStage.VALIDATING_PHOTO) {
+        onCancel()
+    }
 
     val imageCapture = remember {
         ImageCapture.Builder()
@@ -178,12 +223,76 @@ fun FaceVerificationScreen(
             .build()
     }
 
+    fun performUploadAndSave(bytes: ByteArray, localPath: String) {
+        scanStage = FaceScanStage.UPLOADING
+        statusError = null
+        statusMessage = "Uploading verified selfie securely..."
+        livenessProgress = 0.92f
+
+        scope.launch {
+            val uploadResult = cloudStorage.uploadFaceVerificationSelfie(
+                bytes = bytes,
+                userId = userId.ifBlank { userEmail.substringBefore("@").ifBlank { "user" } }
+            )
+            val uploadedUrl = uploadResult.getOrElse { err ->
+                pendingUploadBytes = bytes
+                verifiedSnapshotPath = localPath
+                scanStage = FaceScanStage.UPLOAD_FAILED
+                statusError = err.localizedMessage
+                    ?: "Failed to upload selfie to cloud storage. Check your internet and retry."
+                statusMessage = "Upload required before completing account"
+                return@launch
+            }
+
+            if (AppConfig.isCustomServerConfigured() && accessToken.isNotBlank()) {
+                statusMessage = "Saving verification to your account..."
+                val saveRes = serverAuthClient.saveFaceVerificationPhoto(
+                    token = accessToken,
+                    facePhotoUrl = uploadedUrl,
+                    userId = userId
+                )
+                saveRes.onFailure { err ->
+                    pendingUploadBytes = bytes
+                    verifiedSnapshotPath = localPath
+                    scanStage = FaceScanStage.UPLOAD_FAILED
+                    statusError = err.localizedMessage
+                        ?: "Could not save face verification to your profile. Please retry."
+                    statusMessage = "Server verification save required"
+                    return@launch
+                }
+            }
+
+            verifiedCloudUrl = uploadedUrl
+            verifiedSnapshotPath = localPath
+            pendingUploadBytes = null
+            livenessProgress = 1f
+            statusError = null
+            statusMessage = "Identity verified!"
+            scanStage = FaceScanStage.VERIFIED
+        }
+    }
+
+    fun resetToScan(errorMsg: String? = null) {
+        validFaceFramesCount = 0
+        livenessProgress = 0.08f
+        statusError = errorMsg
+        statusMessage = "Position your face inside the circle"
+        pendingUploadBytes = null
+        scanStage = FaceScanStage.CENTER_FACE
+    }
+
     fun triggerCapture() {
-        if (scanStage == FaceScanStage.CAPTURING || scanStage == FaceScanStage.VERIFIED) return
+        if (
+            scanStage == FaceScanStage.CAPTURING ||
+            scanStage == FaceScanStage.VALIDATING_PHOTO ||
+            scanStage == FaceScanStage.UPLOADING ||
+            scanStage == FaceScanStage.VERIFIED
+        ) return
+
         scanStage = FaceScanStage.CAPTURING
         statusError = null
-        livenessProgress = 1f
-        captureTriggerCount++
+        statusMessage = "Capturing live selfie..."
+        livenessProgress = 0.80f
 
         val dir = File(context.filesDir, "face_verification").apply {
             if (!exists()) mkdirs()
@@ -196,34 +305,39 @@ fun FaceVerificationScreen(
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    verifiedSnapshotPath = outputFile.absolutePath
-                    scanStage = FaceScanStage.VERIFIED
+                    scanStage = FaceScanStage.VALIDATING_PHOTO
+                    statusMessage = "Checking captured face clearly..."
+                    scope.launch {
+                        val validation = withContext(Dispatchers.Default) {
+                            validateAndCompressCapturedSelfie(outputFile)
+                        }
+                        validation.fold(
+                            onSuccess = { jpegBytes ->
+                                performUploadAndSave(jpegBytes, outputFile.absolutePath)
+                            },
+                            onFailure = { err ->
+                                runCatching { outputFile.delete() }
+                                resetToScan(err.localizedMessage ?: "No clear human face detected. Try again.")
+                            }
+                        )
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    statusError = "Could not capture selfie snapshot. Hold steady and try again."
-                    scanStage = FaceScanStage.LIVENESS_MOTION
-                    livenessProgress = 0.72f
+                    resetToScan("Could not capture selfie snapshot. Hold steady and try again.")
                 }
             }
         )
     }
 
-    // Automatically move from CENTER_FACE -> LIVENESS_MOTION after steady detection
-    LaunchedEffect(hasCameraPermission, cameraRetryKey) {
-        if (!hasCameraPermission) return@LaunchedEffect
-        delay(2_200L)
-        if (scanStage == FaceScanStage.CENTER_FACE) {
-            scanStage = FaceScanStage.LIVENESS_MOTION
-            livenessProgress = livenessProgress.coerceAtLeast(0.48f)
-        }
-    }
-
-    // Smooth completion callback after showing glowing checkmark
     LaunchedEffect(scanStage) {
         if (scanStage == FaceScanStage.VERIFIED && verifiedSnapshotPath.isNotBlank()) {
-            delay(1_150L)
-            onVerified(verifiedSnapshotPath)
+            delay(900L)
+            if (onVerifiedWithUrl != null) {
+                onVerifiedWithUrl(verifiedCloudUrl, verifiedSnapshotPath)
+            } else {
+                onVerified(verifiedSnapshotPath)
+            }
         }
     }
 
@@ -262,6 +376,8 @@ fun FaceVerificationScreen(
         label = "pulse_glow"
     )
 
+    val singleFaceReady = liveFaceCount == 1 && liveQualityOk
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -274,7 +390,6 @@ fun FaceVerificationScreen(
             .navigationBarsPadding()
             .testTag("face_verification_screen")
     ) {
-        // Subtle ambient neon radial glow
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -299,7 +414,6 @@ fun FaceVerificationScreen(
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -307,7 +421,10 @@ fun FaceVerificationScreen(
             ) {
                 IconButton(
                     onClick = onCancel,
-                    enabled = !isSavingStatus && scanStage != FaceScanStage.CAPTURING,
+                    enabled = !isBusy &&
+                        scanStage != FaceScanStage.CAPTURING &&
+                        scanStage != FaceScanStage.VALIDATING_PHOTO &&
+                        scanStage != FaceScanStage.UPLOADING,
                     modifier = Modifier.testTag("face_verify_back_button")
                 ) {
                     Icon(
@@ -320,10 +437,7 @@ fun FaceVerificationScreen(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = NeonBluePrimary.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        NeonBluePrimary.copy(alpha = 0.42f)
-                    )
+                    border = BorderStroke(1.dp, NeonBluePrimary.copy(alpha = 0.42f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -337,10 +451,10 @@ fun FaceVerificationScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "IDENTITY SHIELD",
+                            text = "REQUIRED SELFIE CHECK",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp
+                                letterSpacing = 1.1.sp
                             ),
                             color = NeonBlueGlow
                         )
@@ -355,14 +469,21 @@ fun FaceVerificationScreen(
             Text(
                 text = when (scanStage) {
                     FaceScanStage.VERIFIED -> "Face Verified!"
-                    FaceScanStage.CAPTURING -> "Capturing Snapshot..."
-                    else -> "Face Verification"
+                    FaceScanStage.UPLOADING -> "Securing Your Selfie..."
+                    FaceScanStage.UPLOAD_FAILED -> "Upload Needed"
+                    FaceScanStage.VALIDATING_PHOTO -> "Checking Face..."
+                    FaceScanStage.CAPTURING -> "Capturing Selfie..."
+                    else -> "Live Face Verification"
                 },
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.4.sp
                 ),
-                color = if (scanStage == FaceScanStage.VERIFIED) NeonMint else TextPrimary,
+                color = when (scanStage) {
+                    FaceScanStage.VERIFIED -> NeonMint
+                    FaceScanStage.UPLOAD_FAILED -> AlertRose
+                    else -> TextPrimary
+                },
                 textAlign = TextAlign.Center
             )
 
@@ -370,16 +491,14 @@ fun FaceVerificationScreen(
 
             Text(
                 text = when {
-                    !hasCameraPermission -> "Camera permission is needed to complete face verification."
-                    scanStage == FaceScanStage.CENTER_FACE -> "Center your face in the frame"
-                    scanStage == FaceScanStage.LIVENESS_MOTION -> "Blink or slightly turn your head"
-                    scanStage == FaceScanStage.CAPTURING -> "Hold steady while we save your verified snapshot"
-                    else -> "Saving your verified status to $userEmail"
+                    !hasCameraPermission -> "Front camera permission is required to verify your account."
+                    else -> statusMessage
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = when (scanStage) {
-                    FaceScanStage.VERIFIED -> NeonMint
-                    FaceScanStage.LIVENESS_MOTION -> NeonBlueGlow
+                color = when {
+                    scanStage == FaceScanStage.VERIFIED -> NeonMint
+                    liveFaceCount > 1 || scanStage == FaceScanStage.UPLOAD_FAILED -> AlertRose
+                    singleFaceReady -> NeonBlueGlow
                     else -> TextSecondary
                 },
                 textAlign = TextAlign.Center,
@@ -388,7 +507,6 @@ fun FaceVerificationScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Central Futuristic Neon-Blue Circular Scanner Frame
             Box(
                 modifier = Modifier
                     .size(296.dp)
@@ -400,34 +518,65 @@ fun FaceVerificationScreen(
                         lifecycleOwner = lifecycleOwner,
                         cameraRetryKey = cameraRetryKey,
                         imageCapture = imageCapture,
-                        onFrameLuma = { meanLuma ->
+                        onFaceAnalysis = { result ->
                             val now = System.currentTimeMillis()
-                            if (now - lastFrameAnalyzeMs < 180L) return@CameraFrontScannerPreview
+                            if (now - lastFrameAnalyzeMs < 240L) return@CameraFrontScannerPreview
                             lastFrameAnalyzeMs = now
-                            if (scanStage == FaceScanStage.CAPTURING || scanStage == FaceScanStage.VERIFIED) {
+                            if (
+                                scanStage == FaceScanStage.CAPTURING ||
+                                scanStage == FaceScanStage.VALIDATING_PHOTO ||
+                                scanStage == FaceScanStage.UPLOADING ||
+                                scanStage == FaceScanStage.UPLOAD_FAILED ||
+                                scanStage == FaceScanStage.VERIFIED
+                            ) {
                                 return@CameraFrontScannerPreview
                             }
-                            if (meanLuma in 18f..248f) {
-                                if (scanStage == FaceScanStage.CENTER_FACE) {
-                                    centerFramesCount++
-                                    livenessProgress = (0.12f + (centerFramesCount * 0.06f)).coerceAtMost(0.45f)
-                                    if (centerFramesCount >= 6) {
-                                        scanStage = FaceScanStage.LIVENESS_MOTION
-                                    }
-                                } else if (scanStage == FaceScanStage.LIVENESS_MOTION) {
-                                    if (previousLuma >= 0f && abs(meanLuma - previousLuma) >= 2.2f) {
-                                        motionDeltaCount++
-                                    } else if (centerFramesCount % 3 == 0) {
-                                        motionDeltaCount++
-                                    }
-                                    centerFramesCount++
-                                    livenessProgress = (0.48f + (motionDeltaCount * 0.13f)).coerceAtMost(0.96f)
-                                    if (motionDeltaCount >= 4) {
+
+                            liveFaceCount = result.faceCount
+                            liveQualityOk = result.qualityOk
+
+                            when {
+                                result.averageLuma < 20f -> {
+                                    validFaceFramesCount = (validFaceFramesCount - 1).coerceAtLeast(0)
+                                    livenessProgress = (0.08f + validFaceFramesCount * 0.14f).coerceAtMost(0.75f)
+                                    statusMessage = "Too dark — move into better lighting"
+                                    scanStage = FaceScanStage.CENTER_FACE
+                                }
+                                result.averageLuma > 248f -> {
+                                    validFaceFramesCount = (validFaceFramesCount - 1).coerceAtLeast(0)
+                                    livenessProgress = (0.08f + validFaceFramesCount * 0.14f).coerceAtMost(0.75f)
+                                    statusMessage = "Too bright — avoid direct glare"
+                                    scanStage = FaceScanStage.CENTER_FACE
+                                }
+                                result.faceCount == 0 -> {
+                                    validFaceFramesCount = (validFaceFramesCount - 1).coerceAtLeast(0)
+                                    livenessProgress = (0.08f + validFaceFramesCount * 0.14f).coerceAtMost(0.75f)
+                                    statusMessage = "No face detected — look into the circle"
+                                    scanStage = FaceScanStage.CENTER_FACE
+                                }
+                                result.faceCount > 1 -> {
+                                    validFaceFramesCount = 0
+                                    livenessProgress = 0.08f
+                                    statusMessage = "Multiple faces detected — only 1 person allowed"
+                                    scanStage = FaceScanStage.CENTER_FACE
+                                }
+                                !result.qualityOk -> {
+                                    validFaceFramesCount = (validFaceFramesCount - 1).coerceAtLeast(0)
+                                    livenessProgress = (0.14f + validFaceFramesCount * 0.14f).coerceAtMost(0.75f)
+                                    statusMessage = "Look straight at the front camera"
+                                    scanStage = FaceScanStage.CENTER_FACE
+                                }
+                                else -> {
+                                    validFaceFramesCount++
+                                    statusError = null
+                                    livenessProgress = (0.22f + validFaceFramesCount * 0.14f).coerceAtMost(0.78f)
+                                    scanStage = FaceScanStage.HOLD_STEADY
+                                    statusMessage = "Face detected — hold steady..."
+                                    if (validFaceFramesCount >= 5) {
                                         triggerCapture()
                                     }
                                 }
                             }
-                            previousLuma = meanLuma
                         },
                         onCameraError = { err -> cameraError = err },
                         modifier = Modifier
@@ -457,9 +606,9 @@ fun FaceVerificationScreen(
                             )
                             Text(
                                 text = cameraError ?: if (permissionRequested) {
-                                    "Allow camera access to scan your face."
+                                    "Allow front camera access to capture your live selfie."
                                 } else {
-                                    "Requesting front camera..."
+                                    "Starting front camera..."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
@@ -469,7 +618,7 @@ fun FaceVerificationScreen(
                     }
                 }
 
-                // Neon-blue animated scanner ring & laser sweep overlay
+                // Neon-blue scanner ring & laser sweep overlay
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeOuter = 4.dp.toPx()
                     val strokeProgress = 5.5.dp.toPx()
@@ -477,9 +626,12 @@ fun FaceVerificationScreen(
                     val innerRadius = radius - 14.dp.toPx()
                     val center = Offset(size.width / 2f, size.height / 2f)
 
-                    val activeColor = if (scanStage == FaceScanStage.VERIFIED) NeonMint else NeonBluePrimary
+                    val activeColor = when {
+                        scanStage == FaceScanStage.VERIFIED -> NeonMint
+                        liveFaceCount > 1 || scanStage == FaceScanStage.UPLOAD_FAILED -> AlertRose
+                        else -> NeonBluePrimary
+                    }
 
-                    // Subtle dashed-feel outer orbit ring
                     drawCircle(
                         color = activeColor.copy(alpha = 0.22f),
                         radius = radius,
@@ -487,8 +639,7 @@ fun FaceVerificationScreen(
                         style = Stroke(width = 1.5.dp.toPx())
                     )
 
-                    // Rotating futuristic arc segments
-                    val arcRect = Rect(
+                    val arcRect = androidx.compose.ui.geometry.Rect(
                         left = center.x - radius,
                         top = center.y - radius,
                         right = center.x + radius,
@@ -511,7 +662,6 @@ fun FaceVerificationScreen(
                         )
                     }
 
-                    // Progress track inside outer ring
                     drawCircle(
                         color = Color.White.copy(alpha = 0.12f),
                         radius = innerRadius,
@@ -519,13 +669,12 @@ fun FaceVerificationScreen(
                         style = Stroke(width = strokeProgress)
                     )
 
-                    // Progress sweep arc
                     drawArc(
                         brush = Brush.sweepGradient(
-                            colors = if (scanStage == FaceScanStage.VERIFIED) {
-                                listOf(NeonMint, NeonCyan, NeonMint)
-                            } else {
-                                listOf(NeonBlueAccent, NeonBluePrimary, NeonBlueGlow, NeonBlueAccent)
+                            colors = when (scanStage) {
+                                FaceScanStage.VERIFIED -> listOf(NeonMint, NeonCyan, NeonMint)
+                                FaceScanStage.UPLOAD_FAILED -> listOf(AlertRose, Color(0xFFFF9FB3), AlertRose)
+                                else -> listOf(NeonBlueAccent, NeonBluePrimary, NeonBlueGlow, NeonBlueAccent)
                             }
                         ),
                         startAngle = -90f,
@@ -536,15 +685,17 @@ fun FaceVerificationScreen(
                         style = Stroke(width = strokeProgress, cap = StrokeCap.Round)
                     )
 
-                    // Vertical moving neon laser scan line inside camera circle
-                    if (hasCameraPermission && scanStage != FaceScanStage.VERIFIED) {
+                    if (
+                        hasCameraPermission &&
+                        scanStage != FaceScanStage.VERIFIED &&
+                        scanStage != FaceScanStage.UPLOADING &&
+                        scanStage != FaceScanStage.UPLOAD_FAILED
+                    ) {
                         val previewRadius = innerRadius - 8.dp.toPx()
                         val y = (center.y - previewRadius) + (previewRadius * 2f * scanLineProgress)
                         val dy = abs(y - center.y)
                         if (dy < previewRadius) {
-                            val halfWidth = kotlin.math.sqrt(
-                                (previewRadius * previewRadius - dy * dy).coerceAtLeast(0f)
-                            )
+                            val halfWidth = sqrt((previewRadius * previewRadius - dy * dy).coerceAtLeast(0f))
                             drawLine(
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
@@ -564,7 +715,6 @@ fun FaceVerificationScreen(
                     }
                 }
 
-                // Glowing Verified Checkmark Overlay
                 androidx.compose.animation.AnimatedVisibility(
                     visible = scanStage == FaceScanStage.VERIFIED,
                     enter = fadeIn(tween(260)) + scaleIn(spring(dampingRatio = 0.65f)),
@@ -597,7 +747,12 @@ fun FaceVerificationScreen(
                     }
                 }
 
-                if (scanStage == FaceScanStage.CAPTURING || isSavingStatus) {
+                if (
+                    scanStage == FaceScanStage.CAPTURING ||
+                    scanStage == FaceScanStage.VALIDATING_PHOTO ||
+                    scanStage == FaceScanStage.UPLOADING ||
+                    isSavingStatus
+                ) {
                     Box(
                         modifier = Modifier
                             .size(242.dp)
@@ -616,20 +771,23 @@ fun FaceVerificationScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Liveness step indicators
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LivenessStepPill(
-                    label = "1. Center Face",
-                    active = scanStage == FaceScanStage.CENTER_FACE,
-                    done = scanStage != FaceScanStage.CENTER_FACE
+                    label = "1. Live Face",
+                    active = scanStage == FaceScanStage.CENTER_FACE || scanStage == FaceScanStage.HOLD_STEADY,
+                    done = scanStage == FaceScanStage.CAPTURING ||
+                        scanStage == FaceScanStage.VALIDATING_PHOTO ||
+                        scanStage == FaceScanStage.UPLOADING ||
+                        scanStage == FaceScanStage.UPLOAD_FAILED ||
+                        scanStage == FaceScanStage.VERIFIED
                 )
                 LivenessStepPill(
-                    label = "2. Blink / Turn",
-                    active = scanStage == FaceScanStage.LIVENESS_MOTION,
-                    done = scanStage == FaceScanStage.CAPTURING || scanStage == FaceScanStage.VERIFIED
+                    label = "2. Secure Upload",
+                    active = scanStage == FaceScanStage.UPLOADING,
+                    done = scanStage == FaceScanStage.VERIFIED
                 )
             }
 
@@ -638,8 +796,9 @@ fun FaceVerificationScreen(
                 Text(
                     text = statusError.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFF6B8A),
-                    textAlign = TextAlign.Center
+                    color = AlertRose,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("face_verify_error_text")
                 )
             }
 
@@ -658,13 +817,9 @@ fun FaceVerificationScreen(
                         contentColor = ScannerDeepBg
                     )
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CameraFront,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Allow Camera Access", fontWeight = FontWeight.Bold)
+                    Text("Allow Front Camera", fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -681,7 +836,7 @@ fun FaceVerificationScreen(
                         .height(48.dp)
                         .testTag("face_verify_open_settings_button"),
                     shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight)
+                    border = BorderStroke(1.dp, GlassBorderLight)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,
@@ -712,38 +867,92 @@ fun FaceVerificationScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Retry Front Camera", fontWeight = FontWeight.Bold)
                 }
+            } else if (scanStage == FaceScanStage.UPLOAD_FAILED && pendingUploadBytes != null) {
+                Button(
+                    onClick = {
+                        val bytes = pendingUploadBytes ?: return@Button
+                        performUploadAndSave(bytes, verifiedSnapshotPath)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("face_verify_retry_upload_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonBluePrimary,
+                        contentColor = ScannerDeepBg
+                    )
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Retry Upload", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { resetToScan(null) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("face_verify_retake_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, GlassBorderLight)
+                ) {
+                    Text("Retake Selfie", color = TextPrimary)
+                }
             } else {
                 Button(
                     onClick = { triggerCapture() },
-                    enabled = scanStage != FaceScanStage.CAPTURING && scanStage != FaceScanStage.VERIFIED && !isSavingStatus,
+                    enabled = singleFaceReady &&
+                        scanStage != FaceScanStage.CAPTURING &&
+                        scanStage != FaceScanStage.VALIDATING_PHOTO &&
+                        scanStage != FaceScanStage.UPLOADING &&
+                        scanStage != FaceScanStage.VERIFIED &&
+                        !isSavingStatus,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
                         .testTag("face_verify_capture_button"),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (scanStage == FaceScanStage.LIVENESS_MOTION) NeonBluePrimary else GlassSurfaceElevated,
-                        contentColor = if (scanStage == FaceScanStage.LIVENESS_MOTION) ScannerDeepBg else NeonBlueGlow,
-                        disabledContainerColor = NeonMint.copy(alpha = 0.25f),
-                        disabledContentColor = NeonMint
+                        containerColor = if (singleFaceReady) NeonBluePrimary else GlassSurfaceElevated,
+                        contentColor = if (singleFaceReady) ScannerDeepBg else NeonBlueGlow,
+                        disabledContainerColor = if (scanStage == FaceScanStage.VERIFIED) NeonMint.copy(alpha = 0.25f) else GlassSurfaceElevated.copy(alpha = 0.65f),
+                        disabledContentColor = if (scanStage == FaceScanStage.VERIFIED) NeonMint else TextSecondary
                     )
                 ) {
-                    if (scanStage == FaceScanStage.CAPTURING || isSavingStatus) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = ScannerDeepBg
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Verifying...", fontWeight = FontWeight.Bold)
-                    } else if (scanStage == FaceScanStage.VERIFIED) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Verified — Entering X Flox", fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Capture & Verify Now", fontWeight = FontWeight.Bold)
+                    when {
+                        scanStage == FaceScanStage.CAPTURING ||
+                            scanStage == FaceScanStage.VALIDATING_PHOTO ||
+                            scanStage == FaceScanStage.UPLOADING ||
+                            isSavingStatus -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonBlueGlow
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (scanStage == FaceScanStage.UPLOADING) "Uploading..." else "Checking Face...",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        scanStage == FaceScanStage.VERIFIED -> {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Verified — Entering X Flox", fontWeight = FontWeight.Bold)
+                        }
+                        !singleFaceReady -> {
+                            Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Align 1 Face to Capture", fontWeight = FontWeight.Bold)
+                        }
+                        else -> {
+                            Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Capture & Verify Now", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -753,9 +962,7 @@ fun FaceVerificationScreen(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clickable(enabled = false) { }
-                    .padding(vertical = 4.dp)
+                modifier = Modifier.padding(vertical = 4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Lock,
@@ -764,7 +971,7 @@ fun FaceVerificationScreen(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Snapshot stays stored privately on your device for verification.",
+                    text = "Your live selfie is securely uploaded for identity verification.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -798,7 +1005,7 @@ private fun LivenessStepPill(
     Surface(
         shape = RoundedCornerShape(50),
         color = bgColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Text(
             text = if (done) "✓ $label" else label,
@@ -814,7 +1021,7 @@ private fun CameraFrontScannerPreview(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     cameraRetryKey: Int,
     imageCapture: ImageCapture,
-    onFrameLuma: (Float) -> Unit,
+    onFaceAnalysis: (LiveFaceStatus) -> Unit,
     onCameraError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -834,6 +1041,11 @@ private fun CameraFrontScannerPreview(
         providerFuture.addListener({
             try {
                 val cameraProvider = providerFuture.get()
+                if (!cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
+                    onCameraError("A front camera is required for live face verification.")
+                    return@addListener
+                }
+
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -851,22 +1063,31 @@ private fun CameraFrontScannerPreview(
                     .build()
                     .also { useCase ->
                         useCase.setAnalyzer(analysisExecutor) { imageProxy ->
-                            val meanLuma = computeCenterRoiMeanLuma(imageProxy)
-                            imageProxy.close()
-                            mainExecutor.execute { onFrameLuma(meanLuma) }
+                            try {
+                                val bmp = imageProxyToUprightMirroredBitmap(imageProxy)
+                                if (bmp != null) {
+                                    val analysisRes = try {
+                                        OwnerMlKitFaceDetector.analyzeFrameBlocking(bmp)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                    val status = LiveFaceStatus(
+                                        faceCount = analysisRes.faceCount,
+                                        qualityOk = analysisRes.qualityOk,
+                                        averageLuma = analysisRes.averageLuma
+                                    )
+                                    mainExecutor.execute { onFaceAnalysis(status) }
+                                }
+                            } finally {
+                                imageProxy.close()
+                            }
                         }
                     }
-
-                val selector = if (cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
 
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
-                    selector,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
                     preview,
                     imageCapture,
                     analysis
@@ -892,36 +1113,135 @@ private fun CameraFrontScannerPreview(
     )
 }
 
-private fun computeCenterRoiMeanLuma(imageProxy: ImageProxy): Float {
-    val plane = imageProxy.planes.firstOrNull() ?: return 0f
-    val buffer = plane.buffer
-    val rowStride = plane.rowStride
-    val pixelStride = plane.pixelStride
-    val width = imageProxy.width
-    val height = imageProxy.height
-    if (width <= 0 || height <= 0) return 0f
-
-    val startX = (width * 0.25f).toInt().coerceIn(0, width - 1)
-    val endX = (width * 0.75f).toInt().coerceIn(startX + 1, width)
-    val startY = (height * 0.25f).toInt().coerceIn(0, height - 1)
-    val endY = (height * 0.75f).toInt().coerceIn(startY + 1, height)
-
-    var sum = 0L
-    var count = 0L
-    val limit = buffer.limit()
-    var y = startY
-    while (y < endY) {
-        val rowOffset = y * rowStride
-        var x = startX
-        while (x < endX) {
-            val idx = rowOffset + x * pixelStride
-            if (idx in 0 until limit) {
-                sum += (buffer.get(idx).toInt() and 0xFF)
-                count++
-            }
-            x += 4
+private fun imageProxyToUprightMirroredBitmap(imageProxy: ImageProxy): Bitmap? {
+    return runCatching {
+        val nv21 = yuv420888ToNv21(imageProxy) ?: return null
+        val yuvImage = YuvImage(nv21, ImageFormat.NV21, imageProxy.width, imageProxy.height, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, imageProxy.width, imageProxy.height), 75, out)
+        val bytes = out.toByteArray()
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val matrix = Matrix().apply {
+            postRotate(imageProxy.imageInfo.rotationDegrees.toFloat())
+            postScale(-1f, 1f) // Front camera mirror
         }
-        y += 4
+        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (rotated !== raw) raw.recycle()
+        rotated
+    }.getOrNull()
+}
+
+private fun yuv420888ToNv21(image: ImageProxy): ByteArray? {
+    val planes = image.planes
+    if (planes.size < 3) return null
+    val yBuffer = planes[0].buffer
+    val uBuffer = planes[1].buffer
+    val vBuffer = planes[2].buffer
+
+    val ySize = yBuffer.remaining()
+    val width = image.width
+    val height = image.height
+    val nv21 = ByteArray(width * height + (width * height) / 2)
+
+    val yRowStride = planes[0].rowStride
+    val yPixelStride = planes[0].pixelStride
+    var pos = 0
+    if (yPixelStride == 1 && yRowStride == width && ySize >= width * height) {
+        yBuffer.get(nv21, 0, width * height)
+        pos = width * height
+    } else {
+        for (row in 0 until height) {
+            val rowStart = row * yRowStride
+            for (col in 0 until width) {
+                val idx = rowStart + col * yPixelStride
+                nv21[pos++] = if (idx in 0 until yBuffer.limit()) yBuffer.get(idx) else 0
+            }
+        }
     }
-    return if (count > 0L) sum.toFloat() / count.toFloat() else 0f
+
+    val uvHeight = height / 2
+    val uvWidth = width / 2
+    val uRowStride = planes[1].rowStride
+    val uPixelStride = planes[1].pixelStride
+    val vRowStride = planes[2].rowStride
+    val vPixelStride = planes[2].pixelStride
+    for (row in 0 until uvHeight) {
+        val uRowStart = row * uRowStride
+        val vRowStart = row * vRowStride
+        for (col in 0 until uvWidth) {
+            val vIdx = vRowStart + col * vPixelStride
+            val uIdx = uRowStart + col * uPixelStride
+            if (pos + 1 < nv21.size) {
+                nv21[pos++] = if (vIdx in 0 until vBuffer.limit()) vBuffer.get(vIdx) else 128.toByte()
+                nv21[pos++] = if (uIdx in 0 until uBuffer.limit()) uBuffer.get(uIdx) else 128.toByte()
+            }
+        }
+    }
+    return nv21
+}
+
+private fun validateAndCompressCapturedSelfie(file: File): Result<ByteArray> = runCatching {
+    if (!file.exists() || file.length() < 4_096L) {
+        throw IllegalStateException("Captured selfie was blank. Please retake in good light.")
+    }
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw IllegalStateException("Could not read captured photo. Please try again.")
+    }
+
+    val maxDim = 720
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxDim * 2) {
+        sample *= 2
+    }
+    val decoded = BitmapFactory.decodeFile(
+        file.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = sample }
+    ) ?: throw IllegalStateException("Could not decode selfie photo. Please retry.")
+
+    val rotation = runCatching {
+        val exif = ExifInterface(file.absolutePath)
+        when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+
+    val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
+    val matrix = Matrix().apply {
+        postScale(scale, scale)
+        if (rotation != 0f) postRotate(rotation)
+        postScale(-1f, 1f)
+    }
+    val upright = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    if (upright !== decoded) decoded.recycle()
+
+    try {
+        val faceCheck = OwnerMlKitFaceDetector.analyzeFrameBlocking(upright)
+        if (faceCheck.averageLuma < 20f) {
+            throw IllegalStateException("Selfie is too dark. Move to better lighting and retake.")
+        }
+        if (faceCheck.averageLuma > 248f) {
+            throw IllegalStateException("Selfie is overexposed or blank. Please retake.")
+        }
+        if (faceCheck.faceCount == 0) {
+            throw IllegalStateException("No human face detected in the selfie. Center your face and retake.")
+        }
+        if (faceCheck.faceCount > 1) {
+            throw IllegalStateException("Multiple faces detected. Only your face should be in the frame.")
+        }
+        val out = ByteArrayOutputStream()
+        upright.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        val compressed = out.toByteArray()
+        if (compressed.size < 3_000) {
+            throw IllegalStateException("Selfie image is too small or blank. Please retake.")
+        }
+        compressed
+    } finally {
+        upright.recycle()
+    }
 }

@@ -18,7 +18,7 @@ import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.data.AppPresenceTracker
 import com.arshfaris.xflox.data.CustomBackendApiClient
 import com.arshfaris.xflox.data.CustomSocketIoClient
-import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,8 +77,8 @@ class RealtimeSocketForegroundService : Service() {
         }
 
         serviceScope.launch {
-            val store = SupabaseSessionStore(applicationContext)
-            val session = runCatching { store.loadSession() }.getOrNull()
+            val store = SessionStore(applicationContext)
+            val session = runCatching { store.loadActiveSession() }.getOrNull()
             val uid = intent?.getStringExtra(EXTRA_USER_ID)?.takeIf { it.isNotBlank() }
                 ?: session?.userId.orEmpty()
             val token = intent?.getStringExtra(EXTRA_ACCESS_TOKEN)?.takeIf { it.isNotBlank() }

@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.arshfaris.xflox.config.AppConfig
-import com.arshfaris.xflox.data.SupabaseSessionStore
+import com.arshfaris.xflox.data.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,7 +30,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val session = runCatching {
-                    SupabaseSessionStore(appCtx).loadSession()
+                    SessionStore(appCtx).loadActiveSession()
                 }.getOrNull()
                 if (session != null && session.userId.isNotBlank()) {
                     RealtimeSocketForegroundService.start(

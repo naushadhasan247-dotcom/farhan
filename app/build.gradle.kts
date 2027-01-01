@@ -1,4 +1,3 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.util.Properties
 
 plugins {
@@ -6,7 +5,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   // alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -59,51 +57,6 @@ android {
     manifestPlaceholders["STARTIO_APP_ID"] = safeStartIoAppId
     buildConfigField("String", "ADMOB_APP_ID", "\"$safeAdMobAppId\"")
     buildConfigField("String", "STARTIO_APP_ID", "\"$safeStartIoAppId\"")
-
-    // Safe Firebase fallback config (env/.env first, then app/google-services.json or root google-services.json)
-    val gsFile = file("google-services.json").takeIf { it.exists() }
-      ?: rootProject.file("google-services.json").takeIf { it.exists() }
-    val gsText = gsFile?.readText().orEmpty()
-    fun gsExtract(pattern: String): String =
-      Regex(pattern).find(gsText)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-
-    val fbProjectId = readSecret("FIREBASE_PROJECT_ID")
-      .takeUnless { it.isBlank() }
-      ?: gsExtract(""""project_id"\s*:\s*"([^"]+)"""")
-        .ifBlank { "gen-lang-client-0112873527" }
-    val rawFbDatabaseUrl = readSecret("FIREBASE_DATABASE_URL")
-      .takeUnless { it.isBlank() }
-      ?: gsExtract(""""firebase_url"\s*:\s*"([^"]+)"""")
-    val fbDatabaseUrl = if (
-      rawFbDatabaseUrl.startsWith("https://") &&
-      !rawFbDatabaseUrl.trimEnd('/').equals("https://firebasedatabase.app", ignoreCase = true)
-    ) {
-      rawFbDatabaseUrl
-    } else {
-      "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
-    }
-    val fbAppId = readSecret("FIREBASE_APP_ID")
-      .takeUnless { it.isBlank() }
-      ?: gsExtract(""""mobilesdk_app_id"\s*:\s*"([^"]+)"""")
-    val fbApiKey = readSecret("FIREBASE_API_KEY")
-      .takeUnless { it.isBlank() }
-      ?: gsExtract(""""current_key"\s*:\s*"([^"]+)"""")
-    val fbStorageBucket = readSecret("FIREBASE_STORAGE_BUCKET")
-      .takeUnless { it.isBlank() }
-      ?: gsExtract(""""storage_bucket"\s*:\s*"([^"]+)"""")
-
-    if (fbAppId.isBlank() || fbApiKey.isBlank()) {
-      logger.warn(
-        "WARNING: Missing Firebase app ID or API key. Add app/google-services.json " +
-          "or set FIREBASE_APP_ID and FIREBASE_API_KEY in .env / CI secrets."
-      )
-    }
-
-    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$fbProjectId\"")
-    buildConfigField("String", "FIREBASE_DATABASE_URL", "\"$fbDatabaseUrl\"")
-    buildConfigField("String", "FIREBASE_APP_ID", "\"$fbAppId\"")
-    buildConfigField("String", "FIREBASE_API_KEY", "\"$fbApiKey\"")
-    buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"$fbStorageBucket\"")
 
     fun escapeBuildConfigString(raw: String): String =
       raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "")
@@ -195,7 +148,6 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("ADMOB_APP_ID")
   ignoreList.add("ADMOB_BANNER_ID")
   ignoreList.add("ADMOB_INTERSTITIAL_ID")
@@ -203,11 +155,6 @@ secrets {
   ignoreList.add("UNITY_GAME_ID")
   ignoreList.add("AGORA_APP_ID")
   ignoreList.add("STARTIO_APP_ID")
-  ignoreList.add("FIREBASE_PROJECT_ID")
-  ignoreList.add("FIREBASE_DATABASE_URL")
-  ignoreList.add("FIREBASE_APP_ID")
-  ignoreList.add("FIREBASE_API_KEY")
-  ignoreList.add("FIREBASE_STORAGE_BUCKET")
   ignoreList.add("GEMINI_API_KEY")
   ignoreList.add("GEMINI_API_KEY_2")
   ignoreList.add("ADMIN_EMAILS")
@@ -216,13 +163,10 @@ secrets {
   ignoreList.add("CUSTOM_SERVER_URL")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.biometric)
@@ -248,29 +192,15 @@ dependencies {
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
-  implementation(libs.firebase.database)
-  implementation(libs.firebase.storage)
-  implementation(libs.firebase.messaging)
-  implementation(libs.firebase.config)
-  // implementation(libs.firebase.firestore)
-  implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  // Supabase SDK (storage-kt & postgrest-kt) alongside Firebase
-  implementation(platform(libs.supabase.bom))
-  implementation(libs.supabase.storage.kt)
-  implementation(libs.supabase.postgrest.kt)
-  implementation(libs.ktor.client.okhttp)
-  // implementation(libs.play.services.location)
+  implementation(libs.play.services.location)
   // implementation(libs.retrofit)
 
   // Media3 ExoPlayer + Offline Cache + Watermark Transformer + WorkManager

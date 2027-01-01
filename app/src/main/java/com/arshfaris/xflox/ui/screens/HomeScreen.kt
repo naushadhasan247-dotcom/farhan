@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -123,10 +124,16 @@ import com.arshfaris.xflox.model.StoryItem
 import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.UserProfile
 import com.arshfaris.xflox.model.effectiveXfxId
+import com.arshfaris.xflox.ui.components.EmeraldOnlineBright
+import com.arshfaris.xflox.ui.components.EmeraldOnlineGreen
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.GlassCard
+import com.arshfaris.xflox.ui.components.LiquidWaterDropletKeyboard
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
+import com.arshfaris.xflox.ui.components.OnlineEmeraldBadge
+import com.arshfaris.xflox.ui.components.PulsingTypingBadge
+import com.arshfaris.xflox.ui.components.SapphireWaterRippleSearchBar
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.XfloxDigitalWatch3DCapsule
 import com.arshfaris.xflox.ui.components.typingLoveBubbleAnchor
@@ -178,8 +185,23 @@ fun HomeScreen(
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val founderProfile by viewModel.founderProfile.collectAsStateWithLifecycle()
+    val typingPeers by viewModel.typingPeers.collectAsStateWithLifecycle()
+    val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val onlineUids = remember(allUsers, nowMillis) {
+        allUsers.filter { user ->
+            val p = viewModel.resolveVisiblePresenceFor(user, nowMillis)
+            p.visible && p.isOnline
+        }.map { it.uid }.toSet()
+    }
+    val typingUids = remember(typingPeers, nowMillis) {
+        typingPeers.filterValues { it > nowMillis }.keys
+    }
 
     var showSearchBar by remember { mutableStateOf(false) }
+    var useCustomSearchKeyboard by remember { mutableStateOf(true) }
+    var showSearchLiquidKeyboard by remember { mutableStateOf(false) }
     var showMusicPlayer by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showStoryCreator by remember { mutableStateOf(false) }
@@ -395,7 +417,11 @@ fun HomeScreen(
                         IconButton(
                             onClick = {
                                 showSearchBar = !showSearchBar
-                                if (!showSearchBar) searchQuery = ""
+                                if (!showSearchBar) {
+                                    searchQuery = ""
+                                    showSearchLiquidKeyboard = false
+                                    keyboardController?.hide()
+                                }
                             },
                             modifier = Modifier.testTag("top_search_button")
                         ) {
@@ -559,41 +585,35 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .typingLoveBubbleAnchor(searchQuery)
-                                .testTag("discover_search_input"),
-                            placeholder = { Text("Search @username, posts, or XF-ID", color = TextSecondary) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CyberCyan) },
-                            trailingIcon = {
-                                if (searchQuery.isNotBlank()) {
-                                    IconButton(
-                                        onClick = { searchQuery = "" },
-                                        modifier = Modifier.testTag("discover_search_clear_input")
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = TextSecondary)
-                                    }
+                        SapphireWaterRippleSearchBar(
+                            query = searchQuery,
+                            placeholder = "Search friends or vibes...",
+                            useCustomKeyboard = useCustomSearchKeyboard,
+                            isFocusedOrActive = showSearchLiquidKeyboard,
+                            onQueryChange = { searchQuery = it },
+                            onTapActivate = {
+                                if (useCustomSearchKeyboard) {
+                                    keyboardController?.hide()
+                                    showSearchLiquidKeyboard = true
                                 }
                             },
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                imeAction = androidx.compose.ui.text.input.ImeAction.Search
-                            ),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                onSearch = { viewModel.saveRecentSearch(searchQuery) }
-                            ),
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = CyberCyan,
-                                unfocusedBorderColor = GlassBorderLight,
-                                focusedContainerColor = Color(0xC20E1422),
-                                unfocusedContainerColor = Color(0x990E1422),
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
+                            onToggleKeyboardMode = {
+                                useCustomSearchKeyboard = !useCustomSearchKeyboard
+                                if (useCustomSearchKeyboard) {
+                                    keyboardController?.hide()
+                                    showSearchLiquidKeyboard = true
+                                } else {
+                                    showSearchLiquidKeyboard = false
+                                    keyboardController?.show()
+                                }
+                            },
+                            onSearchAction = {
+                                viewModel.saveRecentSearch(searchQuery)
+                                showSearchLiquidKeyboard = false
+                                keyboardController?.hide()
+                            },
+                            testTag = "discover_search_input",
+                            modifier = Modifier.typingLoveBubbleAnchor(searchQuery)
                         )
 
                         // Recent Searches (saved locally)
@@ -803,6 +823,8 @@ fun HomeScreen(
                 StreamFlowStoryOrbitsSection(
                     stories = visibleStories,
                     users = otherUsers,
+                    onlineUids = onlineUids,
+                    typingUids = typingUids,
                     connectedCount = connectedCount,
                     wavePhase = wavePhase,
                     onCreateStory = { showStoryCreator = true },
@@ -841,6 +863,8 @@ fun HomeScreen(
                                 isSaved = isSaved,
                                 isAuthorVip = isAuthorVip,
                                 isAuthorFounder = isAuthorFounder,
+                                isAuthorOnline = post.authorUid in onlineUids,
+                                isAuthorTyping = post.authorUid in typingUids,
                                 likedByFounder = likedByFounder,
                                 showLikeCount = prefs.showLikeShareCounts,
                                 likerProfiles = likerProfiles,
@@ -1029,6 +1053,27 @@ fun HomeScreen(
             }
             }
         }
+
+        LiquidWaterDropletKeyboard(
+            visible = showSearchBar && useCustomSearchKeyboard && showSearchLiquidKeyboard,
+            text = searchQuery,
+            actionLabel = "Search",
+            onTextChange = { searchQuery = it },
+            onActionClick = {
+                viewModel.saveRecentSearch(searchQuery)
+                showSearchLiquidKeyboard = false
+            },
+            onSwitchToSystemKeyboard = {
+                useCustomSearchKeyboard = false
+                showSearchLiquidKeyboard = false
+                keyboardController?.show()
+            },
+            onHide = { showSearchLiquidKeyboard = false },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .widthIn(max = 600.dp)
+        )
     }
 
     if (showStoryCreator) {
@@ -1098,12 +1143,12 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     } else {
-                        // Real-time Follow & Follow-Back notifications from Supabase
+                        // Real-time Follow & Follow-Back notifications from custom backend
                         socialNotifications.take(8).forEach { notif ->
                             val isFloxingActor = notif.actorUid in floxing
                             val isMutual = isFloxingActor && notif.actorUid in floxers
                             val actorProfile = allUsers.firstOrNull {
-                                it.uid == notif.actorUid || it.supabaseUserId == notif.actorUid
+                                it.uid == notif.actorUid
                             }
                             val resolvedName = notif.actorName.ifBlank { actorProfile?.displayName.orEmpty() }
                             val resolvedHandle = notif.actorHandle.ifBlank { actorProfile?.handle.orEmpty() }
@@ -1188,7 +1233,7 @@ fun HomeScreen(
                         // Fallback list of recent floxers if notifications table hasn't synced yet
                         if (socialNotifications.isEmpty() && floxers.isNotEmpty()) {
                             floxers.take(5).forEach { fUid ->
-                                val fUser = allUsers.firstOrNull { it.uid == fUid || it.supabaseUserId == fUid } ?: return@forEach
+                                val fUser = allUsers.firstOrNull { it.uid == fUid } ?: return@forEach
                                 val isMutual = fUid in floxing
                                 val fLabel = com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
                                     actorUid = fUid,
@@ -1247,7 +1292,7 @@ fun HomeScreen(
                         }
                         missedCalls.take(5).forEach { call ->
                             val callerProfile = allUsers.firstOrNull {
-                                it.uid == call.callerUid || it.supabaseUserId == call.callerUid
+                                it.uid == call.callerUid
                             }
                             val callerLabel = com.arshfaris.xflox.notifications.NotificationHelper.preferredActorLabel(
                                 actorUid = call.callerUid,
@@ -1408,6 +1453,8 @@ private data class PortalOrbit(
 private fun StreamFlowStoryOrbitsSection(
     stories: List<StoryItem>,
     users: List<UserProfile>,
+    onlineUids: Set<String> = emptySet(),
+    typingUids: Set<String> = emptySet(),
     connectedCount: Int,
     wavePhase: Float,
     onCreateStory: () -> Unit,
@@ -1510,16 +1557,21 @@ private fun StreamFlowStoryOrbitsSection(
 
         // Real 24h Stories
         itemsIndexed(stories, key = { _, s -> "orbit_story_${s.id}" }) { idx, story ->
-            val palette = if (story.audience == "CLOSE_FRIENDS") {
-                listOf(Color(0xFF10B981), CyberCyan)
-            } else {
-                orbPalette[idx % orbPalette.size]
+            val isTyping = story.authorUid in typingUids
+            val isOnline = story.authorUid in onlineUids
+            val palette = when {
+                isTyping -> listOf(CyberCyan, Color(0xFF38BDF8))
+                isOnline -> listOf(EmeraldOnlineGreen, EmeraldOnlineBright)
+                story.audience == "CLOSE_FRIENDS" -> listOf(Color(0xFF10B981), CyberCyan)
+                else -> orbPalette[idx % orbPalette.size]
             }
             GlassStoryOrbitOrb(
                 photoUrl = story.authorPhotoUrl,
                 label = story.authorName.ifBlank { story.authorHandle }.substringBefore(" "),
                 ringColors = palette,
-                isLiveBadge = idx == 0 || story.isVideo,
+                isLiveBadge = (idx == 0 || story.isVideo) && !isOnline && !isTyping,
+                isOnline = isOnline,
+                isTyping = isTyping,
                 showAudioWave = false,
                 wavePhase = wavePhase,
                 onClick = { onOpenStory(story) },
@@ -1530,12 +1582,20 @@ private fun StreamFlowStoryOrbitsSection(
         // Real connected creators
         itemsIndexed(extraUsers, key = { _, u -> "orbit_user_${u.uid}" }) { idx, user ->
             val shiftedIdx = idx + stories.size
-            val palette = orbPalette[shiftedIdx % orbPalette.size]
+            val isTyping = user.uid in typingUids
+            val isOnline = user.uid in onlineUids
+            val palette = when {
+                isTyping -> listOf(CyberCyan, Color(0xFF38BDF8))
+                isOnline -> listOf(EmeraldOnlineGreen, EmeraldOnlineBright)
+                else -> orbPalette[shiftedIdx % orbPalette.size]
+            }
             GlassStoryOrbitOrb(
                 photoUrl = user.photoUrl,
                 label = user.displayName.substringBefore(" ").ifBlank { user.handle },
                 ringColors = palette,
-                isLiveBadge = stories.isEmpty() && idx == 0,
+                isLiveBadge = stories.isEmpty() && idx == 0 && !isOnline && !isTyping,
+                isOnline = isOnline,
+                isTyping = isTyping,
                 showAudioWave = false,
                 wavePhase = wavePhase,
                 onClick = { onOpenUserChat(user.uid) },
@@ -1675,6 +1735,8 @@ private fun GlassStoryOrbitOrb(
     label: String,
     ringColors: List<Color>,
     isLiveBadge: Boolean,
+    isOnline: Boolean = false,
+    isTyping: Boolean = false,
     showAudioWave: Boolean,
     wavePhase: Float,
     modifier: Modifier = Modifier,
@@ -1696,8 +1758,18 @@ private fun GlassStoryOrbitOrb(
                     OrbAudioWaveBars(wavePhase = wavePhase, tint = CyberCyan)
                 }
             }
-            if (isLiveBadge) {
-                LiveMiniBadge(modifier = Modifier.align(Alignment.BottomCenter).offset(y = 3.dp))
+            when {
+                isTyping -> PulsingTypingBadge(
+                    compact = true,
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = 3.dp)
+                )
+                isOnline -> OnlineEmeraldBadge(
+                    compact = true,
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = 3.dp)
+                )
+                isLiveBadge -> LiveMiniBadge(
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = 3.dp)
+                )
             }
         }
         Text(
@@ -1905,6 +1977,8 @@ private fun HyperImmersiveWavePostCard(
     isSaved: Boolean,
     isAuthorVip: Boolean = false,
     isAuthorFounder: Boolean = false,
+    isAuthorOnline: Boolean = false,
+    isAuthorTyping: Boolean = false,
     likedByFounder: Boolean = false,
     showLikeCount: Boolean,
     likerProfiles: List<UserProfile>,
@@ -1989,7 +2063,15 @@ private fun HyperImmersiveWavePostCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .border(1.6.dp, Brush.linearGradient(listOf(CyberCyan, CyberMagenta)), CircleShape)
+                            .border(
+                                width = if (isAuthorOnline || isAuthorTyping) 2.dp else 1.6.dp,
+                                brush = when {
+                                    isAuthorTyping -> Brush.linearGradient(listOf(CyberCyan, Color(0xFF38BDF8)))
+                                    isAuthorOnline -> Brush.linearGradient(listOf(EmeraldOnlineGreen, EmeraldOnlineBright))
+                                    else -> Brush.linearGradient(listOf(CyberCyan, CyberMagenta))
+                                },
+                                shape = CircleShape
+                            )
                             .padding(2.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2020,11 +2102,49 @@ private fun HyperImmersiveWavePostCard(
                             )
                         }
                     }
-                    Text(
-                        text = timeAgo,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = Color(0xFF9EB0CC)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = timeAgo,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = Color(0xFF9EB0CC)
+                        )
+                        if (isAuthorTyping) {
+                            PulsingTypingBadge(compact = true)
+                        } else if (isAuthorOnline) {
+                            OnlineEmeraldBadge(compact = true)
+                        }
+                        if (post.locationName.isNotBlank()) {
+                            val mapContext = LocalContext.current
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF6B7F9E)
+                            )
+                            Text(
+                                text = "📍 ${post.locationName}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = CyberCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clickable {
+                                        com.arshfaris.xflox.data.LocationPlacesService.openLocationInMaps(
+                                            context = mapContext,
+                                            locationName = post.locationName,
+                                            lat = post.locationLat,
+                                            lng = post.locationLng
+                                        )
+                                    }
+                                    .testTag("feed_post_location_chip")
+                            )
+                        }
+                    }
                 }
 
                 IconButton(onClick = onSaveClick) {
@@ -2075,6 +2195,24 @@ private fun HyperImmersiveWavePostCard(
                             .size(50.dp)
                             .align(Alignment.Center)
                     )
+                }
+
+                if (post.taggedUsers.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xB8080E1E),
+                        border = BorderStroke(1.dp, Color(0xFFFF00E5).copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "${post.taggedUsers.size} tagged",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 if (post.caption.isNotBlank()) {

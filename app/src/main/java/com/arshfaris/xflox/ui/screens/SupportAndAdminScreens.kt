@@ -349,7 +349,7 @@ private fun LegacyAdminControlCenterUnused(
     val adminSnapshot by viewModel.adminSnapshot.collectAsStateWithLifecycle()
     val banUpdatingUids by viewModel.banUpdatingUids.collectAsStateWithLifecycle()
     val floxerCountUpdatingUids by viewModel.floxerCountUpdatingUids.collectAsStateWithLifecycle()
-    val isRealtimeConnected by viewModel.isSupabaseRealtimeConnected.collectAsStateWithLifecycle()
+    val isRealtimeConnected by viewModel.isRealtimeConnected.collectAsStateWithLifecycle()
     val threads by viewModel.allSupportThreads.collectAsStateWithLifecycle()
     val tickets by viewModel.allAdminTickets.collectAsStateWithLifecycle()
     val updatePolicy by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
@@ -727,7 +727,7 @@ private fun LegacyAdminControlCenterUnused(
                             item {
                                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        text = "No matching users found in Supabase.",
+                                        text = "No matching users found on the server.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary,
                                         modifier = Modifier.padding(16.dp)
@@ -1090,7 +1090,7 @@ private fun LegacyAdminControlCenterUnused(
                             item {
                                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        text = "No block records found in Supabase.",
+                                        text = "No block records found on the server.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary,
                                         modifier = Modifier.padding(16.dp)
@@ -1260,7 +1260,7 @@ private fun LegacyAdminControlCenterUnused(
                                     ) {
                                         Text("No User Reports", color = NeonMint, fontWeight = FontWeight.Bold)
                                         Text(
-                                            "User complaints from chats will appear here in real time from Supabase user_reports.",
+                                            "User complaints from chats will appear here in real time from the server.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )
@@ -1571,7 +1571,7 @@ private fun LegacyAdminControlCenterUnused(
                                             color = TextPrimary
                                         )
                                         Text(
-                                            text = "Upload .mp4 from gallery or paste direct .mp4 URL straight to Supabase",
+                                            text = "Upload .mp4 from gallery or paste direct .mp4 URL straight to Cloudinary",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = NeonGold
                                         )
@@ -1800,7 +1800,7 @@ private fun LegacyAdminControlCenterUnused(
                         color = NeonCyan
                     )
                     Text(
-                        text = "Supabase profiles.floxers_count + $realFollows real follows = ${formatCompactCount(combinedTotal)} displayed",
+                        text = "Boosted count + $realFollows real follows = ${formatCompactCount(combinedTotal)} displayed",
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonGold
                     )
@@ -1914,7 +1914,7 @@ fun SuspendedAccountScreen(
                     }
                     GradientHeaderTitle(text = "Suspended")
                     Text(
-                        text = com.arshfaris.xflox.data.SupabaseAuthService.ACCOUNT_SUSPENDED_MESSAGE,
+                        text = com.arshfaris.xflox.data.AuthValidationUtils.ACCOUNT_SUSPENDED_MESSAGE,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = NeonDanger,
                         textAlign = TextAlign.Center

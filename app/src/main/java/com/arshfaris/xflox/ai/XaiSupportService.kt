@@ -18,17 +18,6 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import com.arshfaris.xflox.config.AppConfig
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -274,54 +263,6 @@ class XaiSupportService {
             "e) Settings: Liquid-Glass Split-Pane Settings covers Privacy (Online & Last Seen toggle, Story Privacy), Security Shield, Active Devices Remote Logout, 5-Account Switcher, Vault Lock, Data Saver, Close Friends, and My Apps Store. " +
             "f) If a user asks about a suspended/blocked account or needs human review, advise them to tap 'Chat with X Flox Support Team' below."
 
-    private val sharedSystemInstruction by lazy {
-        content {
-            text(systemPromptText)
-        }
-    }
-
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = sharedSystemInstruction
-        )
-
-    private val firebaseModelChain: List<GenerativeModel> by lazy {
-        GEMINI_CHAT_MODEL_CHAIN.mapIndexed { index, modelName ->
-            val level = if (index == GEMINI_CHAT_MODEL_CHAIN.lastIndex) {
-                ThinkingLevel.MINIMAL
-            } else {
-                ThinkingLevel.LOW
-            }
-            createModel(modelName = modelName, level = level)
-        }
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message ||
-                isKeyRejectedHttpError(400, message) ||
-                NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
-            ) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        val rawLower = e.message.orEmpty().lowercase()
-        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(rawLower) ||
-            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in rawLower }
-    }
-
     private suspend fun callGeminiRestWithKeyFallback(
         apiKeys: List<String>,
         models: List<String>,
@@ -488,32 +429,6 @@ class XaiSupportService {
         }.getOrDefault("" to null)
     }
 
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        val models = firebaseModelChain
-        var lastError: Exception? = null
-        for ((index, model) in models.withIndex()) {
-            val timeoutMs = if (index == models.lastIndex) FINAL_MODEL_TIMEOUT_MS else MODEL_STEP_TIMEOUT_MS
-            try {
-                return withTimeout(timeoutMs) { block(model) }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "XAI Firebase model #${index + 1} (${GEMINI_CHAT_MODEL_CHAIN[index]}) timed out; failing over", e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e) || index == models.lastIndex) {
-                    throw e
-                }
-                lastError = e
-                Log.w(TAG, "XAI Firebase model #${index + 1} (${GEMINI_CHAT_MODEL_CHAIN[index]}) failed transiently; failing over", e)
-            }
-        }
-        throw lastError ?: IllegalStateException("All XAI fallback models failed.")
-    }
-
     fun streamReply(
         historyPairs: List<Pair<Boolean, String>>,
         userMessage: String,
@@ -524,68 +439,31 @@ class XaiSupportService {
             return@flow
         }
 
-        var restFailure: Exception? = null
         val apiKeys = AppConfig.GEMINI_API_KEYS
-        if (apiKeys.isNotEmpty()) {
-            try {
-                val parts = JSONArray().put(JSONObject().put("text", userMessage))
-                val (reply, _) = callGeminiRestWithKeyFallback(
-                    apiKeys = apiKeys,
-                    models = modelChainWithPreference(preferredModelId),
-                    historyPairs = historyPairs,
-                    currentParts = parts,
-                    requestImageOutput = false
-                )
-                if (reply.isNotBlank()) {
-                    emit(reply)
-                    return@flow
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                restFailure = e
-                Log.w(TAG, "REST fallback chain exhausted across ${apiKeys.size} key(s); trying Firebase AI fallback", e)
-            }
-        }
-
-        val sdkHistory: List<Content> = historyPairs.map { (isFromUser, text) ->
-            content(if (isFromUser) "user" else "model") {
-                text(text)
-            }
+        if (apiKeys.isEmpty()) {
+            throw IllegalStateException(
+                "XAI needs a valid GEMINI_API_KEY secret configured. Tap 'Chat with X Flox Support Team' below if you need help."
+            )
         }
         try {
-            val finalText = runWithFallback { model ->
-                val chat = model.startChat(history = sdkHistory)
-                val accumulated = StringBuilder()
-                chat.sendMessageStream(userMessage).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        accumulated.append(delta)
-                        emit(accumulated.toString())
-                    }
-                }
-                accumulated.toString()
-            }
-            if (finalText.isBlank()) {
+            val parts = JSONArray().put(JSONObject().put("text", userMessage))
+            val (reply, _) = callGeminiRestWithKeyFallback(
+                apiKeys = apiKeys,
+                models = modelChainWithPreference(preferredModelId),
+                historyPairs = historyPairs,
+                currentParts = parts,
+                requestImageOutput = false
+            )
+            if (reply.isBlank()) {
                 throw IllegalStateException("XAI returned an empty response. Please try again.")
             }
+            emit(reply)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            val preferredError = if (restFailure != null && restFailure !is InvalidGeminiApiKeyException) {
-                restFailure
-            } else {
-                e
-            }
-            val rawMsg = preferredError.localizedMessage.orEmpty()
-            if (rawMsg.contains("api key", ignoreCase = true) ||
-                rawMsg.contains("app check", ignoreCase = true)
-            ) {
-                throw IllegalStateException(
-                    "XAI needs a valid GEMINI_API_KEY (or backup GEMINI_API_KEY_2) secret. Check your Secrets configuration or tap 'Chat with X Flox Support Team' below."
-                )
-            }
-            throw preferredError
+        } catch (e: InvalidGeminiApiKeyException) {
+            throw IllegalStateException(
+                "XAI needs a valid GEMINI_API_KEY (or backup GEMINI_API_KEY_2) secret. Check your Secrets configuration or tap 'Chat with X Flox Support Team' below."
+            )
         }
     }
 
@@ -745,50 +623,21 @@ class XaiSupportService {
             }
 
             XaiMediaRequestType.CHAT_ONLY -> {
-                var restFailure: Exception? = null
-                if (apiKeys.isNotEmpty()) {
-                    try {
-                        val (reply, _) = callGeminiRestWithKeyFallback(
-                            apiKeys = apiKeys,
-                            models = GEMINI_CHAT_MODEL_CHAIN,
-                            historyPairs = historyPairs,
-                            currentParts = parts,
-                            requestImageOutput = false
-                        )
-                        if (reply.isNotBlank()) {
-                            return@withContext XaiMediaReply(text = reply)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        restFailure = e
-                        Log.w(TAG, "Multimodal REST chain exhausted across ${apiKeys.size} key(s); trying Firebase AI fallback", e)
-                    }
+                if (apiKeys.isEmpty()) {
+                    return@withContext XaiMediaReply(
+                        text = "XAI needs a valid GEMINI_API_KEY secret configured to process this request right now."
+                    )
                 }
-                val fbReply = try {
-                    runWithFallback { model ->
-                        val chat = model.startChat()
-                        val promptWithAttachment = if (attachedImageBitmap != null) {
-                            content {
-                                image(attachedImageBitmap)
-                                text(effectivePrompt)
-                            }
-                        } else {
-                            content { text(effectivePrompt) }
-                        }
-                        chat.sendMessage(promptWithAttachment).text.orEmpty()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (restFailure != null && restFailure !is InvalidGeminiApiKeyException) {
-                        throw restFailure
-                    }
-                    throw e
-                }
+                val (reply, _) = callGeminiRestWithKeyFallback(
+                    apiKeys = apiKeys,
+                    models = GEMINI_CHAT_MODEL_CHAIN,
+                    historyPairs = historyPairs,
+                    currentParts = parts,
+                    requestImageOutput = false
+                )
                 return@withContext XaiMediaReply(
-                    text = fbReply.ifBlank {
-                        "XAI needs a valid GEMINI_API_KEY (or backup GEMINI_API_KEY_2) secret to process this request right now."
+                    text = reply.ifBlank {
+                        "XAI returned an empty response. Please try again."
                     }
                 )
             }
@@ -814,35 +663,21 @@ class XaiSupportService {
         """.trimIndent()
 
         val apiKeys = AppConfig.GEMINI_API_KEYS
+        if (apiKeys.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("XAI needs GEMINI_API_KEY configured."))
+        }
         val rawJson = try {
-            if (apiKeys.isNotEmpty()) {
-                callGeminiRestWithKeyFallback(
-                    apiKeys = apiKeys,
-                    models = GEMINI_CHAT_MODEL_CHAIN,
-                    historyPairs = emptyList(),
-                    currentParts = JSONArray().put(JSONObject().put("text", prompt)),
-                    requestImageOutput = false
-                ).first
-            } else {
-                ""
-            }
+            callGeminiRestWithKeyFallback(
+                apiKeys = apiKeys,
+                models = GEMINI_CHAT_MODEL_CHAIN,
+                historyPairs = emptyList(),
+                currentParts = JSONArray().put(JSONObject().put("text", prompt)),
+                requestImageOutput = false
+            ).first
         } catch (e: CancellationException) {
             throw e
         } catch (restErr: Exception) {
-            try {
-                runWithFallback { model ->
-                    val sb = StringBuilder()
-                    model.startChat().sendMessageStream(prompt).collect { chunk ->
-                        sb.append(chunk.text.orEmpty())
-                    }
-                    sb.toString().trim()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (fbErr: Exception) {
-                val chosen = if (restErr !is InvalidGeminiApiKeyException) restErr else fbErr
-                return@withContext Result.failure(chosen)
-            }
+            return@withContext Result.failure(restErr)
         }
 
         val cleanedJson = rawJson

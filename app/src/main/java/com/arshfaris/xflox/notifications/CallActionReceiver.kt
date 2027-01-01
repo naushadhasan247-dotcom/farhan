@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.arshfaris.xflox.config.AppConfig
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.database.FirebaseDatabase
+import com.arshfaris.xflox.data.CustomBackendApiClient
+import com.arshfaris.xflox.data.SessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Handles Decline action tapped directly from the incoming call notification shade
@@ -17,24 +19,22 @@ class CallActionReceiver : BroadcastReceiver() {
         if (intent?.action != NotificationHelper.ACTION_DECLINE_CALL) return
 
         val callId = intent.getStringExtra(NotificationHelper.EXTRA_CALL_ID).orEmpty()
-        val callerUid = intent.getStringExtra(NotificationHelper.EXTRA_CALLER_UID).orEmpty()
-        val calleeUid = intent.getStringExtra(NotificationHelper.EXTRA_CALLEE_UID).orEmpty()
-
         IncomingCallForegroundService.stop(context)
 
-        if (callId.isNotBlank() && callerUid.isNotBlank() && calleeUid.isNotBlank()) {
-            try {
-                if (Firebase.auth.currentUser != null) {
-                    val db = AppConfig.firebaseDatabase(context.applicationContext)
-                    db.reference.updateChildren(
-                        mapOf(
-                            "calls/$callId/status" to "declined",
-                            "userCalls/$callerUid/$callId/status" to "declined",
-                            "userCalls/$calleeUid/$callId/status" to "declined"
-                        )
-                    )
+        if (callId.isNotBlank() && AppConfig.isCustomServerConfigured()) {
+            val pending = goAsync()
+            val appCtx = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val token = runCatching {
+                        SessionStore(appCtx).loadActiveSession()?.accessToken.orEmpty()
+                    }.getOrDefault("")
+                    runCatching {
+                        CustomBackendApiClient { token }.updateCallStatus(callId, "declined")
+                    }
+                } finally {
+                    runCatching { pending.finish() }
                 }
-            } catch (_: Throwable) {
             }
         }
     }

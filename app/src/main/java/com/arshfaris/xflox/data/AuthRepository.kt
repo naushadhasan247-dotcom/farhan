@@ -15,19 +15,10 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
@@ -36,114 +27,55 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-fun FirebaseUser.isVerifiedXfloxUser(): Boolean =
-    isEmailVerified || providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
-
-fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
+/**
+ * Pure standalone authentication helper wired strictly to BuildConfig.CUSTOM_SERVER_URL
+ * (Render + Neon PostgreSQL) via Android Credential Manager + dynamic public config.
+ */
 object AuthHelper {
-    private const val TAG = "Auth"
+    private const val TAG = "XFloxAuth"
 
-    fun attemptAutoSignIn(
-        context: Context,
-        credentialManager: CredentialManager,
-        onAuthSuccess: (FirebaseUser) -> Unit,
-        onUnauthenticated: () -> Unit,
-        scope: CoroutineScope
-    ) {
-        val current = Firebase.auth.currentUser
-        if (current != null && current.isVerifiedXfloxUser()) {
-            onAuthSuccess(current)
-            return
-        }
-        val activity = context.findActivity() ?: run {
-            onUnauthenticated()
-            return
-        }
-        val clientId = try {
-            AppConfig.googleWebClientId(context)
-        } catch (_: Throwable) {
-            ""
-        }
-        if (clientId.isBlank()) {
-            onUnauthenticated()
-            return
-        }
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
-        scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    val result = Firebase.auth
-                        .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-                        .await()
-                    val user = result.user
-                    if (user != null) onAuthSuccess(user) else onUnauthenticated()
-                } else {
-                    onUnauthenticated()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                onUnauthenticated()
-            }
-        }
-    }
-
-    /**
-     * Legacy method retained as a safe in-app guard; external browser OAuth redirects to supabase.co
-     * are permanently disabled so login always stays natively inside X Flox.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun launchSupabaseGoogleOAuth(
-        context: Context,
-        onError: (String) -> Unit
-    ) {
-        onError("Use native in-app Google Sign-In.")
+    suspend fun refreshPublicAuthConfig(context: Context): PublicServerAuthConfig? {
+        if (!AppConfig.isCustomServerConfigured()) return null
+        val cfg = CustomServerAuthClient().fetchPublicConfig().getOrNull() ?: return null
+        AppConfig.updatePublicAuthConfig(
+            context = context,
+            googleWebClientId = cfg.googleWebClientId,
+            googleLoginEnabled = cfg.googleLoginEnabled,
+            emailLoginEnabled = cfg.emailLoginEnabled
+        )
+        return cfg
     }
 
     fun onGoogleSignInClicked(
         context: Context,
         credentialManager: CredentialManager,
         scope: CoroutineScope,
-        onAuthSuccess: (FirebaseUser) -> Unit,
-        onSupabaseAuthSuccess: ((SupabaseSession) -> Unit)? = null,
+        onAuthSuccess: (AuthSession, Boolean) -> Unit,
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit = {}
     ) {
         val activity = context.findActivity() ?: run {
-            onAuthError("Unable to launch Google Sign-In without an Activity context")
+            onAuthError("Unable to launch Google Sign-In without an Activity context.")
             return
         }
-        val clientId = try {
-            AppConfig.googleWebClientId(context)
-        } catch (_: Throwable) {
-            ""
-        }
-        if (clientId.isBlank()) {
-            onAuthError("Google Sign-In configuration missing")
+        if (!AppConfig.isCustomServerConfigured()) {
+            onAuthError("Server URL is not configured yet.")
             return
         }
 
         scope.launch {
             try {
-                // Use native Android Credential Manager + GetGoogleIdOption first so the
-                // Gmail account picker opens strictly inside X Flox (zero Chrome redirect).
+                // Ensure we have the latest dynamic Google Web Client ID from GET /api/config/public
+                var clientId = AppConfig.googleWebClientId(context)
+                if (clientId.isBlank()) {
+                    val refreshed = refreshPublicAuthConfig(context)
+                    clientId = refreshed?.googleWebClientId.orEmpty()
+                }
+                if (clientId.isBlank()) {
+                    onAuthError("Google Sign-In is not enabled on the server right now. Please sign in with Email.")
+                    return@launch
+                }
+
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
@@ -158,7 +90,7 @@ object AuthHelper {
                 } catch (e: GetCredentialCancellationException) {
                     throw e
                 } catch (e: NoCredentialException) {
-                    Log.w(TAG, "No account returned via GetGoogleIdOption; trying native GetSignInWithGoogleOption", e)
+                    Log.w(TAG, "No account returned via GetGoogleIdOption; trying GetSignInWithGoogleOption", e)
                     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
                     val fallbackRequest = GetCredentialRequest.Builder()
                         .addCredentialOption(signInOption)
@@ -167,106 +99,38 @@ object AuthHelper {
                 }
 
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-
-                    // 1) Primary: Custom self-owned backend server (BuildConfig.CUSTOM_SERVER_URL)
-                    if (AppConfig.isCustomServerConfigured()) {
-                        val customClient = CustomServerAuthClient()
-                        val customRes = customClient.signInWithGoogleIdToken(token)
-                        val customUser = customRes.getOrNull()
-                        if (customUser != null) {
-                            val customSession = SupabaseSession(
-                                userId = customUser.userId,
-                                email = customUser.email,
-                                fullName = customUser.fullName.ifBlank { customUser.username },
-                                username = customUser.username,
-                                accessToken = customUser.token,
-                                avatarUrl = customUser.avatarUrl,
-                                emailConfirmed = true,
-                                provider = "google_custom",
-                                faceVerified = true,
-                                hasExplicitUsername = customUser.username.isNotBlank()
-                            )
-                            runCatching {
-                                Firebase.auth
-                                    .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-                                    .await()
-                            }
-                            runCatching {
-                                SupabaseSessionStore(context.applicationContext).saveSession(customSession)
-                            }
-                            if (onSupabaseAuthSuccess != null) {
-                                onSupabaseAuthSuccess(customSession)
-                            } else {
-                                onAuthError("Unable to finalize session.")
-                            }
-                            return@launch
-                        }
-                    }
-
-                    if (AppConfig.isSupabaseConfigured()) {
-                        val supabaseAuth = SupabaseAuthService()
-                        val sbResult = supabaseAuth.signInWithGoogleIdToken(token)
-                        val sbSession = sbResult.getOrElse { err ->
-                            onAuthError(err.localizedMessage ?: "Google sign-in failed. Please try again.")
-                            return@launch
-                        }
-                        runCatching {
-                            Firebase.auth
-                                .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-                                .await()
-                        }
-                        runCatching {
-                            SupabaseSessionStore(context.applicationContext).saveSession(sbSession)
-                        }
-                        runCatching {
-                            supabaseAuth.syncUserProfileToSupabase(sbSession)
-                        }
-                        if (onSupabaseAuthSuccess != null) {
-                            onSupabaseAuthSuccess(sbSession)
-                        } else {
-                            onAuthError("Unable to finalize session.")
-                        }
+                    val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val serverClient = CustomServerAuthClient()
+                    val authRes = serverClient.signInWithGoogleIdToken(idToken)
+                    val user = authRes.getOrElse { err ->
+                        onAuthError(AuthValidationUtils.mapAuthError(err))
                         return@launch
                     }
-
-                    // 3) Final fallback if only Firebase Auth is present
-                    val fbUser = runCatching {
-                        Firebase.auth
-                            .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-                            .await()
-                            .user
-                    }.getOrNull()
-                    if (fbUser != null) {
-                        val fbSession = SupabaseSession(
-                            userId = fbUser.uid,
-                            email = fbUser.email.orEmpty(),
-                            fullName = fbUser.displayName.orEmpty(),
-                            username = "",
-                            accessToken = token,
-                            avatarUrl = fbUser.photoUrl?.toString().orEmpty(),
-                            emailConfirmed = true,
-                            provider = "google_firebase",
-                            faceVerified = true,
-                            hasExplicitUsername = false
-                        )
+                    val session = AuthSession(
+                        userId = user.userId,
+                        email = user.email,
+                        accessToken = user.token,
+                        displayName = user.fullName.ifBlank { user.username },
+                        username = user.username,
+                        xfxId = user.xfxId,
+                        avatarUrl = user.avatarUrl,
+                        faceVerificationUrl = user.faceVerificationUrl,
+                        faceVerified = user.faceVerified,
+                        isVerified = user.isVerified,
+                        requireAdForUsernameChange = user.requireAdForUsernameChange
+                    )
+                    val needsFace = !session.faceVerified && user.isNewUser
+                    if (!needsFace) {
                         runCatching {
-                            SupabaseSessionStore(context.applicationContext).saveSession(fbSession)
+                            SessionStore(context.applicationContext).saveSession(session)
                         }
-                        if (onSupabaseAuthSuccess != null) {
-                            onSupabaseAuthSuccess(fbSession)
-                        } else {
-                            onAuthSuccess(fbUser)
-                        }
-                        return@launch
                     }
-
-                    onAuthError("Unable to complete Google Sign-In. Please try again.")
+                    onAuthSuccess(session, needsFace)
                 } else {
-                    onAuthError("Unexpected credential type")
+                    onAuthError("Unexpected credential type received.")
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+                Log.w(TAG, "Google Sign-In cancelled: ${e.message}")
                 onAuthCancelled()
             } catch (e: CancellationException) {
                 throw e
@@ -274,7 +138,7 @@ object AuthHelper {
                 Log.e(TAG, "Google Sign-In failed", e)
                 onAuthError(
                     e.localizedMessage
-                        ?: "No Google account found on this device. Add a Google account in Android Settings or sign in with Email."
+                        ?: "No Google account found on this device. Add one in Settings or sign in with Email."
                 )
             }
         }
@@ -284,26 +148,18 @@ object AuthHelper {
         credentialManager: CredentialManager?,
         scope: CoroutineScope,
         context: Context? = null,
-        supabaseAccessToken: String = "",
         onSignOutComplete: () -> Unit = {}
     ) {
         scope.launch {
             withContext(NonCancellable) {
                 try {
-                    if (supabaseAccessToken.isNotBlank()) {
-                        runCatching { SupabaseAuthService().signOut(supabaseAccessToken) }
-                    }
                     if (context != null) {
-                        runCatching { SupabaseSessionStore(context.applicationContext).clearSession() }
+                        runCatching { SessionStore(context.applicationContext).clearActiveSession() }
                     }
                     credentialManager?.clearCredentialState(ClearCredentialStateRequest())
                 } catch (e: Throwable) {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    try {
-                        Firebase.auth.signOut()
-                    } catch (_: Throwable) {
-                    }
                     onSignOutComplete()
                 }
             }

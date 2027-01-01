@@ -102,7 +102,7 @@ fun AdminPublishAppDialog(
         scope.launch {
             isUploadingIcon = true
             errorMessage = null
-            val res = viewModel.uploadStoreAssetToSupabase(
+            val res = viewModel.uploadStoreAsset(
                 uri = uri,
                 folder = "icons",
                 mimeType = "image/png",
@@ -128,7 +128,7 @@ fun AdminPublishAppDialog(
             if (detectedSize.isNotBlank() && fileSize.isBlank()) {
                 fileSize = detectedSize
             }
-            val res = viewModel.uploadStoreAssetToSupabase(
+            val res = viewModel.uploadStoreAsset(
                 uri = uri,
                 folder = "apks",
                 mimeType = "application/vnd.android.package-archive",
@@ -166,7 +166,7 @@ fun AdminPublishAppDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Admin-only Mini Store publisher • Uploads directly to Supabase store_assets",
+                    text = "Admin-only Mini Store publisher • Uploads directly to Cloudinary",
                     style = MaterialTheme.typography.labelSmall,
                     color = NeonMint
                 )

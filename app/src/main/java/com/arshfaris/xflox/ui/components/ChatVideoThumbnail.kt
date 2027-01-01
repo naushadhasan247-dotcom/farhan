@@ -126,7 +126,7 @@ private suspend fun extractVideoFrameBitmap(
 /**
  * Renders a reliable preview thumbnail for a chat video bubble:
  * 1) Cloudinary poster JPEG via Coil when available (instant & low bandwidth),
- * 2) Cached MediaMetadataRetriever frame extraction for Supabase / Firebase / local videos,
+ * 2) Cached MediaMetadataRetriever frame extraction for cloud / local videos,
  * 3) Rich dark gradient backdrop fallback if extraction is unavailable.
  */
 @Composable

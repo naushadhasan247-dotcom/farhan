@@ -37,7 +37,7 @@ class ChatMediaAndCallStateTest {
             "https://res.cloudinary.com/xflox/video/upload/so_0,w_640,q_auto/v1700/chat_videos/clip.jpg",
             deriveVideoPosterUrl(raw)
         )
-        assertNull(deriveVideoPosterUrl("https://example.supabase.co/storage/v1/object/public/media/clip.mp4"))
+        assertNull(deriveVideoPosterUrl("https://cdn.example.com/media/clip.mp4"))
     }
 
     @Test

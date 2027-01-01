@@ -379,7 +379,7 @@ object NotificationHelper {
         ) {
             return true
         }
-        // Standard 8+ char hex IDs (e.g. b31b9ba8), UUIDs, or Firebase-style 28-char tokens
+        // Standard 8+ char hex IDs (e.g. b31b9ba8), UUIDs, or 28-char server tokens
         if (clean.matches(Regex("^[0-9a-fA-F]{8,}$"))) return true
         if (clean.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F-]{8,}$"))) return true
         if (clean.length >= 24 && clean.none { it == ' ' || it == '.' || it == '_' }) return true

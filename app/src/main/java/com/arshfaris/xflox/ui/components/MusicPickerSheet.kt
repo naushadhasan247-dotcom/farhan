@@ -94,27 +94,20 @@ import com.arshfaris.xflox.ui.theme.TextSecondary
 import com.arshfaris.xflox.ui.theme.XfloxPrimaryButtonGradient
 import kotlinx.coroutines.launch
 
-private val TrendingMusicTags = listOf(
-    "Trending",
-    "Slowed & Phonk",
-    "Naat Sharif",
-    "Bollywood Hits",
-    "Punjabi Vibes",
-    "Lo-Fi Chill",
-    "Romantic"
-)
+private val TrendingMusicTags = OnlineMusicService.CURATED_CATEGORIES
 
 @Composable
 fun MusicPickerDialog(
     currentMusic: MusicAttachment?,
+    initialTab: Int = 0,
     onSelectMusic: (MusicAttachment?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Online, 1 = Device Gallery
-    var searchQuery by remember { mutableStateOf("Bollywood Hits") }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) } // 0 = Online, 1 = Device Gallery
+    var searchQuery by remember { mutableStateOf(TrendingMusicTags.firstOrNull() ?: "Phonk & Funk Slowed") }
     var tracks by remember { mutableStateOf<List<OnlineMusicTrack>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -215,7 +208,7 @@ fun MusicPickerDialog(
     }
 
     LaunchedEffect(Unit) {
-        performCategorySearch("Trending")
+        performCategorySearch(TrendingMusicTags.firstOrNull() ?: "Phonk & Funk Slowed")
     }
 
     // Zero-permission Android system document/audio picker (Play Policy compliant)
@@ -719,7 +712,7 @@ fun MusicPickerDialog(
 
     if (showFullPlayer) {
         com.arshfaris.xflox.ui.screens.MusicPlayerDialog(
-            initialCategory = if (searchQuery in TrendingMusicTags) searchQuery else "Trending",
+            initialCategory = if (searchQuery in TrendingMusicTags) searchQuery else (TrendingMusicTags.firstOrNull() ?: "Phonk & Funk Slowed"),
             onDismiss = { showFullPlayer = false }
         )
     }

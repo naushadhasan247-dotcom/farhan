@@ -273,7 +273,7 @@ fun MyAppsStoreDialog(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Creator apps added in Supabase (my_apps) or Firebase (app_config/my_apps) appear here immediately without updating X Flox.",
+                                        text = "Creator apps published on the X Flox server appear here immediately without updating the app.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary,
                                         textAlign = TextAlign.Center

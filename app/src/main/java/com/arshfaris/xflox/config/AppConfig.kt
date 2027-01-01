@@ -17,7 +17,7 @@ object AppConfig {
     fun isAdminEmail(email: String?): Boolean =
         isFounderAdminEmail(email)
 
-    // Primary & backup Gemini API keys for XAI Assistant & Help/Support (injected via GitHub Secrets / .env -> BuildConfig)
+    // Primary & backup Gemini API keys for XAI Assistant & Help/Support (injected via Secrets / .env -> BuildConfig)
     val GEMINI_API_KEY: String
         get() = sanitizeGeminiKey(BuildConfig.GEMINI_API_KEY)
 
@@ -57,7 +57,7 @@ object AppConfig {
 
     fun isGeminiConfigured(): Boolean = GEMINI_API_KEYS.isNotEmpty()
 
-    // Cloudinary configuration (injected via Secrets / .env -> BuildConfig)
+    // Cloudinary media storage configuration (sole media host; injected via Secrets / .env -> BuildConfig)
     val CLOUDINARY_CLOUD_NAME: String
         get() = BuildConfig.CLOUDINARY_CLOUD_NAME.trim()
     val CLOUDINARY_UPLOAD_PRESET: String
@@ -65,14 +65,7 @@ object AppConfig {
     val CLOUDINARY_API_KEY: String
         get() = BuildConfig.CLOUDINARY_API_KEY.trim()
 
-    // Supabase Storage fallback configuration (injected via Secrets / .env -> BuildConfig)
-    val SUPABASE_URL: String
-        get() = BuildConfig.SUPABASE_URL.trim()
-    val SUPABASE_ANON_KEY: String
-        get() = BuildConfig.SUPABASE_ANON_KEY.trim()
-    const val SUPABASE_MEDIA_BUCKET: String = "media"
-
-    // Custom Self-Owned Server URL for Mobile OTP & Global Country Auth (injected via GitHub Secrets -> BuildConfig)
+    // Custom Self-Owned Backend Server URL (Render + Neon PostgreSQL + Brevo Email OTP)
     val CUSTOM_SERVER_URL: String
         get() = BuildConfig.CUSTOM_SERVER_URL.trim().trimEnd('/')
 
@@ -82,133 +75,55 @@ object AppConfig {
         get() = BuildConfig.GITHUB_RELEASES_REPO.trim()
             .ifBlank { DEFAULT_GITHUB_RELEASES_REPO }
 
-    // Google Web Client ID resolved safely from google-services.json resources when present
-    val GOOGLE_WEB_CLIENT_ID: String = "default_web_client_id"
+    // Dynamic Google OAuth Web Client ID fetched from GET /api/config/public
+    private const val PREFS_PUBLIC_CONFIG = "xflox_public_server_config"
+    private const val KEY_GOOGLE_WEB_CLIENT_ID = "google_web_client_id"
+    private const val KEY_GOOGLE_LOGIN_ENABLED = "google_login_enabled"
+    private const val KEY_EMAIL_LOGIN_ENABLED = "email_login_enabled"
 
-    private fun getStringResourceOrEmpty(context: Context, name: String): String = try {
-        val pkgResId = context.resources.getIdentifier(name, "string", context.packageName)
-        if (pkgResId != 0) {
-            context.getString(pkgResId).trim()
-        } else if (BuildConfig.APPLICATION_ID != context.packageName) {
-            val appResId = context.resources.getIdentifier(name, "string", BuildConfig.APPLICATION_ID)
-            if (appResId != 0) context.getString(appResId).trim() else ""
-        } else {
-            ""
-        }
-    } catch (_: Throwable) {
-        ""
+    @Volatile
+    private var cachedGoogleWebClientId: String = ""
+
+    @Volatile
+    var isGoogleLoginEnabled: Boolean = true
+        private set
+
+    @Volatile
+    var isEmailLoginEnabled: Boolean = true
+        private set
+
+    fun updatePublicAuthConfig(
+        context: Context?,
+        googleWebClientId: String,
+        googleLoginEnabled: Boolean = true,
+        emailLoginEnabled: Boolean = true
+    ) {
+        val cleanId = googleWebClientId.trim()
+        cachedGoogleWebClientId = cleanId
+        isGoogleLoginEnabled = googleLoginEnabled
+        isEmailLoginEnabled = emailLoginEnabled
+        context?.applicationContext?.getSharedPreferences(PREFS_PUBLIC_CONFIG, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(KEY_GOOGLE_WEB_CLIENT_ID, cleanId)
+            ?.putBoolean(KEY_GOOGLE_LOGIN_ENABLED, googleLoginEnabled)
+            ?.putBoolean(KEY_EMAIL_LOGIN_ENABLED, emailLoginEnabled)
+            ?.apply()
     }
 
-    fun googleWebClientId(context: Context): String =
-        getStringResourceOrEmpty(context, "default_web_client_id")
-
-    private const val DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0112873527"
-    private const val DEFAULT_FIREBASE_DATABASE_URL =
-        "https://gen-lang-client-0112873527-default-rtdb.asia-southeast1.firebasedatabase.app"
-
-    private fun String.isValidRealtimeDatabaseUrl(): Boolean {
-        val normalized = trim().trimEnd('/')
-        return normalized.startsWith("https://") &&
-            !normalized.equals("https://firebasedatabase.app", ignoreCase = true) &&
-            normalized.contains('.') &&
-            !normalized.contains(' ')
-    }
-
-    fun realtimeDatabaseUrl(context: Context): String {
-        val fromConfig = getStringResourceOrEmpty(context, "firebase_database_url")
-        if (fromConfig.isValidRealtimeDatabaseUrl()) return fromConfig
-        val fromBuildConfig = BuildConfig.FIREBASE_DATABASE_URL.trim()
-        if (fromBuildConfig.isValidRealtimeDatabaseUrl()) return fromBuildConfig
-        val projectId = getStringResourceOrEmpty(context, "project_id")
-            .ifBlank { BuildConfig.FIREBASE_PROJECT_ID.trim() }
-            .ifBlank { DEFAULT_FIREBASE_PROJECT_ID }
-        return if (projectId.equals(DEFAULT_FIREBASE_PROJECT_ID, ignoreCase = true)) {
-            DEFAULT_FIREBASE_DATABASE_URL
-        } else {
-            "https://$projectId-default-rtdb.asia-southeast1.firebasedatabase.app"
+    fun googleWebClientId(context: Context): String {
+        if (cachedGoogleWebClientId.isNotBlank()) return cachedGoogleWebClientId
+        val stored = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_PUBLIC_CONFIG, Context.MODE_PRIVATE)
+                .getString(KEY_GOOGLE_WEB_CLIENT_ID, "")
+                ?.trim()
+                .orEmpty()
+        }.getOrDefault("")
+        if (stored.isNotBlank()) {
+            cachedGoogleWebClientId = stored
+            return stored
         }
-    }
-
-    @Synchronized
-    fun ensureFirebaseInitialized(context: Context): com.google.firebase.FirebaseApp? {
-        val appContext = context.applicationContext ?: context
-        return try {
-            val existing = com.google.firebase.FirebaseApp.getApps(appContext)
-            if (existing.isNotEmpty()) {
-                return existing.first()
-            }
-            val defaultInit = runCatching {
-                com.google.firebase.FirebaseApp.initializeApp(appContext)
-            }.getOrNull()
-            if (defaultInit != null) {
-                return defaultInit
-            }
-            val appId = getStringResourceOrEmpty(appContext, "google_app_id")
-                .ifBlank { BuildConfig.FIREBASE_APP_ID.trim() }
-            val apiKey = getStringResourceOrEmpty(appContext, "google_api_key")
-                .ifBlank { BuildConfig.FIREBASE_API_KEY.trim() }
-            val projectId = getStringResourceOrEmpty(appContext, "project_id")
-                .ifBlank { BuildConfig.FIREBASE_PROJECT_ID.trim() }
-                .ifBlank { DEFAULT_FIREBASE_PROJECT_ID }
-            val databaseUrl = realtimeDatabaseUrl(appContext)
-            val storageBucket = getStringResourceOrEmpty(appContext, "google_storage_bucket")
-                .ifBlank { BuildConfig.FIREBASE_STORAGE_BUCKET.trim() }
-            val gcmSenderId = getStringResourceOrEmpty(appContext, "gcm_defaultSenderId")
-
-            if (appId.isBlank() || apiKey.isBlank()) {
-                val missing = buildList {
-                    if (appId.isBlank()) add("google_app_id / FIREBASE_APP_ID")
-                    if (apiKey.isBlank()) add("google_api_key / FIREBASE_API_KEY")
-                }.joinToString(", ")
-                android.util.Log.e(
-                    "AppConfig",
-                    "FirebaseApp init skipped: missing $missing (include app/google-services.json or CI secrets)."
-                )
-                return null
-            }
-            val optionsBuilder = com.google.firebase.FirebaseOptions.Builder()
-                .setApplicationId(appId)
-                .setApiKey(apiKey)
-                .setProjectId(projectId)
-                .setDatabaseUrl(databaseUrl)
-            if (storageBucket.isNotBlank()) {
-                optionsBuilder.setStorageBucket(storageBucket)
-            }
-            if (gcmSenderId.isNotBlank()) {
-                optionsBuilder.setGcmSenderId(gcmSenderId)
-            }
-            com.google.firebase.FirebaseApp.initializeApp(appContext, optionsBuilder.build())
-        } catch (t: Throwable) {
-            android.util.Log.e("AppConfig", "FirebaseApp init failed", t)
-            null
-        }
-    }
-
-    fun firebaseDatabase(context: Context): com.google.firebase.database.FirebaseDatabase {
-        val appContext = context.applicationContext ?: context
-        val firebaseApp = ensureFirebaseInitialized(appContext)
-            ?: com.google.firebase.FirebaseApp.getApps(appContext).firstOrNull()
-        val url = realtimeDatabaseUrl(appContext)
-        return try {
-            when {
-                firebaseApp != null && url.isValidRealtimeDatabaseUrl() ->
-                    com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp, url)
-                firebaseApp != null ->
-                    com.google.firebase.database.FirebaseDatabase.getInstance(firebaseApp)
-                else ->
-                    throw IllegalStateException(
-                        "FirebaseApp could not be initialized: missing Firebase configuration " +
-                            "(add app/google-services.json or FIREBASE_APP_ID/FIREBASE_API_KEY secrets)."
-                    )
-            }
-        } catch (e: IllegalStateException) {
-            val retryApp = ensureFirebaseInitialized(appContext) ?: throw e
-            if (url.isValidRealtimeDatabaseUrl()) {
-                com.google.firebase.database.FirebaseDatabase.getInstance(retryApp, url)
-            } else {
-                com.google.firebase.database.FirebaseDatabase.getInstance(retryApp)
-            }
-        }
+        return ""
     }
 
     // Real-time Calling App IDs (injected via Secrets / .env -> BuildConfig)
@@ -267,14 +182,6 @@ object AppConfig {
             CLOUDINARY_UPLOAD_PRESET.isConfiguredValue("your-upload-preset", "placeholder") &&
             CLOUDINARY_TOKEN_REGEX.matches(CLOUDINARY_CLOUD_NAME) &&
             CLOUDINARY_TOKEN_REGEX.matches(CLOUDINARY_UPLOAD_PRESET)
-
-    fun isSupabaseConfigured(): Boolean =
-        SUPABASE_URL.isConfiguredValue("your-project-ref", "placeholder") &&
-            SUPABASE_ANON_KEY.isConfiguredValue("your-supabase-anon-key", "placeholder") &&
-            SUPABASE_URL.startsWith("https://") &&
-            !SUPABASE_URL.contains(' ') &&
-            SUPABASE_ANON_KEY.length >= 20 &&
-            !SUPABASE_ANON_KEY.contains(' ')
 
     fun isCustomServerConfigured(): Boolean {
         val url = CUSTOM_SERVER_URL

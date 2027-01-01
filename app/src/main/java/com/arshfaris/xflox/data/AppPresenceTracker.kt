@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Tracks foreground/background app lifecycle via ProcessLifecycleOwner and
- * immediately pushes profiles.is_online / profiles.last_seen to Supabase.
+ * immediately pushes online status / last seen to the X Flox server.
  */
 object AppPresenceTracker : DefaultLifecycleObserver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

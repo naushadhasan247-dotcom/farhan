@@ -163,7 +163,7 @@ fun AccountSwitcherBottomSheet(
                                 FounderAnimatedGoldAvatarRing(avatarSize = 44.dp) {
                                     UserAvatar(
                                         photoUrl = session.avatarUrl,
-                                        displayName = session.fullName.ifBlank { displayHandle },
+                                        displayName = session.displayName.ifBlank { displayHandle },
                                         size = 44.dp
                                     )
                                 }
@@ -182,7 +182,7 @@ fun AccountSwitcherBottomSheet(
                                 ) {
                                     UserAvatar(
                                         photoUrl = session.avatarUrl,
-                                        displayName = session.fullName.ifBlank { displayHandle },
+                                        displayName = session.displayName.ifBlank { displayHandle },
                                         size = 44.dp
                                     )
                                 }
@@ -209,7 +209,7 @@ fun AccountSwitcherBottomSheet(
                                     }
                                 }
                                 Text(
-                                    text = session.fullName.ifBlank { "@$displayHandle" }
+                                    text = session.displayName.ifBlank { "@$displayHandle" }
                                         .takeUnless { it.contains("@") && it.contains(".") }
                                         ?: "@$displayHandle",
                                     style = MaterialTheme.typography.bodySmall,

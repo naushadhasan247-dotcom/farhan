@@ -53,6 +53,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -162,7 +163,9 @@ import com.arshfaris.xflox.camera.TrackedFaceState
 import com.arshfaris.xflox.camera.TwinCloneCompositor
 import com.arshfaris.xflox.camera.TwinCloneStage
 import com.arshfaris.xflox.camera.TwinSplitLayout
+import com.arshfaris.xflox.data.LocationPlace
 import com.arshfaris.xflox.data.MusicAttachment
+import com.arshfaris.xflox.data.OnlineMusicService
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
 import com.arshfaris.xflox.model.ArFaceFilter
 import com.arshfaris.xflox.model.CameraFilterPreset
@@ -170,18 +173,32 @@ import com.arshfaris.xflox.model.CaptureDestination
 import com.arshfaris.xflox.model.FilterCategory
 import com.arshfaris.xflox.model.loadOrientedBitmap
 import com.arshfaris.xflox.notifications.BeatAudioReactiveEngine
+import com.arshfaris.xflox.camera.DiamondFilterShader
 import com.arshfaris.xflox.ui.components.ArLensCarouselRow
 import com.arshfaris.xflox.ui.components.BeatSyncDialog
+import com.arshfaris.xflox.ui.components.BeautyLaserGestureTrack
 import com.arshfaris.xflox.ui.components.CameraProFxRail
+import com.arshfaris.xflox.ui.components.ComposerTextOverlay
+import com.arshfaris.xflox.ui.components.CyberGlassPostComposer
+import com.arshfaris.xflox.ui.components.DiamondCameraBottomDock
+import com.arshfaris.xflox.ui.components.DiamondCrystalFxRail
+import com.arshfaris.xflox.ui.components.DiamondFiltersGridSheet
+import com.arshfaris.xflox.ui.components.DiamondVWingFilterCarousel
+import com.arshfaris.xflox.ui.components.DynamicIslandCameraTopBar
 import com.arshfaris.xflox.ui.components.FilterCategoryTabsRow
 import com.arshfaris.xflox.ui.components.FilterCarouselRow
 import com.arshfaris.xflox.ui.components.FilteredVideoPlayerView
+import com.arshfaris.xflox.ui.components.FrontScreenRingLightOverlay
 import com.arshfaris.xflox.ui.components.GreenScreenPickerRow
+import com.arshfaris.xflox.ui.components.HideFromDialog
 import com.arshfaris.xflox.ui.components.InstagramFilterAtmosphereOverlay
 import com.arshfaris.xflox.ui.components.LiveArFaceOverlayCanvas
+import com.arshfaris.xflox.ui.components.LocationPickerDialog
 import com.arshfaris.xflox.ui.components.MusicPickerDialog
 import com.arshfaris.xflox.ui.components.StudioEffectDeckMode
 import com.arshfaris.xflox.ui.components.StudioEffectModeSwitcher
+import com.arshfaris.xflox.ui.components.TagPeopleDialog
+import com.arshfaris.xflox.ui.components.TextOverlayEditorDialog
 import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.TwinCloneControlsBar
 import com.arshfaris.xflox.ui.components.TwinCloneViewfinderOverlay
@@ -212,7 +229,8 @@ fun CreateScreen(
     viewModel: XfloxViewModel,
     onPublished: (CaptureDestination) -> Unit,
     onOpenProfile: () -> Unit,
-    isCameraActive: Boolean = true
+    isCameraActive: Boolean = true,
+    onClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -236,8 +254,13 @@ fun CreateScreen(
     var destination by remember { mutableStateOf(CaptureDestination.FEED) }
     var storyAudience by remember { mutableStateOf("PUBLIC") }
     var isVideoMode by remember { mutableStateOf(false) }
-    var useFrontCamera by remember { mutableStateOf(false) }
+    var useFrontCamera by remember { mutableStateOf(true) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var ringLightEnabled by remember { mutableStateOf(false) }
+    var selectedDiamondFilter by remember { mutableStateOf(DiamondFilterShader.NORMAL) }
+    var fairGlowPercent by remember { mutableFloatStateOf(0.85f) }
+    var isAdjustingGlow by remember { mutableStateOf(false) }
+    var showFiltersGridSheet by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(CameraFilterPreset.ORIGINAL) }
     var selectedCategory by remember { mutableStateOf(FilterCategory.ALL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
@@ -254,9 +277,21 @@ fun CreateScreen(
     var isBakingFilter by remember { mutableStateOf(false) }
     var selectedMusic by remember { mutableStateOf<MusicAttachment?>(null) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var musicPickerInitialTab by remember { mutableIntStateOf(0) }
     var showProEditor by remember { mutableStateOf(false) }
     var editorBakedPhoto by remember { mutableStateOf(false) }
     var showBeatSyncDialog by remember { mutableStateOf(false) }
+    var selectedLocation by remember { mutableStateOf<LocationPlace?>(null) }
+    var taggedUserUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hiddenUserUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var textOverlays by remember { mutableStateOf<List<ComposerTextOverlay>>(emptyList()) }
+    val allUsers by viewModel.users.collectAsStateWithLifecycle()
+    val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    LaunchedEffect(currentUserProfile.hiddenStoryUsers) {
+        if (hiddenUserUids.isEmpty() && currentUserProfile.hiddenStoryUsers.isNotEmpty()) {
+            hiddenUserUids = currentUserProfile.hiddenStoryUsers.toSet()
+        }
+    }
 
     var isRecording by remember { mutableStateOf(false) }
     var isFinalizingVideo by remember { mutableStateOf(false) }
@@ -342,6 +377,10 @@ fun CreateScreen(
         }
     }
 
+    LaunchedEffect(selectedDiamondFilter, fairGlowPercent) {
+        aiGreenScreenEngine.setFairGlowStrength(selectedDiamondFilter.effectiveFairGlow(fairGlowPercent))
+    }
+
     DisposableEffect(aiGreenScreenEngine, faceArEngine) {
         onDispose {
             timerJob?.cancel()
@@ -413,48 +452,31 @@ fun CreateScreen(
         }
     }
 
-    val systemPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { saved ->
-        val uri = pendingSystemPhotoUri
-        pendingSystemPhotoUri = null
-        if (saved && uri != null) {
-            capturedIsVideo = false
-            capturedUri = uri
-        }
-    }
-
-    val systemVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
-    ) { saved ->
-        val uri = pendingSystemVideoUri
-        pendingSystemVideoUri = null
-        if (saved && uri != null) {
-            capturedIsVideo = true
-            capturedUri = uri
-            if (destination == CaptureDestination.FEED) {
-                isVideoMode = true
+    val deviceAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
             }
+            selectedMusic = OnlineMusicService.resolveLocalAudioInfo(context, uri)
         }
     }
 
-    fun launchSystemCamera() {
-        if (isVideoMode) {
-            val outFile = File(context.cacheDir, "xflox_cam_vid_${System.currentTimeMillis()}.mp4")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-            pendingSystemVideoUri = uri
-            runCatching { systemVideoLauncher.launch(uri) }
-                .onFailure {
-                    viewModel.postStatusMessage("System video camera unavailable — enable Camera permission or pick from Gallery")
-                }
+    fun retryInAppCamera() {
+        syntheticColorBarsDetected = false
+        cameraBindFailed = false
+        frameVerifiedReal = !isEmulatorEnv
+        cameraRetryNonce += 1
+        if (!hasCameraPermission) {
+            cameraPermissionLauncher.launch(
+                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            )
         } else {
-            val outFile = File(context.cacheDir, "xflox_cam_pic_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-            pendingSystemPhotoUri = uri
-            runCatching { systemPhotoLauncher.launch(uri) }
-                .onFailure {
-                    viewModel.postStatusMessage("System camera unavailable — enable Camera permission or pick from Gallery")
-                }
+            viewModel.postStatusMessage("Reconnecting In-App AR Camera Studio...")
         }
     }
 
@@ -776,21 +798,44 @@ fun CreateScreen(
     }
 
     // Apply GPU hardware ColorMatrixColorFilter directly onto PreviewView's TextureView
-    LaunchedEffect(cameraBound, selectedFilter, filterIntensity, snapseedAdjustments, showLiveCameraFeed, capturedUri) {
+    LaunchedEffect(
+        cameraBound,
+        selectedDiamondFilter,
+        fairGlowPercent,
+        selectedFilter,
+        filterIntensity,
+        snapseedAdjustments,
+        showLiveCameraFeed,
+        capturedUri
+    ) {
         if (showLiveCameraFeed && capturedUri == null) {
-            applyFilterToPreviewView(previewView, selectedFilter, filterIntensity, snapseedAdjustments)
+            applyFilterToPreviewView(
+                previewView = previewView,
+                filter = selectedFilter,
+                intensity = filterIntensity,
+                snapseedAdjustments = snapseedAdjustments,
+                diamondShader = selectedDiamondFilter,
+                fairGlowPercent = fairGlowPercent
+            )
             if (findTextureView(previewView) == null) {
                 delay(90L)
-                applyFilterToPreviewView(previewView, selectedFilter, filterIntensity, snapseedAdjustments)
+                applyFilterToPreviewView(
+                    previewView = previewView,
+                    filter = selectedFilter,
+                    intensity = filterIntensity,
+                    snapseedAdjustments = snapseedAdjustments,
+                    diamondShader = selectedDiamondFilter,
+                    fairGlowPercent = fairGlowPercent
+                )
             }
         } else {
             applyFilterToPreviewView(previewView, CameraFilterPreset.ORIGINAL, 1f)
         }
     }
 
-    // Periodically capture a lightweight 128x128 live thumbnail so every filter circle shows real preview
-    LaunchedEffect(cameraBound, showLiveCameraFeed, capturedUri, effectDeckMode, frameVerifiedReal) {
-        if (!cameraBound || !showLiveCameraFeed || !frameVerifiedReal || capturedUri != null || effectDeckMode != StudioEffectDeckMode.COLOR_LUTS) {
+    // Periodically capture a lightweight 128x128 live thumbnail so EVERY V-Wing diamond shows the real live face
+    LaunchedEffect(cameraBound, showLiveCameraFeed, capturedUri, frameVerifiedReal) {
+        if (!cameraBound || !showLiveCameraFeed || !frameVerifiedReal || capturedUri != null) {
             return@LaunchedEffect
         }
         while (true) {
@@ -808,7 +853,7 @@ fun CreateScreen(
                     liveFilterThumbnail = thumb
                 }
             }
-            delay(650L)
+            delay(360L)
         }
     }
 
@@ -858,9 +903,9 @@ fun CreateScreen(
         }
     }
 
-    LaunchedEffect(flashMode, isVideoMode, isRecording, boundCamera) {
+    LaunchedEffect(flashMode, ringLightEnabled, useFrontCamera, isVideoMode, isRecording, boundCamera) {
         imageCapture?.flashMode = flashMode
-        val torchOn = (isVideoMode || isRecording) && flashMode == ImageCapture.FLASH_MODE_ON
+        val torchOn = !useFrontCamera && (ringLightEnabled || ((isVideoMode || isRecording) && flashMode == ImageCapture.FLASH_MODE_ON))
         boundCamera?.cameraControl?.enableTorch(torchOn)
     }
 
@@ -869,7 +914,7 @@ fun CreateScreen(
             if (isEmulatorEnv) {
                 viewModel.postStatusMessage("Emulator virtual camera shows test blocks — pick a photo from Gallery or run on a real phone.")
             } else {
-                launchSystemCamera()
+                retryInAppCamera()
             }
             return
         }
@@ -970,7 +1015,7 @@ fun CreateScreen(
             if (isEmulatorEnv) {
                 viewModel.postStatusMessage("Emulator virtual camera shows test blocks — pick a video from Gallery or run on a real phone.")
             } else {
-                launchSystemCamera()
+                retryInAppCamera()
             }
             return
         }
@@ -979,7 +1024,7 @@ fun CreateScreen(
             if (isEmulatorEnv) {
                 viewModel.postStatusMessage("Emulator virtual camera shows test blocks — pick a video from Gallery or run on a real phone.")
             } else {
-                launchSystemCamera()
+                retryInAppCamera()
             }
             return
         }
@@ -1091,9 +1136,26 @@ fun CreateScreen(
             caption = caption,
             onCaptionChange = { caption = it.take(220) },
             selectedMusic = selectedMusic,
-            onOpenMusicPicker = { showMusicPicker = true },
+            onOpenMusicPicker = {
+                musicPickerInitialTab = 0
+                showMusicPicker = true
+            },
+            onOpenDeviceAudio = { deviceAudioPicker.launch(arrayOf("audio/*")) },
             onOpenProEditor = { showProEditor = true },
             onClearMusic = { selectedMusic = null },
+            users = allUsers,
+            currentUserUid = currentUserProfile.uid,
+            selectedLocation = selectedLocation,
+            onSelectLocation = { selectedLocation = it },
+            taggedUserUids = taggedUserUids,
+            onTaggedUsersChange = { taggedUserUids = it },
+            hiddenUserUids = hiddenUserUids,
+            onHiddenUsersChange = {
+                hiddenUserUids = it
+                viewModel.setHiddenStoryUsers(it.toList())
+            },
+            textOverlays = textOverlays,
+            onTextOverlaysChange = { textOverlays = it },
             isGeneratingCaption = isGeneratingCaption,
             onGenerateAiCaption = {
                 val combinedEffectName = listOfNotNull(
@@ -1114,22 +1176,32 @@ fun CreateScreen(
                 capturedUri = null
                 caption = ""
                 selectedMusic = null
+                selectedLocation = null
+                taggedUserUids = emptySet()
+                textOverlays = emptyList()
                 editorBakedPhoto = false
                 snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
                 showSnapseedSliders = false
             },
             onPublish = {
                 scope.launch {
+                    val hasDiamondEffect = selectedDiamondFilter != DiamondFilterShader.NORMAL || fairGlowPercent > 0.02f
                     val hasColorEffect = !editorBakedPhoto && (
-                        (selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f) ||
+                        hasDiamondEffect ||
+                            (selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f) ||
                             !snapseedAdjustments.isDefault
                         )
                     val hasArEffect = selectedArFilter != ArFaceFilter.NONE
                     val cleanEffectLabel = listOfNotNull(
-                        selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f },
+                        selectedDiamondFilter.displayName.takeIf { selectedDiamondFilter != DiamondFilterShader.NORMAL },
+                        selectedFilter.displayName.takeIf {
+                            selectedDiamondFilter == DiamondFilterShader.NORMAL &&
+                                selectedFilter != CameraFilterPreset.ORIGINAL && filterIntensity > 0.01f
+                        },
+                        "Fair ${(fairGlowPercent * 100).toInt()}%".takeIf { fairGlowPercent > 0.05f },
                         selectedArFilter.displayName.takeIf { hasArEffect },
                         "Pro Tune".takeIf { !snapseedAdjustments.isDefault }
-                    ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
+                    ).joinToString(" • ").ifBlank { DiamondFilterShader.NORMAL.displayName }
 
                     var uploadUri = currentPreviewUri
                     var publishFilterName = if (editorBakedPhoto) "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel" else cleanEffectLabel
@@ -1146,7 +1218,9 @@ fun CreateScreen(
                                     arFilter = selectedArFilter,
                                     faceArEngine = faceArEngine,
                                     fallbackFaces = trackedFaces,
-                                    snapseedAdjustments = snapseedAdjustments
+                                    snapseedAdjustments = snapseedAdjustments,
+                                    diamondShader = selectedDiamondFilter,
+                                    fairGlowAmount = fairGlowPercent
                                 )
                                 publishFilterName = "${CameraFilterPreset.BAKED_PREFIX}$cleanEffectLabel"
                             } else {
@@ -1158,7 +1232,9 @@ fun CreateScreen(
                                     arFilter = selectedArFilter,
                                     faceArEngine = faceArEngine,
                                     fallbackFaces = trackedFaces,
-                                    snapseedAdjustments = snapseedAdjustments
+                                    snapseedAdjustments = snapseedAdjustments,
+                                    diamondShader = selectedDiamondFilter,
+                                    fairGlowAmount = fairGlowPercent
                                 )
                                 uploadUri = bakedVidUri
                                 if (wasBaked) {
@@ -1177,19 +1253,37 @@ fun CreateScreen(
                     } else {
                         destination
                     }
+                    val locName = selectedLocation?.name.orEmpty()
+                    val locLat = selectedLocation?.lat ?: 0.0
+                    val locLng = selectedLocation?.lng ?: 0.0
+                    val taggedList = taggedUserUids.toList()
+                    val hiddenList = hiddenUserUids.toList()
+                    val resetDraft: () -> Unit = {
+                        capturedUri = null
+                        caption = ""
+                        selectedMusic = null
+                        selectedLocation = null
+                        taggedUserUids = emptySet()
+                        textOverlays = emptyList()
+                        snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+                        showSnapseedSliders = false
+                    }
                     when (targetDest) {
                         CaptureDestination.FEED -> {
                             viewModel.publishFeedPost(
                                 mediaUri = uploadUri,
                                 isVideo = capturedIsVideo,
                                 caption = caption,
-                                filterName = publishFilterName
+                                filterName = publishFilterName,
+                                music = selectedMusic,
+                                audience = storyAudience,
+                                locationName = locName,
+                                locationLat = locLat,
+                                locationLng = locLng,
+                                taggedUsers = taggedList,
+                                hiddenUserUids = hiddenList
                             ) {
-                                capturedUri = null
-                                caption = ""
-                                selectedMusic = null
-                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
-                                showSnapseedSliders = false
+                                resetDraft()
                                 onPublished(CaptureDestination.FEED)
                             }
                         }
@@ -1198,13 +1292,15 @@ fun CreateScreen(
                                 videoUri = uploadUri,
                                 caption = caption,
                                 filterName = publishFilterName,
-                                music = selectedMusic
+                                music = selectedMusic,
+                                audience = storyAudience,
+                                locationName = locName,
+                                locationLat = locLat,
+                                locationLng = locLng,
+                                taggedUsers = taggedList,
+                                hiddenUserUids = hiddenList
                             ) {
-                                capturedUri = null
-                                caption = ""
-                                selectedMusic = null
-                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
-                                showSnapseedSliders = false
+                                resetDraft()
                                 onPublished(CaptureDestination.REELS)
                             }
                         }
@@ -1215,13 +1311,14 @@ fun CreateScreen(
                                 caption = caption,
                                 filterName = publishFilterName,
                                 audience = storyAudience,
-                                music = selectedMusic
+                                music = selectedMusic,
+                                locationName = locName,
+                                locationLat = locLat,
+                                locationLng = locLng,
+                                taggedUsers = taggedList,
+                                hiddenUserUids = hiddenList
                             ) {
-                                capturedUri = null
-                                caption = ""
-                                selectedMusic = null
-                                snapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
-                                showSnapseedSliders = false
+                                resetDraft()
                                 onPublished(CaptureDestination.STORY)
                             }
                         }
@@ -1232,6 +1329,7 @@ fun CreateScreen(
         if (showMusicPicker) {
             MusicPickerDialog(
                 currentMusic = selectedMusic,
+                initialTab = musicPickerInitialTab,
                 onSelectMusic = { selectedMusic = it },
                 onDismiss = { showMusicPicker = false }
             )
@@ -1268,7 +1366,7 @@ fun CreateScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // True Edge-to-Edge Full-Screen Camera Viewfinder (Reels / Story / Feed)
+        // True Edge-to-Edge Full-Screen Diamond-Prism Camera Viewfinder
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1278,36 +1376,45 @@ fun CreateScreen(
                     )
                 )
                 .clipToBounds()
-                .pointerInput(selectedFilter, selectedArFilter, effectDeckMode) {
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (!isRecording) {
+                                useFrontCamera = !useFrontCamera
+                            }
+                        }
+                    )
+                }
+                .pointerInput(selectedDiamondFilter) {
                     detectDragGestures(
-                        onDragStart = { dragAccumulator = 0f },
+                        onDragStart = {
+                            dragAccumulator = 0f
+                            isAdjustingGlow = false
+                        },
+                        onDragEnd = { isAdjustingGlow = false },
+                        onDragCancel = { isAdjustingGlow = false },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            // Horizontal drag for filter/lens switching
-                            dragAccumulator += dragAmount.x
-                            val threshold = 110f
-                            if (dragAccumulator <= -threshold) {
-                                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
-                                    val entries = ArFaceFilter.entries
-                                    val nextIdx = (entries.indexOf(selectedArFilter) + 1) % entries.size
-                                    selectedArFilter = entries[nextIdx]
-                                } else {
-                                    val entries = CameraFilterPreset.entries
-                                    val nextIdx = (entries.indexOf(selectedFilter) + 1) % entries.size
-                                    selectedFilter = entries[nextIdx]
+                            if (abs(dragAmount.y) > abs(dragAmount.x) * 1.15f) {
+                                // Smooth vertical swipe anywhere on screen adjusts Fair Glow & Skin Smoothing (0%..100%)
+                                isAdjustingGlow = true
+                                fairGlowPercent = (fairGlowPercent - dragAmount.y / 680f).coerceIn(0f, 1f)
+                            } else {
+                                // Horizontal drag cycles cleanly through the 20 Diamond-Prism shaders
+                                dragAccumulator += dragAmount.x
+                                val threshold = 110f
+                                val entries = DiamondFilterShader.entries
+                                if (dragAccumulator <= -threshold) {
+                                    val next = entries[(entries.indexOf(selectedDiamondFilter) + 1) % entries.size]
+                                    selectedDiamondFilter = next
+                                    selectedFilter = next.legacyPreset
+                                    dragAccumulator = 0f
+                                } else if (dragAccumulator >= threshold) {
+                                    val prev = entries[(entries.indexOf(selectedDiamondFilter) - 1 + entries.size) % entries.size]
+                                    selectedDiamondFilter = prev
+                                    selectedFilter = prev.legacyPreset
+                                    dragAccumulator = 0f
                                 }
-                                dragAccumulator = 0f
-                            } else if (dragAccumulator >= threshold) {
-                                if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
-                                    val entries = ArFaceFilter.entries
-                                    val prevIdx = (entries.indexOf(selectedArFilter) - 1 + entries.size) % entries.size
-                                    selectedArFilter = entries[prevIdx]
-                                } else {
-                                    val entries = CameraFilterPreset.entries
-                                    val prevIdx = (entries.indexOf(selectedFilter) - 1 + entries.size) % entries.size
-                                    selectedFilter = entries[prevIdx]
-                                }
-                                dragAccumulator = 0f
                             }
                         }
                     )
@@ -1317,7 +1424,14 @@ fun CreateScreen(
                 AndroidView(
                     factory = { previewView },
                     update = { pv ->
-                        applyFilterToPreviewView(pv, selectedFilter, filterIntensity, snapseedAdjustments)
+                        applyFilterToPreviewView(
+                            previewView = pv,
+                            filter = selectedFilter,
+                            intensity = filterIntensity,
+                            snapseedAdjustments = snapseedAdjustments,
+                            diamondShader = selectedDiamondFilter,
+                            fairGlowPercent = fairGlowPercent
+                        )
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1361,7 +1475,7 @@ fun CreateScreen(
                             } else if (isEmulatorEnv) {
                                 "Emulator virtual camera pattern hidden — pick a photo/video from Gallery to apply filters, or open on a real phone."
                             } else {
-                                "Live camera sensor unavailable here — open your device's native camera or retry."
+                                "Live camera sensor unavailable here — retry in-app camera or pick from Gallery."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
@@ -1396,14 +1510,14 @@ fun CreateScreen(
                                             }
                                             galleryPicker.launch(PickVisualMediaRequest(visualType))
                                         } else {
-                                            launchSystemCamera()
+                                            retryInAppCamera()
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
                                 ) {
                                     Text(
-                                        text = if (isEmulatorEnv) "Open Gallery" else "System Camera",
+                                        text = if (isEmulatorEnv) "Open Gallery" else "Retry AR Camera",
                                         color = Color.Black,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1426,54 +1540,30 @@ fun CreateScreen(
                 }
             }
 
-            // Live AI Magic Green Screen composited output (ML Kit Selfie Segmentation)
+            // Real-time DSLR Background Bokeh / Selfie Segmentation live output
             val liveGreenFrame = greenScreenFrame
-            val liveWarpFrame = warpedPreviewFrame
             if (showLiveCameraFeed && greenScreenMode != GreenScreenMode.OFF && liveGreenFrame != null && !liveGreenFrame.isRecycled) {
                 Image(
                     bitmap = liveGreenFrame.asImageBitmap(),
-                    contentDescription = "AI Magic Green Screen preview",
+                    contentDescription = "Real-time DSLR Bokeh preview",
                     contentScale = ContentScale.Crop,
-                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (showLiveCameraFeed && selectedArFilter.requiresBitmapWarp && liveWarpFrame != null && !liveWarpFrame.isRecycled) {
-                Image(
-                    bitmap = liveWarpFrame.asImageBitmap(),
-                    contentDescription = "Live Big Eyes AR warp preview",
-                    contentScale = ContentScale.Crop,
-                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
+                    colorFilter = selectedDiamondFilter.toComposeColorFilter(fairGlow = fairGlowPercent * 0.4f, intensity = 1f),
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Twin / Clone split divider + transparent freeze-frame preview of Part 1
-            TwinCloneViewfinderOverlay(
-                stage = twinStage,
-                layout = twinLayout,
-                part1FreezeBitmap = twinPart1FreezeBitmap
-            )
-
-            // Live 60fps Snapchat-style ML Kit AR Face Tracking Overlay
-            if (showLiveCameraFeed && frameVerifiedReal && selectedArFilter != ArFaceFilter.NONE) {
-                LiveArFaceOverlayCanvas(
-                    faces = trackedFaces,
-                    arFilter = selectedArFilter,
-                    centerCropMatch = true
-                )
-            }
-
-            if (showLiveCameraFeed && frameVerifiedReal) {
+            // Subtle vignette / soft atmospheric shader pass (zero crude 2D cartoonish face drawings)
+            if (showLiveCameraFeed && frameVerifiedReal && selectedDiamondFilter != DiamondFilterShader.NORMAL) {
                 InstagramFilterAtmosphereOverlay(
-                    filter = selectedFilter,
-                    intensity = filterIntensity,
+                    filter = selectedDiamondFilter.legacyPreset,
+                    intensity = filterIntensity * 0.55f,
                     applyFallbackTint = false,
                     beatEnergy = liveBeatEnergy
                 )
-                com.arshfaris.xflox.ui.components.SnapseedVignetteOverlay(
-                    vignette = snapseedAdjustments.vignette
-                )
             }
+
+            // Front-screen studio Ring-Light glow border (low-light illumination)
+            FrontScreenRingLightOverlay(enabled = ringLightEnabled && useFrontCamera)
 
             if (isFinalizingVideo) {
                 Box(
@@ -1530,606 +1620,231 @@ fun CreateScreen(
             }
         }
 
-        // Non-overlapping vertical HUD layout: Top Bar -> Flexible Rail Area -> Bottom Deck
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-        // Top Translucent Gradient Protection + Floating Studio HUD
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .border(1.dp, GlassBorderLight, RoundedCornerShape(999.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CaptureDestination.entries.forEach { dest ->
-                        val active = destination == dest
-                        val pillColor by animateColorAsState(
-                            targetValue = if (active) NeonMagenta else Color.Transparent,
-                            label = "destPill"
+        // Futuristic Diamond-Prism Live-Preview Camera HUD (Zero Bulky Slider Boxes)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Center Dynamic Island + Left ✕ Orb + Right Ring ⚡ Flip Dual Orb
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent)
                         )
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(pillColor)
-                                .clickable {
-                                    destination = dest
-                                    if (dest == CaptureDestination.REELS) {
-                                        isVideoMode = true
-                                    }
-                                }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                                .testTag("create_dest_${dest.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = dest.label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            flashMode = when (flashMode) {
-                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                                else -> ImageCapture.FLASH_MODE_OFF
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("camera_flash_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.62f))
-                                .border(1.dp, GlassBorderLight, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val flashIcon = when (flashMode) {
-                                ImageCapture.FLASH_MODE_ON -> Icons.Rounded.FlashOn
-                                ImageCapture.FLASH_MODE_AUTO -> Icons.Rounded.FlashAuto
-                                else -> Icons.Rounded.FlashOff
-                            }
-                            Icon(
-                                imageVector = flashIcon,
-                                contentDescription = "Toggle flash",
-                                tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else NeonOrange,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { useFrontCamera = !useFrontCamera },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("camera_flip_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.62f))
-                                .border(1.dp, GlassBorderLight, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Cameraswitch,
-                                contentDescription = "Flip camera",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    TopProfileCrownButton(
-                        onClick = onOpenProfile,
-                        testTag = "top_profile_button"
                     )
-                }
-            }
+                    .statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                DynamicIslandCameraTopBar(
+                    selectedMusic = selectedMusic,
+                    ringLightEnabled = ringLightEnabled,
+                    onCloseClick = {
+                        if (isRecording) {
+                            toggleVideoRecording()
+                        } else if (countdownRemaining > 0) {
+                            timerJob?.cancel()
+                            countdownRemaining = 0
+                        } else {
+                            onClose()
+                        }
+                    },
+                    onAudioClick = {
+                        musicPickerInitialTab = 0
+                        showMusicPicker = true
+                    },
+                    onToggleRingLight = { ringLightEnabled = !ringLightEnabled },
+                    onFlipCamera = {
+                        if (!isRecording) {
+                            useFrontCamera = !useFrontCamera
+                        }
+                    }
+                )
 
-            // Floating Recording / Active Filter & FX Pill
-            if (isRecording) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, NeonDanger, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    val mins = recordingSeconds / 60
-                    val secs = recordingSeconds % 60
-                    Text(
-                        text = String.format(Locale.US, "REC • %02d:%02d", mins, secs),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = NeonDanger
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (selectedFilter != CameraFilterPreset.ORIGINAL) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.56f))
-                                .border(1.dp, selectedFilter.glowAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = selectedFilter.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    if (selectedArFilter != ArFaceFilter.NONE) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.62f))
-                                .border(1.dp, selectedArFilter.accentColor.copy(alpha = 0.88f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = selectedArFilter.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = selectedArFilter.accentColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    if (captureSpeed != 1f) {
-                        val spLabel = when {
-                            captureSpeed < 0.75f -> "0.5x"
-                            captureSpeed > 1.75f -> "2x"
-                            captureSpeed > 1.25f -> "1.5x"
-                            else -> "1x"
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.62f))
-                                .border(1.dp, NeonMagenta.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = spLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = NeonMagenta,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                if (isRecording) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .border(1.dp, NeonCyan.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(1.dp, NeonDanger, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 14.dp, vertical = 5.dp)
                     ) {
+                        val mins = recordingSeconds / 60
+                        val secs = recordingSeconds % 60
                         Text(
-                            text = if (showLiveCameraFeed && frameVerifiedReal) {
-                                "AR Studio • ${CameraFilterPreset.entries.size - 1} LUTs"
-                            } else {
-                                "${CameraFilterPreset.entries.size - 1} LUTs • ${ArFaceFilter.entries.size - 1} AR"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = NeonCyan,
-                            maxLines = 1
+                            text = String.format(Locale.US, "REC • %02d:%02d", mins, secs),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = NeonDanger
                         )
                     }
                 }
             }
 
-            if (twinStage != TwinCloneStage.OFF) {
-                TwinCloneControlsBar(
-                    stage = twinStage,
-                    layout = twinLayout,
-                    onSelectLayout = { twinLayout = it },
-                    onResetPart1 = { resetTwinClonePart1() },
-                    onCloseTwin = {
-                        resetTwinClonePart1()
-                        twinStage = TwinCloneStage.OFF
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
-            }
-        }
-
-        // Flexible middle layer guarantees right-side FX rail NEVER overlaps the bottom intensity slider or deck
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            if (countdownRemaining > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(96.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(2.5.dp, NeonCyan, CircleShape)
-                        .clickable {
-                            timerJob?.cancel()
-                            countdownRemaining = 0
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "$countdownRemaining",
-                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
-                    )
-                }
-            }
-
-            // Right-edge Floating Pro FX Rail (Twin, AI BG, Beat, Timer, Speed) cleanly stacked with 12.dp spacing
-            CameraProFxRail(
-                twinActive = twinStage != TwinCloneStage.OFF,
-                greenScreenActive = greenScreenMode != GreenScreenMode.OFF || showGreenScreenPicker,
-                timerSeconds = timerSeconds,
-                captureSpeed = captureSpeed,
-                onToggleTwin = {
-                    if (twinStage == TwinCloneStage.OFF) {
-                        twinStage = TwinCloneStage.READY_PART_1
-                        viewModel.postStatusMessage("Twin Clone ON: Record Part 1 in the highlighted half!")
-                    } else {
-                        resetTwinClonePart1()
-                        twinStage = TwinCloneStage.OFF
-                    }
-                },
-                onToggleGreenScreen = {
-                    showGreenScreenPicker = !showGreenScreenPicker
-                },
-                onOpenBeatSync = {
-                    if (!isRecording) {
-                        showBeatSyncDialog = true
-                    }
-                },
-                onCycleTimer = {
-                    if (!isRecording) {
-                        timerJob?.cancel()
-                        countdownRemaining = 0
-                        timerSeconds = when (timerSeconds) {
-                            0 -> 3
-                            3 -> 10
-                            else -> 0
-                        }
-                    }
-                },
-                onCycleSpeed = {
-                    if (!isRecording) {
-                        captureSpeed = when {
-                            captureSpeed < 0.75f -> 1f
-                            captureSpeed < 1.25f -> 1.5f
-                            captureSpeed < 1.75f -> 2f
-                            else -> 0.5f
-                        }
-                    }
-                },
+            // Middle Layer: Left-Edge Ultra-Thin Neon Laser Track | Countdown | Right-Edge Diamond Crystal FX Rail
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .verticalScroll(rememberScrollState())
-                    .padding(end = 10.dp, bottom = 12.dp)
-            )
-        }
-
-        // Floating Bottom Filter Studio + Gallery / Shutter / Photo-Video Deck over Full-Screen Viewfinder
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.56f),
-                            Color.Black.copy(alpha = 0.84f)
-                        )
-                    )
-                )
-                .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 106.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (showSnapseedSliders) {
-                com.arshfaris.xflox.ui.components.SnapseedTuneSlidersPanel(
-                    adjustments = snapseedAdjustments,
-                    onAdjustmentsChange = { snapseedAdjustments = it },
-                    onClose = { showSnapseedSliders = false }
-                )
-            }
-
-            if (showGreenScreenPicker) {
-                GreenScreenPickerRow(
-                    selectedMode = greenScreenMode,
-                    onSelectMode = { greenScreenMode = it },
-                    onPickCustomPhoto = {
-                        greenScreenBgPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
-                )
-            }
-
-            Row(
-                modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                StudioEffectModeSwitcher(
-                    deckMode = effectDeckMode,
-                    activeFilter = selectedFilter,
-                    activeArFilter = selectedArFilter,
-                    onSelectDeckMode = { effectDeckMode = it }
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (effectDeckMode == StudioEffectDeckMode.AR_LENSES) {
-                        Text(
-                            text = if (trackedFaces.isNotEmpty()) "Face Locked" else "Preview AR",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (trackedFaces.isNotEmpty()) selectedArFilter.accentColor else NeonCyan
-                        )
-                    }
-                    val tuneActive = showSnapseedSliders || !snapseedAdjustments.isDefault
-                    Surface(
-                        onClick = { showSnapseedSliders = !showSnapseedSliders },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (tuneActive) Color(0xFFF5D06F).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (tuneActive) Color(0xFFF5D06F) else Color.White.copy(alpha = 0.22f)
-                        ),
+                if (countdownRemaining > 0) {
+                    Box(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("camera_snapseed_tune_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Toggle Snapseed Pro Tune sliders",
-                                tint = if (tuneActive) Color(0xFFF5D06F) else Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Tune",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (tuneActive) Color(0xFFF5D06F) else Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (effectDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
-                FilterCategoryTabsRow(
-                    selectedCategory = selectedCategory,
-                    onSelectCategory = { selectedCategory = it }
-                )
-                FilterCarouselRow(
-                    selectedFilter = selectedFilter,
-                    selectedCategory = selectedCategory,
-                    previewBitmap = liveFilterThumbnail,
-                    onSelectFilter = { selectedFilter = it }
-                )
-            } else {
-                ArLensCarouselRow(
-                    selectedArFilter = selectedArFilter,
-                    onSelectArFilter = { selectedArFilter = it }
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Surface(
-                        onClick = {
-                            val visualType = if (destination == CaptureDestination.REELS) {
-                                ActivityResultContracts.PickVisualMedia.VideoOnly
-                            } else {
-                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                            }
-                            galleryPicker.launch(PickVisualMediaRequest(visualType))
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("create_gallery_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = GlassSurface.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = "Pick from Gallery",
-                                tint = NeonCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Gallery",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .size(68.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = CircleShape,
-                            ambientColor = if (isVideoMode) NeonMagenta else NeonCyan,
-                            spotColor = NeonOrange
-                        )
-                        .clip(CircleShape)
-                        .border(
-                            width = 3.dp,
-                            brush = Brush.linearGradient(
-                                listOf(Color(0xFFFF6B00), Color(0xFFFF007F), Color(0xFF00F5FF))
-                            ),
-                            shape = CircleShape
-                        )
-                        .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isRecording) NeonDanger
-                            else if (isVideoMode) NeonMagenta
-                            else Color.White
-                        )
-                        .clickable {
-                            if (countdownRemaining > 0) {
+                            .align(Alignment.Center)
+                            .size(96.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(2.5.dp, NeonCyan, CircleShape)
+                            .clickable {
                                 timerJob?.cancel()
                                 countdownRemaining = 0
-                            } else if (isRecording) {
-                                toggleVideoRecording()
-                            } else if (timerSeconds > 0) {
-                                timerJob?.cancel()
-                                timerJob = scope.launch {
-                                    for (sec in timerSeconds downTo 1) {
-                                        countdownRemaining = sec
-                                        delay(1000L)
-                                    }
-                                    countdownRemaining = 0
-                                    if (isVideoMode) toggleVideoRecording() else takePhoto()
-                                }
-                            } else {
-                                if (isVideoMode) toggleVideoRecording() else takePhoto()
-                            }
-                        }
-                        .testTag("camera_shutter_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isRecording) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "Stop recording",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    } else if (isVideoMode) {
-                        Icon(
-                            imageVector = Icons.Rounded.Videocam,
-                            contentDescription = "Record video",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "$countdownRemaining",
+                            style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    Surface(
-                        onClick = {
-                            if (!isRecording) {
-                                isVideoMode = !isVideoMode
+                // Left Edge Ultra-Thin Neon Laser Track (+85% GLOW)
+                BeautyLaserGestureTrack(
+                    fairGlowPercent = fairGlowPercent,
+                    isAdjusting = isAdjustingGlow,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 10.dp)
+                )
+
+                // Right Edge Diamond-Cut Dark Crystal Nodes (Fair, Bokeh, Timer, Speed)
+                DiamondCrystalFxRail(
+                    fairActive = fairGlowPercent > 0.10f,
+                    bokehActive = greenScreenMode == GreenScreenMode.DSLR_BOKEH,
+                    timerSeconds = timerSeconds,
+                    captureSpeed = captureSpeed,
+                    onToggleFair = {
+                        isAdjustingGlow = true
+                        fairGlowPercent = if (fairGlowPercent > 0.15f) 0f else 0.85f
+                    },
+                    onToggleBokeh = {
+                        greenScreenMode = if (greenScreenMode == GreenScreenMode.DSLR_BOKEH) {
+                            GreenScreenMode.OFF
+                        } else {
+                            GreenScreenMode.DSLR_BOKEH
+                        }
+                    },
+                    onCycleTimer = {
+                        if (!isRecording) {
+                            timerJob?.cancel()
+                            countdownRemaining = 0
+                            timerSeconds = when (timerSeconds) {
+                                0 -> 3
+                                3 -> 10
+                                else -> 0
                             }
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("capture_mode_toggle"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = GlassSurface.copy(alpha = 0.88f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isVideoMode) NeonMagenta.copy(alpha = 0.75f) else NeonOrange.copy(alpha = 0.75f)
+                        }
+                    },
+                    onCycleSpeed = {
+                        if (!isRecording) {
+                            captureSpeed = when {
+                                captureSpeed < 0.75f -> 1f
+                                captureSpeed > 1.5f -> 0.5f
+                                else -> 2f
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                )
+            }
+
+            // Bottom Sweeping V-Wing Diamond Filter Prisms + Glass Turbine Shutter Dock
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.42f),
+                                Color.Black.copy(alpha = 0.80f)
+                            )
                         )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isVideoMode) Icons.Rounded.Videocam else Icons.Rounded.CameraAlt,
-                                contentDescription = "Switch Photo or Video mode",
-                                tint = if (isVideoMode) NeonMagenta else NeonOrange,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (isVideoMode) "Video" else "Photo",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                    )
+                    .padding(top = 6.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DiamondVWingFilterCarousel(
+                    selectedShader = selectedDiamondFilter,
+                    fairGlowPercent = fairGlowPercent,
+                    livePreviewBitmap = liveFilterThumbnail,
+                    onSelectShader = { shader ->
+                        selectedDiamondFilter = shader
+                        selectedFilter = shader.legacyPreset
+                    }
+                )
+
+                DiamondCameraBottomDock(
+                    destination = destination,
+                    isVideoMode = isVideoMode,
+                    isRecording = isRecording,
+                    galleryThumb = liveFilterThumbnail,
+                    onOpenGallery = {
+                        val visualType = if (destination == CaptureDestination.REELS) {
+                            ActivityResultContracts.PickVisualMedia.VideoOnly
+                        } else {
+                            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                        }
+                        galleryPicker.launch(PickVisualMediaRequest(visualType))
+                    },
+                    onShutterClick = {
+                        if (countdownRemaining > 0) {
+                            timerJob?.cancel()
+                            countdownRemaining = 0
+                        } else if (isRecording) {
+                            toggleVideoRecording()
+                        } else if (timerSeconds > 0) {
+                            timerJob?.cancel()
+                            timerJob = scope.launch {
+                                for (sec in timerSeconds downTo 1) {
+                                    countdownRemaining = sec
+                                    delay(1000L)
+                                }
+                                countdownRemaining = 0
+                                if (isVideoMode) toggleVideoRecording() else takePhoto()
+                            }
+                        } else {
+                            if (isVideoMode) toggleVideoRecording() else takePhoto()
+                        }
+                    },
+                    onOpenFiltersGrid = { showFiltersGridSheet = true },
+                    onToggleVideoMode = {
+                        if (!isRecording) {
+                            isVideoMode = !isVideoMode
+                        }
+                    },
+                    onSelectDestination = { dest ->
+                        destination = dest
+                        if (dest == CaptureDestination.REELS) {
+                            isVideoMode = true
                         }
                     }
-                }
+                )
             }
         }
-        }
+    }
+
+    if (showFiltersGridSheet) {
+        DiamondFiltersGridSheet(
+            selectedShader = selectedDiamondFilter,
+            fairGlowPercent = fairGlowPercent,
+            livePreviewBitmap = liveFilterThumbnail,
+            onSelectShader = { shader ->
+                selectedDiamondFilter = shader
+                selectedFilter = shader.legacyPreset
+            },
+            onDismiss = { showFiltersGridSheet = false }
+        )
     }
 
     if (showBeatSyncDialog) {
@@ -2186,8 +1901,19 @@ private fun CaptureReviewComposer(
     onCaptionChange: (String) -> Unit,
     selectedMusic: MusicAttachment?,
     onOpenMusicPicker: () -> Unit,
+    onOpenDeviceAudio: () -> Unit,
     onOpenProEditor: () -> Unit,
     onClearMusic: () -> Unit,
+    users: List<com.arshfaris.xflox.model.UserProfile>,
+    currentUserUid: String,
+    selectedLocation: LocationPlace?,
+    onSelectLocation: (LocationPlace?) -> Unit,
+    taggedUserUids: Set<String>,
+    onTaggedUsersChange: (Set<String>) -> Unit,
+    hiddenUserUids: Set<String>,
+    onHiddenUsersChange: (Set<String>) -> Unit,
+    textOverlays: List<ComposerTextOverlay>,
+    onTextOverlaysChange: (List<ComposerTextOverlay>) -> Unit,
     isGeneratingCaption: Boolean,
     onGenerateAiCaption: () -> Unit,
     isBusy: Boolean,
@@ -2208,13 +1934,24 @@ private fun CaptureReviewComposer(
         )
     }
 
-    val supportsMusic = destination == CaptureDestination.STORY || (destination == CaptureDestination.REELS && isVideo)
+    var showTextEditor by remember { mutableStateOf(false) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    var showTagPeopleSheet by remember { mutableStateOf(false) }
+    var showLocationSheet by remember { mutableStateOf(false) }
+    var showHideFromSheet by remember { mutableStateOf(false) }
+
     val musicAudioUrl = selectedMusic?.audioUrlOrUri.orEmpty()
-    if (supportsMusic && musicAudioUrl.isNotBlank()) {
-        val musicPlayer = remember(musicAudioUrl) {
+    if (musicAudioUrl.isNotBlank()) {
+        val musicPlayer = remember(musicAudioUrl, selectedMusic?.startMs, selectedMusic?.clipDurationMs) {
             com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
-                setMediaItem(MediaItem.fromUri(Uri.parse(musicAudioUrl)))
+                setMediaItem(
+                    OnlineMusicService.buildClippedMediaItem(
+                        url = musicAudioUrl,
+                        startMs = selectedMusic?.startMs ?: 0L,
+                        clipDurationMs = selectedMusic?.clipDurationMs ?: 0L
+                    )
+                )
                 prepare()
                 playWhenReady = true
             }
@@ -2290,481 +2027,304 @@ private fun CaptureReviewComposer(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CosmicBgTop)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = onDiscard,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("review_discard_button"),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, GlassBorderLight),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.Black.copy(alpha = 0.58f)
-                )
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.size(6.dp))
-                Text("Retake", color = Color.White)
-            }
+    val effectiveDest = if (destination == CaptureDestination.REELS && !isVideo) {
+        CaptureDestination.FEED
+    } else {
+        destination
+    }
+    val modeTitle = when (effectiveDest) {
+        CaptureDestination.FEED -> "New Post"
+        CaptureDestination.STORY -> "New Story"
+        CaptureDestination.REELS -> "New Reel"
+    }
+    val audienceKey = if (storyAudience.equals("CLOSE_FRIENDS", ignoreCase = true) ||
+        storyAudience.equals("inner_circle", ignoreCase = true)
+    ) "inner_circle" else "public"
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .border(1.dp, selectedFilter.glowAccent, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                val activeTag = listOfNotNull(
-                    selectedFilter.displayName.takeIf { selectedFilter != CameraFilterPreset.ORIGINAL },
-                    selectedArFilter.shortLabel.takeIf { selectedArFilter != ArFaceFilter.NONE }
-                ).joinToString(" • ").ifBlank { CameraFilterPreset.ORIGINAL.displayName }
-                Text(
-                    text = activeTag,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = selectedFilter.glowAccent,
-                    maxLines = 1
-                )
-            }
-
-            OutlinedButton(
-                onClick = onOpenProEditor,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("open_pro_editor_button"),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.75f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.Black.copy(alpha = 0.62f)
-                )
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Open Pro Studio Editor", tint = NeonCyan, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.size(5.dp))
-                Text("Pro Edit", color = NeonCyan, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF060A15))
-                .border(1.dp, GlassBorderLight.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
-                .clipToBounds()
-        ) {
-            if (isVideo) {
-                val player = remember(mediaUri) {
-                    com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        setMediaItem(MediaItem.fromUri(mediaUri))
-                        prepare()
-                        playWhenReady = true
-                    }
+    CyberGlassPostComposer(
+        modeTitle = modeTitle,
+        primaryActionLabel = "Post",
+        caption = caption,
+        onCaptionChange = onCaptionChange,
+        captionPlaceholder = "Write a caption or #hashtags...",
+        selectedMusic = selectedMusic,
+        audience = audienceKey,
+        onAudienceChange = { key ->
+            onSelectStoryAudience(if (key == "inner_circle") "CLOSE_FRIENDS" else "PUBLIC")
+        },
+        hiddenCount = hiddenUserUids.size,
+        onOpenHideFrom = { showHideFromSheet = true },
+        selectedLocation = selectedLocation,
+        taggedCount = taggedUserUids.size,
+        textOverlays = textOverlays,
+        onUpdateOverlayOffset = { id, xFrac, yFrac ->
+            onTextOverlaysChange(
+                textOverlays.map {
+                    if (it.id == id) it.copy(offsetXFraction = xFrac, offsetYFraction = yFrac) else it
                 }
-                LaunchedEffect(player, supportsMusic, musicAudioUrl, captureSpeed) {
-                    player.volume = if (supportsMusic && musicAudioUrl.isNotBlank()) 0.2f else 1f
-                    player.setPlaybackSpeed(captureSpeed.coerceIn(0.5f, 2f))
-                }
-                DisposableEffect(player) {
-                    onDispose { player.release() }
-                }
-                FilteredVideoPlayerView(
-                    exoPlayer = player,
-                    filter = selectedFilter,
-                    intensity = filterIntensity,
-                    snapseedAdjustments = snapseedAdjustments,
-                    modifier = Modifier.fillMaxSize()
-                )
-                LiveArFaceOverlayCanvas(
-                    faces = reviewFaces,
-                    arFilter = selectedArFilter,
-                    centerCropMatch = true
-                )
-                InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
-            } else {
-                val warpBmp = reviewWarpedBitmap
-                if (warpBmp != null && !warpBmp.isRecycled) {
-                    Image(
-                        bitmap = warpBmp.asImageBitmap(),
-                        contentDescription = "Captured preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    AsyncImage(
-                        model = mediaUri,
-                        contentDescription = "Captured preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                LiveArFaceOverlayCanvas(
-                    faces = reviewFaces,
-                    arFilter = selectedArFilter,
-                    centerCropMatch = true
-                )
-                InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
-                com.arshfaris.xflox.ui.components.SnapseedVignetteOverlay(
-                    vignette = snapseedAdjustments.vignette
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(top = 10.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (showSnapseedSliders) {
-                com.arshfaris.xflox.ui.components.SnapseedTuneSlidersPanel(
-                    adjustments = snapseedAdjustments,
-                    onAdjustmentsChange = onSnapseedChange,
-                    onClose = onToggleSnapseed
-                )
-            }
-
+            )
+        },
+        onRemoveOverlay = { id ->
+            onTextOverlaysChange(textOverlays.filterNot { it.id == id })
+        },
+        onOpenTextEditor = { showTextEditor = true },
+        onOpenFilters = { showFiltersSheet = !showFiltersSheet },
+        onOpenTagPeople = { showTagPeopleSheet = true },
+        onOpenLocationPicker = { showLocationSheet = true },
+        onClearLocation = { onSelectLocation(null) },
+        onOpenOnlineMusic = onOpenMusicPicker,
+        onOpenDeviceAudio = onOpenDeviceAudio,
+        onDiscard = onDiscard,
+        onSubmit = onPublish,
+        isPublishing = isBusy,
+        headerExtraSlot = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioEffectModeSwitcher(
-                    deckMode = reviewDeckMode,
-                    activeFilter = selectedFilter,
-                    activeArFilter = selectedArFilter,
-                    onSelectDeckMode = { reviewDeckMode = it }
-                )
-                val tuneActive = showSnapseedSliders || !snapseedAdjustments.isDefault
-                Surface(
-                    onClick = onToggleSnapseed,
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (tuneActive) Color(0xFFF5D06F).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (tuneActive) Color(0xFFF5D06F) else GlassBorderLight
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("review_snapseed_tune_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Toggle Pro Tune sliders",
-                            tint = if (tuneActive) Color(0xFFF5D06F) else Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Tune",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (tuneActive) Color(0xFFF5D06F) else Color.White
-                        )
-                    }
-                }
-            }
-
-            if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
-                FilterCategoryTabsRow(
-                    selectedCategory = selectedCategory,
-                    onSelectCategory = onSelectCategory
-                )
-                FilterCarouselRow(
-                    selectedFilter = selectedFilter,
-                    selectedCategory = selectedCategory,
-                    previewBitmap = reviewThumbnail,
-                    onSelectFilter = onSelectFilter
-                )
-            } else {
-                ArLensCarouselRow(
-                    selectedArFilter = selectedArFilter,
-                    onSelectArFilter = onSelectArFilter
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CaptureDestination.entries.forEach { dest ->
                     val enabledForMedia = dest != CaptureDestination.REELS || isVideo
-                    val selected = destination == dest && enabledForMedia
-                    OutlinedButton(
+                    val selected = effectiveDest == dest
+                    Surface(
+                        onClick = { if (enabledForMedia) onSelectDestination(dest) },
                         enabled = enabledForMedia,
-                        onClick = { onSelectDestination(dest) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("review_dest_${dest.name.lowercase()}"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) NeonCyan.copy(alpha = 0.2f) else Color(0xCC0D1326),
                         border = BorderStroke(
-                            1.2.dp,
-                            if (selected) NeonCyan else GlassBorderLight
+                            1.dp,
+                            if (selected) NeonCyan else Color.White.copy(alpha = 0.14f)
                         ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (selected) NeonCyan.copy(alpha = 0.18f) else GlassSurface.copy(alpha = 0.6f)
-                        )
-                    ) {
-                        Text(
-                            text = dest.label,
-                            color = if (selected) NeonCyan else TextSecondary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            if (destination == CaptureDestination.STORY) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isPublic = storyAudience != "CLOSE_FRIENDS"
-                    OutlinedButton(
-                        onClick = { onSelectStoryAudience("PUBLIC") },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("story_audience_everyone"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, if (isPublic) NeonCyan else GlassBorderLight),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isPublic) NeonCyan.copy(alpha = 0.16f) else GlassSurface.copy(alpha = 0.55f)
-                        )
+                            .testTag("review_dest_${dest.name.lowercase()}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Public,
-                            contentDescription = null,
-                            tint = if (isPublic) NeonCyan else TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Everyone",
-                            color = if (isPublic) NeonCyan else TextSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                    val closeColor = Color(0xFF10B981)
-                    OutlinedButton(
-                        onClick = { onSelectStoryAudience("CLOSE_FRIENDS") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("story_audience_close_friends"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, if (!isPublic) closeColor else GlassBorderLight),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (!isPublic) closeColor.copy(alpha = 0.2f) else GlassSurface.copy(alpha = 0.55f)
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = if (!isPublic) closeColor else TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Close Friends",
-                            color = if (!isPublic) closeColor else TextSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            if (supportsMusic) {
-                Surface(
-                    onClick = onOpenMusicPicker,
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (selectedMusic != null) NeonMagenta.copy(alpha = 0.20f) else GlassSurface.copy(alpha = 0.72f),
-                    border = BorderStroke(
-                        1.1.dp,
-                        if (selectedMusic != null) Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta))
-                        else Brush.horizontalGradient(listOf(GlassBorderLight, GlassBorderLight))
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .heightIn(min = 48.dp)
-                        .testTag("create_add_music_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Add Music",
-                            tint = if (selectedMusic != null) NeonCyan else NeonMagenta,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = if (selectedMusic != null) {
-                                "${selectedMusic.title} • ${selectedMusic.artist}"
-                            } else {
-                                "Add Music (Gallery Audio / Online)"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selectedMusic != null) {
-                            IconButton(
-                                onClick = onClearMusic,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Remove music",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = when (dest) {
+                                    CaptureDestination.FEED -> "Post"
+                                    CaptureDestination.STORY -> "Story"
+                                    CaptureDestination.REELS -> "Reel"
+                                },
+                                color = when {
+                                    !enabledForMedia -> TextSecondary.copy(alpha = 0.45f)
+                                    selected -> NeonCyan
+                                    else -> Color.White.copy(alpha = 0.85f)
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
                         }
                     }
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = onCaptionChange,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("create_caption_input"),
-                    placeholder = { Text("Write a caption for ${destination.label}...", color = TextSecondary) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NeonMagenta,
-                        unfocusedBorderColor = GlassBorderLight,
-                        focusedContainerColor = GlassSurface.copy(alpha = 0.8f),
-                        unfocusedContainerColor = GlassSurface.copy(alpha = 0.6f),
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-
+        },
+        previewBottomRightBadge = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
                     onClick = { if (!isGeneratingCaption) onGenerateAiCaption() },
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xCC0D1326),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
                     modifier = Modifier
-                        .heightIn(min = 52.dp)
-                        .testTag("ai_generate_caption_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = NeonMagenta.copy(alpha = 0.22f),
-                    border = BorderStroke(1.2.dp, Brush.linearGradient(listOf(NeonCyan, NeonMagenta)))
+                        .heightIn(min = 48.dp)
+                        .testTag("ai_generate_caption_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (isGeneratingCaption) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
                                 color = NeonCyan,
-                                strokeWidth = 2.dp
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
                             )
                         } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Generate AI caption and hashtags",
-                                tint = NeonCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI Caption", tint = NeonCyan, modifier = Modifier.size(14.dp))
                         }
-                        Text(
-                            text = if (isGeneratingCaption) "AI..." else "AI",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
+                        Text("AI", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+                Surface(
+                    onClick = onOpenProEditor,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xCC0D1326),
+                    border = BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_pro_editor_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Pro Edit", tint = NeonMagenta, modifier = Modifier.size(14.dp))
+                        Text("Edit", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                     }
                 }
             }
+        }
+    ) {
+        if (isVideo) {
+            val player = remember(mediaUri) {
+                com.arshfaris.xflox.media.DevicePerformanceOptimizer.buildExoPlayer(context).apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    setMediaItem(MediaItem.fromUri(mediaUri))
+                    prepare()
+                    playWhenReady = true
+                }
+            }
+            LaunchedEffect(player, musicAudioUrl, captureSpeed) {
+                player.volume = if (musicAudioUrl.isNotBlank()) 0.2f else 1f
+                player.setPlaybackSpeed(captureSpeed.coerceIn(0.5f, 2f))
+            }
+            DisposableEffect(player) {
+                onDispose { player.release() }
+            }
+            FilteredVideoPlayerView(
+                exoPlayer = player,
+                filter = selectedFilter,
+                intensity = filterIntensity,
+                snapseedAdjustments = snapseedAdjustments,
+                modifier = Modifier.fillMaxSize()
+            )
+            LiveArFaceOverlayCanvas(
+                faces = reviewFaces,
+                arFilter = selectedArFilter,
+                centerCropMatch = true
+            )
+            InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
+        } else {
+            val warpBmp = reviewWarpedBitmap
+            if (warpBmp != null && !warpBmp.isRecycled) {
+                Image(
+                    bitmap = warpBmp.asImageBitmap(),
+                    contentDescription = "Captured preview",
+                    contentScale = ContentScale.Crop,
+                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AsyncImage(
+                    model = mediaUri,
+                    contentDescription = "Captured preview",
+                    contentScale = ContentScale.Crop,
+                    colorFilter = snapseedAdjustments.toComposeColorFilter(selectedFilter, filterIntensity),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            LiveArFaceOverlayCanvas(
+                faces = reviewFaces,
+                arFilter = selectedArFilter,
+                centerCropMatch = true
+            )
+            InstagramFilterAtmosphereOverlay(filter = selectedFilter, intensity = filterIntensity)
+            com.arshfaris.xflox.ui.components.SnapseedVignetteOverlay(
+                vignette = snapseedAdjustments.vignette
+            )
+        }
+    }
 
-            Button(
-                enabled = !isBusy,
-                onClick = onPublish,
+    if (showFiltersSheet) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showFiltersSheet = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .heightIn(min = 54.dp)
-                    .testTag("publish_creation_button"),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues(0.dp)
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable { showFiltersSheet = false },
+                contentAlignment = Alignment.BottomCenter
             ) {
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = Color(0xFA0B1020),
+                    border = BorderStroke(1.2.dp, Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta))),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 54.dp)
-                        .background(XfloxPrimaryButtonGradient, RoundedCornerShape(18.dp)),
-                    contentAlignment = Alignment.Center
+                        .clickable(enabled = false) {}
+                        .navigationBarsPadding()
                 ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = Color.White)
-                            val targetLabel = if (destination == CaptureDestination.REELS && !isVideo) {
-                                "Feed"
-                            } else {
-                                destination.label
-                            }
                             Text(
-                                text = "Publish to $targetLabel",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                text = "AI Filters & AR Lenses",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            IconButton(onClick = { showFiltersSheet = false }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close filters", tint = TextSecondary)
+                            }
+                        }
+
+                        if (showSnapseedSliders) {
+                            com.arshfaris.xflox.ui.components.SnapseedTuneSlidersPanel(
+                                adjustments = snapseedAdjustments,
+                                onAdjustmentsChange = onSnapseedChange,
+                                onClose = onToggleSnapseed
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StudioEffectModeSwitcher(
+                                deckMode = reviewDeckMode,
+                                activeFilter = selectedFilter,
+                                activeArFilter = selectedArFilter,
+                                onSelectDeckMode = { reviewDeckMode = it }
+                            )
+                            Surface(
+                                onClick = onToggleSnapseed,
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (showSnapseedSliders) Color(0xFFF5D06F).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
+                                border = BorderStroke(1.dp, if (showSnapseedSliders) Color(0xFFF5D06F) else GlassBorderLight),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Tune, contentDescription = "Tune", tint = Color(0xFFF5D06F), modifier = Modifier.size(16.dp))
+                                    Text("Tune", color = Color.White, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                }
+                            }
+                        }
+
+                        if (reviewDeckMode == StudioEffectDeckMode.COLOR_LUTS) {
+                            FilterCategoryTabsRow(
+                                selectedCategory = selectedCategory,
+                                onSelectCategory = onSelectCategory
+                            )
+                            FilterCarouselRow(
+                                selectedFilter = selectedFilter,
+                                selectedCategory = selectedCategory,
+                                previewBitmap = reviewThumbnail,
+                                onSelectFilter = onSelectFilter
+                            )
+                        } else {
+                            ArLensCarouselRow(
+                                selectedArFilter = selectedArFilter,
+                                onSelectArFilter = onSelectArFilter
                             )
                         }
                     }
@@ -2772,7 +2332,45 @@ private fun CaptureReviewComposer(
             }
         }
     }
+
+    if (showTextEditor) {
+        TextOverlayEditorDialog(
+            onAddOverlay = { overlay ->
+                onTextOverlaysChange(textOverlays + overlay)
+            },
+            onDismiss = { showTextEditor = false }
+        )
+    }
+
+    if (showTagPeopleSheet) {
+        TagPeopleDialog(
+            users = users,
+            currentUserUid = currentUserUid,
+            initiallyTagged = taggedUserUids,
+            onConfirm = onTaggedUsersChange,
+            onDismiss = { showTagPeopleSheet = false }
+        )
+    }
+
+    if (showLocationSheet) {
+        LocationPickerDialog(
+            selectedPlace = selectedLocation,
+            onSelectLocation = onSelectLocation,
+            onDismiss = { showLocationSheet = false }
+        )
+    }
+
+    if (showHideFromSheet) {
+        HideFromDialog(
+            users = users,
+            currentUserUid = currentUserUid,
+            initiallyHidden = hiddenUserUids,
+            onConfirm = onHiddenUsersChange,
+            onDismiss = { showHideFromSheet = false }
+        )
+    }
 }
+
 
 private fun findTextureView(view: View): TextureView? {
     if (view is TextureView) return view
@@ -2788,9 +2386,25 @@ private fun applyFilterToPreviewView(
     previewView: PreviewView,
     filter: CameraFilterPreset,
     intensity: Float,
-    snapseedAdjustments: com.arshfaris.xflox.model.SnapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments()
+    snapseedAdjustments: com.arshfaris.xflox.model.SnapseedAdjustments = com.arshfaris.xflox.model.SnapseedAdjustments(),
+    diamondShader: DiamondFilterShader? = null,
+    fairGlowPercent: Float = 0f
 ) {
     val textureView = findTextureView(previewView) ?: return
+    if (diamondShader != null) {
+        val activeDiamond = diamondShader != DiamondFilterShader.NORMAL || fairGlowPercent > 0.02f
+        if (!activeDiamond && !snapseedAdjustments.hasColorMatrixAdjustments) {
+            textureView.setLayerType(View.LAYER_TYPE_NONE, null)
+        } else {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(
+                    diamondShader.toBlendedMatrixValues(fairGlow = fairGlowPercent, intensity = 1f)
+                )
+            }
+            textureView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        }
+        return
+    }
     val hasPreset = filter != CameraFilterPreset.ORIGINAL && intensity > 0.01f
     if (!hasPreset && !snapseedAdjustments.hasColorMatrixAdjustments) {
         textureView.setLayerType(View.LAYER_TYPE_NONE, null)

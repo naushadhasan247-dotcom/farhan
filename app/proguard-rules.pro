@@ -1,6 +1,6 @@
 # X Flox Release R8/ProGuard Rules
-# Complete keep rules for Supabase, Ktor, Kotlinx Serialization, Firebase,
-# Agora RTC, AdMob, Unity Ads, Start.io, Credential Manager, Media3, and Play Core
+# Complete keep rules for Kotlinx Serialization, OkHttp, Agora RTC,
+# AdMob, Unity Ads, Start.io, Credential Manager, Media3, ML Kit, and Play Core
 # so Release builds shrink safely with zero startup or runtime crashes.
 
 # Preserve generics, annotations, JavascriptInterface, and readable stack traces
@@ -14,7 +14,8 @@
 -keep class com.arshfaris.xflox.MainActivity { *; }
 -keep class com.arshfaris.xflox.notifications.** { *; }
 -keep class com.arshfaris.xflox.model.** { *; }
--keep class com.arshfaris.xflox.data.SupabaseSession { *; }
+-keep class com.arshfaris.xflox.data.AuthSession { *; }
+-keep class com.arshfaris.xflox.data.CustomAuthUser { *; }
 -keep class com.arshfaris.xflox.data.SignUpChallenge { *; }
 -keep class com.arshfaris.xflox.data.SignUpChallenge$** { *; }
 -keep class com.arshfaris.xflox.data.AuthLoginOutcome { *; }
@@ -45,7 +46,7 @@
 }
 
 # =====================================================================
-# Kotlinx Serialization & Reflection (Supabase + Ktor + DTOs)
+# Kotlinx Serialization & Reflection (DTOs & Local Cache)
 # =====================================================================
 -keep class kotlinx.serialization.** { *; }
 -keepclassmembers class kotlinx.serialization.json.** { *; }
@@ -56,40 +57,8 @@
 -keepclasseswithmembers class com.arshfaris.xflox.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class io.github.jan.supabase.**$$serializer { *; }
--keepclasseswithmembers class io.github.jan.supabase.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
 -dontwarn kotlinx.serialization.**
-
-# =====================================================================
-# Supabase & Ktor (ServiceLoader, OkHttp Engine, Postgrest, Storage)
-# =====================================================================
--keep class io.github.jan.supabase.** { *; }
--keep class io.ktor.** { *; }
--keep class * implements io.ktor.client.HttpClientEngineContainer
--keepclassmembers class * implements io.ktor.client.HttpClientEngineContainer { *; }
--keepnames class io.ktor.client.engine.okhttp.** { *; }
--keepclassmembers class * implements io.ktor.client.plugins.HttpClientPlugin { *; }
--dontwarn io.github.jan.supabase.**
--dontwarn io.ktor.**
 -dontwarn org.slf4j.**
-
-# =====================================================================
-# Firebase (Core, Auth, RTDB, Storage, Messaging, Config, AI, AppCheck, Recaptcha)
-# =====================================================================
--keep class com.google.firebase.** { *; }
--keep class com.google.android.recaptcha.** { *; }
--keep class com.google.android.gms.tasks.** { *; }
--keep class com.google.android.play.core.integrity.** { *; }
--keep @com.google.firebase.database.IgnoreExtraProperties class * { *; }
--keepclassmembers class * {
-    @com.google.firebase.database.PropertyName <fields>;
-    @com.google.firebase.database.PropertyName <methods>;
-}
--dontwarn com.google.firebase.**
--dontwarn com.google.android.recaptcha.**
--dontwarn com.google.android.gms.tasks.**
 
 # =====================================================================
 # AdMob, Unity Ads & Start.io SDKs
@@ -121,20 +90,18 @@
     public <init>();
     *;
 }
--keep class com.russhwolf.settings.** { *; }
--keep class io.github.jan.supabase.storage.SupabaseInitializer { *; }
--keep class io.github.jan.supabase.auth.SupabaseInitializer { *; }
 -keep class androidx.datastore.** { *; }
 -keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
 -keep class com.google.android.play.core.** { *; }
 -keep class com.cloudinary.** { *; }
 -keep class com.google.mlkit.** { *; }
 -keep class coil.** { *; }
 -keep class androidx.media3.** { *; }
 -keep class androidx.camera.** { *; }
--dontwarn com.russhwolf.settings.**
 -dontwarn com.google.android.libraries.identity.googleid.**
 -dontwarn androidx.credentials.**
+-dontwarn com.google.android.gms.tasks.**
 -dontwarn com.google.android.play.core.**
 -dontwarn com.cloudinary.**
 -dontwarn com.google.mlkit.**

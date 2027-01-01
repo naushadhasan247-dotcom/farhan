@@ -1,7 +1,6 @@
 package com.arshfaris.xflox.model
 
 import androidx.annotation.Keep
-import com.google.firebase.database.IgnoreExtraProperties
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,7 +32,6 @@ enum class AdNetworkType(val displayName: String) {
 }
 
 @Keep
-@IgnoreExtraProperties
 data class UserProfile(
     val uid: String = "",
     val displayName: String = "",
@@ -52,11 +50,11 @@ data class UserProfile(
     val usernameChangeMonth: String = "",
     val usernameChangeCountInMonth: Int = 0,
     val extraUsernameCredits: Int = 0,
-    val supabaseUserId: String = "",
     val xfxId: String = "",
     val requireAdForUsernameChange: Boolean = false,
     val videosWatchedCount: Int = 0,
     val faceVerified: Boolean = false,
+    val faceVerificationUrl: String = "",
     val isOnline: Boolean = false,
     val lastSeen: Long = 0L,
     val showOnlineStatus: Boolean = true,
@@ -321,7 +319,6 @@ object UsernameQuotaManager {
 }
 
 @Keep
-@IgnoreExtraProperties
 data class ChatSettings(
     val uid: String = "",
     val wallpaperUrl: String = "",
@@ -332,7 +329,6 @@ data class ChatSettings(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class ChatMessage(
     val id: String = "",
     val senderUid: String = "",
@@ -356,7 +352,6 @@ data class ChatMessage(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class UserNote(
     val id: String = "",
     val uid: String = "",
@@ -373,7 +368,6 @@ data class UserNote(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class ProfileVisitor(
     val id: String = "",
     val viewerUid: String = "",
@@ -497,11 +491,9 @@ object VanishChatPolicy {
 }
 
 @Keep
-@IgnoreExtraProperties
 data class ReelItem(
     val id: String = "",
     val authorUid: String = "",
-    val supabaseUserId: String = "",
     val authorName: String = "",
     val authorPhotoUrl: String = "",
     val videoUrl: String = "",
@@ -513,17 +505,21 @@ data class ReelItem(
     val musicStartMs: Long = 0L,
     val musicDurationMs: Long = 30_000L,
     val musicArtworkUrl: String = "",
+    val locationName: String = "",
+    val locationLat: Double = 0.0,
+    val locationLng: Double = 0.0,
+    val taggedUsers: List<String> = emptyList(),
+    val hiddenUserUids: List<String> = emptyList(),
+    val audience: String = "PUBLIC",
     val likes: Map<String, Boolean> = emptyMap(),
     val createdAt: Long = 0L
 )
 
 @Keep
-@IgnoreExtraProperties
 data class ReelComment(
     val id: String = "",
     val reelId: String = "",
     val authorUid: String = "",
-    val supabaseUserId: String = "",
     val authorName: String = "",
     val authorPhotoUrl: String = "",
     val text: String = "",
@@ -531,11 +527,9 @@ data class ReelComment(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class FeedPost(
     val id: String = "",
     val authorUid: String = "",
-    val supabaseUserId: String = "",
     val authorName: String = "",
     val authorHandle: String = "",
     val authorPhotoUrl: String = "",
@@ -543,12 +537,23 @@ data class FeedPost(
     val isVideo: Boolean = false,
     val caption: String = "",
     val filterName: String = "Original",
+    val audience: String = "PUBLIC",
+    val musicTitle: String = "",
+    val musicArtist: String = "",
+    val musicUrl: String = "",
+    val musicStartMs: Long = 0L,
+    val musicDurationMs: Long = 30_000L,
+    val musicArtworkUrl: String = "",
+    val locationName: String = "",
+    val locationLat: Double = 0.0,
+    val locationLng: Double = 0.0,
+    val taggedUsers: List<String> = emptyList(),
+    val hiddenUserUids: List<String> = emptyList(),
     val likes: Map<String, Boolean> = emptyMap(),
     val createdAt: Long = 0L
 )
 
 @Keep
-@IgnoreExtraProperties
 data class StoryItem(
     val id: String = "",
     val authorUid: String = "",
@@ -566,13 +571,17 @@ data class StoryItem(
     val musicStartMs: Long = 0L,
     val musicDurationMs: Long = 30_000L,
     val musicArtworkUrl: String = "",
+    val locationName: String = "",
+    val locationLat: Double = 0.0,
+    val locationLng: Double = 0.0,
+    val taggedUsers: List<String> = emptyList(),
+    val hiddenUserUids: List<String> = emptyList(),
     val viewers: Map<String, Long> = emptyMap(),
     val createdAt: Long = 0L,
     val expiresAt: Long = 0L
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SavedCollectionItem(
     val id: String = "",
     val isReel: Boolean = false,
@@ -581,7 +590,6 @@ data class SavedCollectionItem(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class CallSession(
     val callId: String = "",
     val chatId: String = "",
@@ -599,7 +607,6 @@ data class CallSession(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SupportTicket(
     val id: String = "",
     val uid: String = "",
@@ -613,7 +620,6 @@ data class SupportTicket(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SupportChatMessage(
     val id: String = "",
     val senderUid: String = "",
@@ -663,7 +669,6 @@ data class XaiUsageQuota(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class MyAppListing(
     val id: String = "",
     val name: String = "",
@@ -752,7 +757,6 @@ val VaultPresetQuestions = listOf(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SecurityQuestionRecord(
     val id: String = "",
     val question: String = "",
@@ -761,7 +765,6 @@ data class SecurityQuestionRecord(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class VaultRecoveryPayload(
     val questions: List<SecurityQuestionRecord> = emptyList(),
     val updatedAt: Long = 0L
@@ -849,7 +852,6 @@ data class ScheduledMessageRecord(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class LiveRoomParticipant(
     val uid: String = "",
     val displayName: String = "",
@@ -860,7 +862,6 @@ data class LiveRoomParticipant(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class LiveRoom(
     val id: String = "",
     val title: String = "",
@@ -895,7 +896,6 @@ data class SecretMediaVaultState(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class AppUpdateConfig(
     val minRequiredVersionCode: Int = 1,
     val latestVersionCode: Int = 1,
@@ -905,7 +905,7 @@ data class AppUpdateConfig(
     val releaseNotes: String = "Please update Xflox to the latest version to continue using all features.",
     val updateUrl: String = "",
     val apkDownloadUrl: String = "",
-    val source: String = "FIREBASE_RTDB",
+    val source: String = "CUSTOM_SERVER",
     val githubRepo: String = "",
     val updatedAt: Long = 0L
 ) {
@@ -916,8 +916,6 @@ data class AppUpdateConfig(
         get() = when (source.uppercase(Locale.US)) {
             "CUSTOM_SERVER" -> "Official Server"
             "GITHUB" -> "Official Release"
-            "FIREBASE_REMOTE_CONFIG" -> "Live Update"
-            "SUPABASE" -> "Cloud Update"
             else -> "Live Policy"
         }
 
@@ -959,7 +957,6 @@ data class AppUpdateConfig(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class AppNotification(
     val id: String = "",
     val recipientUid: String = "",
@@ -1008,7 +1005,6 @@ enum class XaiModelOption(val displayName: String, val modelId: String, val shor
 }
 
 @Keep
-@IgnoreExtraProperties
 data class AdWatcherLog(
     val id: String = "",
     val uid: String = "",

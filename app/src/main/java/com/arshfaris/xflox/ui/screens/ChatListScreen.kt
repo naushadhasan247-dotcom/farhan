@@ -120,6 +120,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -143,11 +144,19 @@ import com.arshfaris.xflox.security.VaultBiometricHelper
 import com.arshfaris.xflox.ui.components.FullScreenMediaViewerDialog
 import com.arshfaris.xflox.ui.components.MediaViewerPayload
 import com.arshfaris.xflox.security.observeTouchesNonConsuming
+import com.arshfaris.xflox.ui.components.ChatListOnlineNowRow
 import com.arshfaris.xflox.ui.components.CosmicBackdrop
 import com.arshfaris.xflox.ui.components.CyberFloating3DOrbButton
+import com.arshfaris.xflox.ui.components.DiamondStarSendGlyph
+import com.arshfaris.xflox.ui.components.EmeraldOnlineBright
+import com.arshfaris.xflox.ui.components.EmeraldOnlineGreen
 import com.arshfaris.xflox.ui.components.FollowActionButton
 import com.arshfaris.xflox.ui.components.GlassCard
 import com.arshfaris.xflox.ui.components.GradientHeaderTitle
+import com.arshfaris.xflox.ui.components.LiquidWaterDropletKeyboard
+import com.arshfaris.xflox.ui.components.OnlineEmeraldBadge
+import com.arshfaris.xflox.ui.components.PulsingTypingBadge
+import com.arshfaris.xflox.ui.components.SapphireWaterRippleSearchBar
 import com.arshfaris.xflox.ui.components.TopProfileCrownButton
 import com.arshfaris.xflox.ui.components.UserAvatar
 import com.arshfaris.xflox.ui.components.UserVerificationBadge
@@ -197,10 +206,14 @@ fun ChatListScreen(
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
     val missedCalls by viewModel.missedCalls.collectAsStateWithLifecycle()
+    val typingPeers by viewModel.typingPeers.collectAsStateWithLifecycle()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var showMutualOnly by remember { mutableStateOf(false) }
     var showCallsTab by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var useCustomSearchKeyboard by remember { mutableStateOf(true) }
+    var showSearchLiquidKeyboard by remember { mutableStateOf(false) }
     var showVaultGate by remember { mutableStateOf(false) }
     var showVaultSettings by remember { mutableStateOf(false) }
     var showOwnerShieldDialog by remember { mutableStateOf(false) }
@@ -517,15 +530,27 @@ fun ChatListScreen(
                             .padding(vertical = 2.dp)
                             .testTag("chat_list_stealth_header_trigger")
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "X FLOX • Messages",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            DiamondStarSendGlyph(
+                                tint = Color(0xFFC084FC),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Text(
-                            text = currentUser.handle.trim().removePrefix("@").let { if (it.isNotBlank()) "@$it" else "Messages" },
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Direct Messages",
+                            text = currentUser.handle.trim().removePrefix("@").let { if (it.isNotBlank()) "@$it • Live Sapphire Mesh" else "Direct Messages" },
                             style = MaterialTheme.typography.labelSmall,
                             color = ChatCyberCyan
                         )
@@ -565,49 +590,36 @@ fun ChatListScreen(
                 }
             }
 
-            // Sleek Frosted Dark-Glass Search Bar with Neon Cyan-Magenta Border
+            // Sapphire Frosted-Glass Water-Ripple Search Bar
             item(key = "always_visible_chat_search") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search friend name, username, or XF-ID...",
-                            color = Color(0xFF94A8C7),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = ChatCyberCyan)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = TextSecondary)
-                            }
+                SapphireWaterRippleSearchBar(
+                    query = searchQuery,
+                    placeholder = "Search friends or vibes...",
+                    useCustomKeyboard = useCustomSearchKeyboard,
+                    isFocusedOrActive = showSearchLiquidKeyboard,
+                    onQueryChange = { searchQuery = it },
+                    onTapActivate = {
+                        if (useCustomSearchKeyboard) {
+                            keyboardController?.hide()
+                            showSearchLiquidKeyboard = true
                         }
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 10.dp,
-                            shape = RoundedCornerShape(20.dp),
-                            ambientColor = ChatCyberCyan.copy(alpha = 0.28f),
-                            spotColor = ChatCyberMagenta.copy(alpha = 0.25f)
-                        )
-                        .typingLoveBubbleAnchor(searchQuery)
-                        .testTag("chat_search_input"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ChatCyberCyan,
-                        unfocusedBorderColor = ChatCyberCyan.copy(alpha = 0.52f),
-                        focusedContainerColor = Color(0xDE080D1B),
-                        unfocusedContainerColor = Color(0xCC070B17),
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
+                    onToggleKeyboardMode = {
+                        useCustomSearchKeyboard = !useCustomSearchKeyboard
+                        if (useCustomSearchKeyboard) {
+                            keyboardController?.hide()
+                            showSearchLiquidKeyboard = true
+                        } else {
+                            showSearchLiquidKeyboard = false
+                            keyboardController?.show()
+                        }
+                    },
+                    onSearchAction = {
+                        showSearchLiquidKeyboard = false
+                        keyboardController?.hide()
+                    },
+                    testTag = "chat_search_input",
+                    modifier = Modifier.typingLoveBubbleAnchor(searchQuery)
                 )
             }
 
@@ -714,6 +726,26 @@ fun ChatListScreen(
                             selectedLabelColor = Color.White
                         ),
                         modifier = Modifier.testTag("chat_list_live_rooms_button")
+                    )
+                }
+            }
+
+            if (!showCallsTab && searchQuery.isBlank()) {
+                item(key = "online_now_horizontal_strip") {
+                    val onlinePeers = remember(peers, nowMillis) {
+                        peers.filter { candidate ->
+                            val p = viewModel.resolveVisiblePresenceFor(candidate, nowMillis)
+                            p.visible && p.isOnline
+                        }
+                    }
+                    val typingPeerSet = remember(typingPeers, nowMillis) {
+                        typingPeers.filterValues { it > nowMillis }.keys
+                    }
+                    ChatListOnlineNowRow(
+                        onlinePeers = onlinePeers,
+                        typingPeerUids = typingPeerSet,
+                        onNewStoryVibe = { showNoteEditorDialog = true },
+                        onOpenPeerChat = onOpenChat
                     )
                 }
             }
@@ -1195,11 +1227,14 @@ fun ChatListScreen(
                             .testTag("chat_list_item_${peer.uid}"),
                         borderBrush = when {
                             isPeerFounder -> com.arshfaris.xflox.ui.components.ObsidianGoldPalette.GoldLinearBrush
+                            (typingPeers[peer.uid] ?: 0L) > nowMillis -> Brush.linearGradient(
+                                listOf(ChatCyberCyan, Color(0xFF38BDF8), Color(0xFFA855F7))
+                            )
                             isMutual -> Brush.linearGradient(
-                                listOf(ChatCyberCyan.copy(alpha = 0.78f), NeonViolet.copy(alpha = 0.45f), ChatCyberMagenta.copy(alpha = 0.78f))
+                                listOf(Color(0xAA38BDF8), Color(0x661E3A5F), Color(0xAA8B5CF6))
                             )
                             else -> Brush.linearGradient(
-                                listOf(ChatCyberCyan.copy(alpha = 0.44f), ChatCyberMagenta.copy(alpha = 0.40f))
+                                listOf(Color(0x8838BDF8), Color(0x558B5CF6))
                             )
                         }
                     ) {
@@ -1215,6 +1250,7 @@ fun ChatListScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 val peerPresence = viewModel.resolveVisiblePresenceFor(peer, nowMillis)
+                                val isPeerTyping = (typingPeers[peer.uid] ?: 0L) > nowMillis
                                 val peerStories = remember(stories, peer.uid, nowMillis) {
                                     stories.filter {
                                         it.authorUid == peer.uid && (it.expiresAt <= 0L || it.expiresAt > nowMillis)
@@ -1228,11 +1264,17 @@ fun ChatListScreen(
                                             .size(54.dp)
                                             .clip(CircleShape)
                                             .border(
-                                                width = if (hasStory) 2.5.dp else (if (isMutual) 1.8.dp else 1.2.dp),
-                                                brush = if (hasStory) {
-                                                    Brush.sweepGradient(listOf(ChatCyberCyan, ChatCyberMagenta, NeonViolet, ChatCyberCyan))
-                                                } else {
-                                                    Brush.sweepGradient(listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan))
+                                                width = when {
+                                                    isPeerTyping || (peerPresence.visible && peerPresence.isOnline) -> 2.4.dp
+                                                    hasStory -> 2.5.dp
+                                                    isMutual -> 1.8.dp
+                                                    else -> 1.2.dp
+                                                },
+                                                brush = when {
+                                                    isPeerTyping -> Brush.sweepGradient(listOf(ChatCyberCyan, Color(0xFF38BDF8), ChatCyberCyan))
+                                                    peerPresence.visible && peerPresence.isOnline -> Brush.sweepGradient(listOf(EmeraldOnlineGreen, EmeraldOnlineBright, EmeraldOnlineGreen))
+                                                    hasStory -> Brush.sweepGradient(listOf(ChatCyberCyan, ChatCyberMagenta, NeonViolet, ChatCyberCyan))
+                                                    else -> Brush.sweepGradient(listOf(ChatCyberCyan, NeonViolet, ChatCyberMagenta, ChatCyberCyan))
                                                 },
                                                 shape = CircleShape
                                             )
@@ -1270,12 +1312,12 @@ fun ChatListScreen(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.BottomEnd)
-                                                .size(13.dp)
+                                                .size(14.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF070B17))
+                                                .background(Color(0xFF061326))
                                                 .padding(2.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF22C55E))
+                                                .background(EmeraldOnlineBright)
                                         )
                                     }
                                 }
@@ -1297,7 +1339,29 @@ fun ChatListScreen(
                                             com.arshfaris.xflox.ui.components.OfficialCreatorChip()
                                         }
                                     }
-                                    if (peerPresence.visible && peerPresence.label.isNotBlank()) {
+                                    if (isPeerTyping) {
+                                        PulsingTypingBadge(
+                                            label = "Typing...",
+                                            dotColor = ChatCyberCyan,
+                                            modifier = Modifier.padding(top = 1.dp)
+                                        )
+                                    } else if (peerPresence.visible && peerPresence.isOnline) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OnlineEmeraldBadge(compact = false)
+                                            if (peerPresence.label.isNotBlank() && !peerPresence.label.equals("Online", ignoreCase = true)) {
+                                                Text(
+                                                    text = peerPresence.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = EmeraldOnlineBright,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    } else if (peerPresence.visible && peerPresence.label.isNotBlank()) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1306,17 +1370,12 @@ fun ChatListScreen(
                                                 modifier = Modifier
                                                     .size(7.dp)
                                                     .clip(CircleShape)
-                                                    .background(
-                                                        if (peerPresence.isOnline) Color(0xFF22C55E)
-                                                        else TextSecondary.copy(alpha = 0.6f)
-                                                    )
+                                                    .background(TextSecondary.copy(alpha = 0.6f))
                                             )
                                             Text(
                                                 text = peerPresence.label,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = if (peerPresence.isOnline) FontWeight.SemiBold else FontWeight.Normal
-                                                ),
-                                                color = if (peerPresence.isOnline) Color(0xFF22C55E) else TextSecondary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1472,6 +1531,23 @@ fun ChatListScreen(
             }
             }
         }
+
+        LiquidWaterDropletKeyboard(
+            visible = useCustomSearchKeyboard && showSearchLiquidKeyboard,
+            text = searchQuery,
+            actionLabel = "Search",
+            onTextChange = { searchQuery = it },
+            onActionClick = { showSearchLiquidKeyboard = false },
+            onSwitchToSystemKeyboard = {
+                useCustomSearchKeyboard = false
+                showSearchLiquidKeyboard = false
+                keyboardController?.show()
+            },
+            onHide = { showSearchLiquidKeyboard = false },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 600.dp)
+        )
 
         if (showVaultGate && !anyVaultOpen) {
             BackHandler { showVaultGate = false }

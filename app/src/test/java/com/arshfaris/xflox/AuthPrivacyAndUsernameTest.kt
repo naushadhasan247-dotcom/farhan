@@ -1,18 +1,17 @@
 package com.arshfaris.xflox
 
 import com.arshfaris.xflox.config.AppConfig
+import com.arshfaris.xflox.data.AuthSession
+import com.arshfaris.xflox.data.AuthValidationUtils
 import com.arshfaris.xflox.data.MAX_SAVED_ACCOUNTS
 import com.arshfaris.xflox.data.SavedAccountEntry
 import com.arshfaris.xflox.data.SavedAccountsPolicy
-import com.arshfaris.xflox.data.SupabaseAuthService
-import com.arshfaris.xflox.data.SupabaseSession
 import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.suggestUsernameVariants
 import com.arshfaris.xflox.ui.components.FOUNDER_CROWN_REACTION
 import com.arshfaris.xflox.ui.components.hasFounderCrownReaction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,60 +20,20 @@ import org.junit.Test
 class AuthPrivacyAndUsernameTest {
 
     @Test
-    fun sanitizeUsername_preservesValidRegistrationUsernameExactly() {
-        assertEquals("arsh.faris_07", SupabaseAuthService.sanitizeUsername("  @Arsh.Faris_07  "))
-        assertEquals("cooluser", SupabaseAuthService.sanitizeUsername("Cool User!!"))
-        assertEquals("a.b_c", SupabaseAuthService.sanitizeUsername("...a..b_c..."))
+    fun sanitizeUsername_preservesValidRegistrationUsername() {
+        assertEquals("arshfaris_07", AuthValidationUtils.sanitizeUsername("  @ArshFaris_07  "))
+        assertEquals("cooluser", AuthValidationUtils.sanitizeUsername("Cool User!!"))
+        assertNull(AuthValidationUtils.validateUsername("arsh_07"))
+        assertNotNull(AuthValidationUtils.validateUsername("ab"))
     }
 
     @Test
-    fun generateDefaultUsernameFromGoogle_combinesNameAndEmailPrefixWithUniqueSuffix() {
-        val username = SupabaseAuthService.generateDefaultUsernameFromGoogle(
-            fullName = "Zara Khan",
-            email = "zkhan99@gmail.com",
-            uniqueSeed = "uid-alpha-1"
-        )
-        assertTrue("Expected username to stay <= 24 chars, got: $username", username.length <= 24)
-        assertTrue("Expected clean lowercase handle chars, got: $username", Regex("^[a-z0-9_]+$").matches(username))
-        assertTrue("Expected name segment in handle: $username", username.contains("zarakha"))
-        assertTrue("Expected email prefix segment in handle: $username", username.contains("zkhan"))
-        assertTrue("Expected 4-digit numeric suffix: $username", Regex("_\\d{4}$").containsMatchIn(username))
-    }
-
-    @Test
-    fun generateDefaultUsernameFromGoogle_avoidsDuplicatingMatchingNameAndEmailPrefix() {
-        val username = SupabaseAuthService.generateDefaultUsernameFromGoogle(
-            fullName = "Arsh Faris",
-            email = "arshfaris@gmail.com",
-            uniqueSeed = "uid-same-1"
-        )
-        assertTrue("Expected consolidated base without duplication: $username", username.startsWith("arshfaris_"))
-        assertTrue("Expected 4-digit suffix: $username", Regex("^arshfaris_\\d{4}$").matches(username))
-    }
-
-    @Test
-    fun generateDefaultUsernameFromGoogle_producesDistinctUsernamesForDifferentSeeds() {
-        val first = SupabaseAuthService.generateDefaultUsernameFromGoogle(
-            fullName = "Alex Roy",
-            email = "alexroy@gmail.com",
-            uniqueSeed = "user-seed-101"
-        )
-        val second = SupabaseAuthService.generateDefaultUsernameFromGoogle(
-            fullName = "Alex Roy",
-            email = "alexroy@gmail.com",
-            uniqueSeed = "user-seed-202"
-        )
-        assertNotEquals(first, second)
-    }
-
-    @Test
-    fun generateDefaultUsernameFromGoogle_fallsBackCleanlyWhenNameAndEmailAreEmpty() {
-        val username = SupabaseAuthService.generateDefaultUsernameFromGoogle(
-            fullName = "   ",
-            email = "",
-            uniqueSeed = "seed-fallback"
-        )
-        assertTrue("Expected xfloxuser fallback: $username", username.startsWith("xfloxuser_"))
+    fun emailValidation_acceptsValidAndRejectsInvalidEmails() {
+        assertTrue(AuthValidationUtils.isValidEmail("arshfaris5507@gmail.com"))
+        assertFalse(AuthValidationUtils.isValidEmail("invalid-email"))
+        assertFalse(AuthValidationUtils.isValidEmail("a@b"))
+        assertTrue(AuthValidationUtils.isValidPassword("secret123"))
+        assertFalse(AuthValidationUtils.isValidPassword("123"))
     }
 
     @Test
@@ -109,27 +68,22 @@ class AuthPrivacyAndUsernameTest {
     }
 
     @Test
-    fun savedAccountsPolicy_enforcesFiveAccountLimitAndPreservesUnreadCount() {
-        var list = emptyList<SavedAccountEntry>()
-        for (i in 1..6) {
-            list = SavedAccountsPolicy.upsertAccount(
-                existing = list,
-                session = SupabaseSession(
+    fun savedAccountsPolicy_enforcesFiveAccountLimit() {
+        val list = (1..MAX_SAVED_ACCOUNTS).map { i ->
+            SavedAccountEntry(
+                session = AuthSession(
                     userId = "uid_$i",
                     email = "user$i@gmail.com",
-                    fullName = "User $i",
+                    displayName = "User $i",
                     username = "user_$i",
                     accessToken = "tok_$i"
                 ),
-                unreadCount = i,
-                nowMs = i * 1_000L
+                unreadCount = i
             )
         }
         assertEquals(MAX_SAVED_ACCOUNTS, list.size)
-        assertFalse(SavedAccountsPolicy.canAddAccount(list, "uid_7"))
-        assertTrue(SavedAccountsPolicy.canAddAccount(list, "uid_6"))
-        assertEquals("uid_6", list.first().session.userId)
-        assertFalse(list.any { it.session.userId == "uid_1" })
+        assertFalse(SavedAccountsPolicy.canAddAccount(list))
+        assertTrue(SavedAccountsPolicy.canAddAccount(list.drop(1)))
     }
 
     @Test

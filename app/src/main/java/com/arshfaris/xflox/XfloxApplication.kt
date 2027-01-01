@@ -19,7 +19,6 @@ import com.arshfaris.xflox.config.AppConfig
 import com.arshfaris.xflox.media.DevicePerformanceOptimizer
 import com.arshfaris.xflox.media.ImageCompressionUtils
 import com.arshfaris.xflox.notifications.NotificationHelper
-import com.google.firebase.FirebaseApp
 import okio.Buffer
 
 class XfloxApplication : Application(), ImageLoaderFactory {
@@ -62,43 +61,19 @@ class XfloxApplication : Application(), ImageLoaderFactory {
     }
 
     private fun initializeSdksSafely() {
-        // Firebase Core with safe FirebaseOptions fallback (prevents IllegalStateException after login)
-        try {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this) ?: AppConfig.ensureFirebaseInitialized(this)
-            }
-        } catch (_: Throwable) {
-            try {
-                AppConfig.ensureFirebaseInitialized(this)
-            } catch (_: Throwable) {
-            }
-        }
-
-        // Firebase Realtime Database persistence
-        try {
-            AppConfig.firebaseDatabase(this)
-                .setPersistenceEnabled(true)
-        } catch (_: Throwable) {
-            // Already initialized or unsupported in unit test environment
-        }
-
         // Notification channels
         try {
             NotificationHelper.ensureChannels(this)
         } catch (_: Throwable) {
         }
 
-        // Foreground/background presence observer (sets profiles.is_online / last_seen)
+        // Foreground/background presence observer (syncs is_online / last_seen to custom server)
         try {
             com.arshfaris.xflox.data.AppPresenceTracker.register()
         } catch (_: Throwable) {
         }
 
         // Defensive guards for optional startup warmup (never throws before UI opens)
-        try {
-            Class.forName("com.arshfaris.xflox.data.SupabaseClient")
-        } catch (_: Throwable) {
-        }
         try {
             Class.forName("com.arshfaris.xflox.rtc.AgoraCallManager")
         } catch (_: Throwable) {

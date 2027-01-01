@@ -91,7 +91,6 @@ class LocalOfflineCacheStore(context: Context) {
                     JSONObject().apply {
                         put("id", r.id)
                         put("authorUid", r.authorUid)
-                        put("supabaseUserId", r.supabaseUserId)
                         put("authorName", r.authorName)
                         put("authorPhotoUrl", r.authorPhotoUrl)
                         put("videoUrl", r.videoUrl)
@@ -123,7 +122,6 @@ class LocalOfflineCacheStore(context: Context) {
                         ReelItem(
                             id = id,
                             authorUid = o.optString("authorUid"),
-                            supabaseUserId = o.optString("supabaseUserId"),
                             authorName = o.optString("authorName"),
                             authorPhotoUrl = o.optString("authorPhotoUrl"),
                             videoUrl = o.optString("videoUrl"),

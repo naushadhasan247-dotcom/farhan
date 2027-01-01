@@ -578,7 +578,7 @@ fun ReelsScreen(
                     viewModel.observeReelComments(reel.id)
                 }.collectAsStateWithLifecycle(initialValue = emptyList())
                 val authorUser = remember(allUsers, reel.authorUid) {
-                    allUsers.firstOrNull { it.uid == reel.authorUid || it.supabaseUserId == reel.authorUid }
+                    allUsers.firstOrNull { it.uid == reel.authorUid }
                 }
                 val isAuthorFounder = isFounderAdminProfile(authorUser)
                 val isAuthorVip = authorUser?.isVipActive == true
@@ -936,7 +936,7 @@ fun ReelsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Videos are saved directly to Firebase Storage and stream instantly in the Reels feed.",
+                        text = "Videos are saved directly to Cloudinary and stream instantly in the Reels feed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -989,56 +989,178 @@ fun ReelsScreen(
 
     val pickedGalleryUri = pendingGalleryVideoUri
     if (pickedGalleryUri != null && !isInPipMode) {
-        AlertDialog(
+        val allUsers by viewModel.users.collectAsStateWithLifecycle()
+        val currentUser by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+        var reelAudience by remember(pickedGalleryUri) { mutableStateOf("PUBLIC") }
+        var reelLocation by remember(pickedGalleryUri) { mutableStateOf<com.arshfaris.xflox.data.LocationPlace?>(null) }
+        var reelTaggedUids by remember(pickedGalleryUri) { mutableStateOf<Set<String>>(emptySet()) }
+        var reelHiddenUids by remember(pickedGalleryUri) { mutableStateOf(currentUser.hiddenStoryUsers.toSet()) }
+        var reelOverlays by remember(pickedGalleryUri) { mutableStateOf<List<com.arshfaris.xflox.ui.components.ComposerTextOverlay>>(emptyList()) }
+        var showReelFilters by remember { mutableStateOf(false) }
+        var showReelTextEditor by remember { mutableStateOf(false) }
+        var showReelTagPeople by remember { mutableStateOf(false) }
+        var showReelLocation by remember { mutableStateOf(false) }
+        var showReelHideFrom by remember { mutableStateOf(false) }
+
+        val deviceAudioPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                pendingGalleryMusic = com.arshfaris.xflox.data.OnlineMusicService.resolveLocalAudioInfo(context, uri)
+            }
+        }
+
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { if (!isUploadingReel) pendingGalleryVideoUri = null },
-            containerColor = GlassSurfaceElevated,
-            title = {
-                Text(
-                    text = if (pendingGalleryAsStory) "Post Gallery Video as Story" else "Publish Reel",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Unified Destination Switch: Reel vs 24h Story
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            com.arshfaris.xflox.ui.components.CyberGlassPostComposer(
+                modeTitle = if (pendingGalleryAsStory) "New Story" else "New Reel",
+                primaryActionLabel = "Post",
+                caption = pendingGalleryCaption,
+                onCaptionChange = { pendingGalleryCaption = it.take(220) },
+                captionPlaceholder = "Write a caption or #hashtags...",
+                selectedMusic = pendingGalleryMusic,
+                audience = if (reelAudience == "CLOSE_FRIENDS") "inner_circle" else "public",
+                onAudienceChange = { key ->
+                    reelAudience = if (key == "inner_circle") "CLOSE_FRIENDS" else "PUBLIC"
+                },
+                hiddenCount = reelHiddenUids.size,
+                onOpenHideFrom = { showReelHideFrom = true },
+                selectedLocation = reelLocation,
+                taggedCount = reelTaggedUids.size,
+                textOverlays = reelOverlays,
+                onUpdateOverlayOffset = { id, x, y ->
+                    reelOverlays = reelOverlays.map {
+                        if (it.id == id) it.copy(offsetXFraction = x, offsetYFraction = y) else it
+                    }
+                },
+                onRemoveOverlay = { id ->
+                    reelOverlays = reelOverlays.filterNot { it.id == id }
+                },
+                onOpenTextEditor = { showReelTextEditor = true },
+                onOpenFilters = { showReelFilters = true },
+                onOpenTagPeople = { showReelTagPeople = true },
+                onOpenLocationPicker = { showReelLocation = true },
+                onClearLocation = { reelLocation = null },
+                onOpenOnlineMusic = { showGalleryMusicPicker = true },
+                onOpenDeviceAudio = { deviceAudioPicker.launch(arrayOf("audio/*")) },
+                onDiscard = { if (!isUploadingReel) pendingGalleryVideoUri = null },
+                onSubmit = {
+                    val locName = reelLocation?.name.orEmpty()
+                    val locLat = reelLocation?.lat ?: 0.0
+                    val locLng = reelLocation?.lng ?: 0.0
+                    val taggedList = reelTaggedUids.toList()
+                    val hiddenList = reelHiddenUids.toList()
+                    if (pendingGalleryAsStory) {
+                        viewModel.publishStory(
+                            mediaUri = pickedGalleryUri,
+                            isVideo = true,
+                            caption = pendingGalleryCaption,
+                            filterName = pendingGalleryFilter.displayName,
+                            audience = reelAudience,
+                            music = pendingGalleryMusic,
+                            locationName = locName,
+                            locationLat = locLat,
+                            locationLng = locLng,
+                            taggedUsers = taggedList,
+                            hiddenUserUids = hiddenList
+                        ) {
+                            pendingGalleryVideoUri = null
+                            pendingGalleryCaption = ""
+                            pendingGalleryMusic = null
+                        }
+                    } else {
+                        viewModel.uploadAndPublishReel(
+                            videoUri = pickedGalleryUri,
+                            caption = pendingGalleryCaption,
+                            filterName = pendingGalleryFilter.displayName,
+                            music = pendingGalleryMusic,
+                            audience = reelAudience,
+                            locationName = locName,
+                            locationLat = locLat,
+                            locationLng = locLng,
+                            taggedUsers = taggedList,
+                            hiddenUserUids = hiddenList
+                        ) {
+                            pendingGalleryVideoUri = null
+                            pendingGalleryCaption = ""
+                            pendingGalleryMusic = null
+                        }
+                    }
+                },
+                isPublishing = isUploadingReel,
+                headerExtraSlot = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = !pendingGalleryAsStory,
+                        Surface(
                             onClick = { pendingGalleryAsStory = false },
-                            label = { Text("Reel") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = GlassSurface,
-                                selectedContainerColor = NeonCyan.copy(alpha = 0.24f),
-                                labelColor = TextSecondary,
-                                selectedLabelColor = NeonCyan
-                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (!pendingGalleryAsStory) NeonCyan.copy(alpha = 0.2f) else Color(0xCC0D1326),
+                            border = BorderStroke(1.dp, if (!pendingGalleryAsStory) NeonCyan else Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("gallery_dest_reel")
-                        )
-                        FilterChip(
-                            selected = pendingGalleryAsStory,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("Reel", color = if (!pendingGalleryAsStory) NeonCyan else Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
                             onClick = { pendingGalleryAsStory = true },
-                            label = { Text("24h Story") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = GlassSurface,
-                                selectedContainerColor = NeonMagenta.copy(alpha = 0.24f),
-                                labelColor = TextSecondary,
-                                selectedLabelColor = NeonMagenta
-                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (pendingGalleryAsStory) NeonMagenta.copy(alpha = 0.2f) else Color(0xCC0D1326),
+                            border = BorderStroke(1.dp, if (pendingGalleryAsStory) NeonMagenta else Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("gallery_dest_story")
-                        )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("24h Story", color = if (pendingGalleryAsStory) NeonMagenta else Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
+                }
+            ) {
+                val previewPlayer = remember(pickedGalleryUri) {
+                    DevicePerformanceOptimizer.buildExoPlayer(context).apply {
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        setMediaItem(androidx.media3.common.MediaItem.fromUri(pickedGalleryUri))
+                        volume = 0f
+                        prepare()
+                        playWhenReady = true
+                    }
+                }
+                DisposableEffect(previewPlayer) {
+                    onDispose { previewPlayer.release() }
+                }
+                FilteredVideoPlayerView(
+                    exoPlayer = previewPlayer,
+                    filter = pendingGalleryFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
-                    // Filter Selector Chips
+        if (showReelFilters) {
+            AlertDialog(
+                onDismissRequest = { showReelFilters = false },
+                containerColor = Color(0xF50B1020),
+                title = { Text("Select Filter", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(CameraFilterPreset.entries, key = { it.name }) { preset ->
                             FilterChip(
@@ -1055,150 +1177,49 @@ fun ReelsScreen(
                             )
                         }
                     }
-
-                    // Add Music Button (Online API + Device MP3 + 15–30s Trimmer)
-                    Surface(
-                        onClick = { showGalleryMusicPicker = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (pendingGalleryMusic != null) NeonMagenta.copy(alpha = 0.18f) else GlassSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (pendingGalleryMusic != null) NeonCyan else GlassBorderLight
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("gallery_reel_add_music_button")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = "Add Music",
-                                tint = if (pendingGalleryMusic != null) NeonCyan else NeonMagenta,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            val musicLabel = pendingGalleryMusic?.let {
-                                "${it.title} • ${it.artist} (${it.clipDurationMs / 1000L}s)"
-                            }
-                            Text(
-                                text = musicLabel ?: "Add Music (Online / Device)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (musicLabel != null) Color.White else TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (pendingGalleryMusic != null) {
-                                IconButton(
-                                    onClick = { pendingGalleryMusic = null },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Remove music", tint = TextSecondary, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = pendingGalleryCaption,
-                        onValueChange = { pendingGalleryCaption = it.take(220) },
-                        label = { Text("Caption & #hashtags") },
-                        enabled = !isUploadingReel,
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gallery_reel_caption_input"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NeonCyan,
-                            unfocusedBorderColor = GlassBorderLight,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedLabelColor = NeonCyan,
-                            unfocusedLabelColor = TextSecondary
-                        )
-                    )
-                    if (isUploadingReel) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = NeonCyan
-                            )
-                            Text(
-                                text = if (pendingGalleryAsStory) "Uploading Story..." else "Uploading Reel...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NeonMint
-                            )
-                        }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showReelFilters = false }) {
+                        Text("Done", color = NeonCyan, fontWeight = FontWeight.Bold)
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isUploadingReel,
-                    onClick = {
-                        if (pendingGalleryAsStory) {
-                            viewModel.publishStory(
-                                mediaUri = pickedGalleryUri,
-                                isVideo = true,
-                                caption = pendingGalleryCaption,
-                                filterName = pendingGalleryFilter.displayName,
-                                music = pendingGalleryMusic
-                            ) {
-                                pendingGalleryVideoUri = null
-                                pendingGalleryCaption = ""
-                                pendingGalleryMusic = null
-                            }
-                        } else {
-                            viewModel.uploadAndPublishReel(
-                                videoUri = pickedGalleryUri,
-                                caption = pendingGalleryCaption,
-                                filterName = pendingGalleryFilter.displayName,
-                                music = pendingGalleryMusic
-                            ) {
-                                pendingGalleryVideoUri = null
-                                pendingGalleryCaption = ""
-                                pendingGalleryMusic = null
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("gallery_reel_publish_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
-                ) {
-                    Text(
-                        text = when {
-                            isUploadingReel -> "Uploading..."
-                            pendingGalleryAsStory -> "Publish Story"
-                            else -> "Publish Reel"
-                        },
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isUploadingReel,
-                    onClick = { pendingGalleryVideoUri = null },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
+            )
+        }
+
+        if (showReelTextEditor) {
+            com.arshfaris.xflox.ui.components.TextOverlayEditorDialog(
+                onAddOverlay = { reelOverlays = reelOverlays + it },
+                onDismiss = { showReelTextEditor = false }
+            )
+        }
+        if (showReelTagPeople) {
+            com.arshfaris.xflox.ui.components.TagPeopleDialog(
+                users = allUsers,
+                currentUserUid = currentUser.uid,
+                initiallyTagged = reelTaggedUids,
+                onConfirm = { reelTaggedUids = it },
+                onDismiss = { showReelTagPeople = false }
+            )
+        }
+        if (showReelLocation) {
+            com.arshfaris.xflox.ui.components.LocationPickerDialog(
+                selectedPlace = reelLocation,
+                onSelectLocation = { reelLocation = it },
+                onDismiss = { showReelLocation = false }
+            )
+        }
+        if (showReelHideFrom) {
+            com.arshfaris.xflox.ui.components.HideFromDialog(
+                users = allUsers,
+                currentUserUid = currentUser.uid,
+                initiallyHidden = reelHiddenUids,
+                onConfirm = {
+                    reelHiddenUids = it
+                    viewModel.setHiddenStoryUsers(it.toList())
+                },
+                onDismiss = { showReelHideFrom = false }
+            )
+        }
     }
 
     if (showGalleryMusicPicker) {

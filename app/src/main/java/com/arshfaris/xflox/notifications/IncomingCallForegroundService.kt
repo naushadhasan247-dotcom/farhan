@@ -9,9 +9,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.arshfaris.xflox.config.AppConfig
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.database.FirebaseDatabase
+import com.arshfaris.xflox.data.CustomBackendApiClient
+import com.arshfaris.xflox.data.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -155,16 +154,13 @@ class IncomingCallForegroundService : Service() {
     }
 
     private fun markCallMissedIfStillRinging(callId: String, callerUid: String, calleeUid: String) {
-        try {
-            if (Firebase.auth.currentUser == null || callerUid.isBlank() || calleeUid.isBlank()) return
-            val db = AppConfig.firebaseDatabase(applicationContext)
-            val updates = mapOf(
-                "calls/$callId/status" to "missed",
-                "userCalls/$callerUid/$callId/status" to "missed",
-                "userCalls/$calleeUid/$callId/status" to "missed"
-            )
-            db.reference.updateChildren(updates)
-        } catch (_: Throwable) {
+        if (callId.isBlank() || callerUid.isBlank() || calleeUid.isBlank()) return
+        if (!AppConfig.isCustomServerConfigured()) return
+        serviceScope.launch {
+            runCatching {
+                val token = SessionStore(applicationContext).loadActiveSession()?.accessToken.orEmpty()
+                CustomBackendApiClient { token }.updateCallStatus(callId, "missed")
+            }
         }
     }
 

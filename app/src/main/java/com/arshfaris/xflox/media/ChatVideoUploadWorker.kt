@@ -19,8 +19,7 @@ import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.arshfaris.xflox.data.SupabaseRealtimeService
-import com.arshfaris.xflox.data.SupabaseStorageService
+import com.arshfaris.xflox.data.CloudMediaStorageService
 import com.arshfaris.xflox.data.XfloxRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -131,56 +130,34 @@ class ChatVideoUploadWorker(
         val fileToUpload = ChatVideoCompressor.compressIfLarge(applicationContext, sourceFile)
         val uploadUri = Uri.fromFile(fileToUpload)
 
-        val storageService = SupabaseStorageService(applicationContext)
-        val primary = storageService.uploadMedia(
-            uri = uploadUri,
-            folder = "chat_videos/$chatId",
-            fallbackMimeType = "video/mp4",
-            extension = "mp4"
+        val storageService = CloudMediaStorageService(applicationContext)
+        val resolved = storageService.uploadVideoFile(
+            file = fileToUpload,
+            folder = "xflox/chat_videos/$chatId",
+            mimeType = "video/mp4"
         )
-        val resolved = if (primary.isSuccess) {
-            primary
-        } else {
-            storageService.uploadReelToFirebaseStorage(
-                uri = uploadUri,
-                userId = "chat_${chatId}_$senderUid",
-                extension = "mp4"
-            )
-        }
 
         val remoteUrl = resolved.getOrNull()
         if (remoteUrl.isNullOrBlank()) {
+            if (fileToUpload != sourceFile) runCatching { fileToUpload.delete() }
             return@withContext if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
 
-        val sb = SupabaseRealtimeService(applicationContext)
-        val sbRes = sb.takeIf { it.isConfigured() }?.sendMessageWithId(
-            chatId = chatId,
-            senderUid = senderUid,
-            receiverUid = peerUid,
-            msgId = msgId,
-            text = "",
-            videoUrl = remoteUrl,
-            selfDestructSeconds = selfDestructSeconds,
-            isVanish = isVanish,
-            createdAt = createdAt
-        )
         val repo = XfloxRepository(applicationContext)
-        val rtdbRes = repo.sendMessageWithId(
+        val sendRes = repo.sendMessageWithId(
             chatId = chatId,
-            peerUid = peerUid,
-            msgId = msgId,
+            messageId = msgId,
+            receiverUid = peerUid,
             text = "",
             videoUrl = remoteUrl,
             selfDestructSeconds = selfDestructSeconds,
-            isVanish = isVanish,
-            createdAt = createdAt
+            isVanish = isVanish
         )
 
         if (fileToUpload != sourceFile) runCatching { fileToUpload.delete() }
         runCatching { sourceFile.delete() }
 
-        if (sbRes?.isSuccess == true || rtdbRes.isSuccess) {
+        if (sendRes.isSuccess) {
             Result.success()
         } else {
             if (runAttemptCount < 2) Result.retry() else Result.failure()

@@ -116,34 +116,44 @@ object OnlineMusicService {
      * Special multi-query aggregation populates Slowed & Phonk and Naat Sharif generously.
      */
     val CURATED_CATEGORIES: List<String> = listOf(
-        "Trending",
-        "Slowed & Phonk",
-        "Naat Sharif",
-        "Bollywood Hits",
-        "Punjabi Vibes",
-        "Lo-Fi Chill",
-        "Romantic"
+        "Phonk & Funk Slowed",
+        "Hindi & Bollywood",
+        "Urdu Naat & Nasheed",
+        "English & Global Pop"
     )
 
     fun queriesForCategory(category: String): List<String> = when (category.trim().lowercase(Locale.US)) {
-        "slowed & phonk", "slowed", "phonk" -> listOf(
-            "phonk drift bass boosted",
-            "slowed reverb hindi songs",
+        "phonk & funk slowed", "slowed & phonk", "slowed", "phonk" -> listOf(
+            "manasha funk slowed",
+            "funk village slowed",
             "brazilian phonk slowed",
-            "lofi slowed reverb aesthetic"
+            "funk automotivo",
+            "montagem phonk",
+            "drift phonk bass boosted"
         )
-        "naat sharif", "naat" -> listOf(
+        "hindi & bollywood", "bollywood hits", "trending" -> listOf(
+            "Bollywood trending hits",
+            "Hindi lofi slowed reverb",
+            "Arijit Singh hits",
+            "viral reel hindi songs",
+            "Punjabi trending songs",
+            "Romantic Bollywood songs"
+        )
+        "urdu naat & nasheed", "naat sharif", "naat" -> listOf(
+            "Urdu naat sharif",
             "Owais Raza Qadri naat",
-            "Azmat Raza Bhagalpuri naat",
-            "Dilbar Shahi naat",
+            "soulful kalam hamd",
+            "Islamic nasheed",
             "Hafiz Tahir Qadri naat",
-            "Islamic naat sharif"
+            "Azmat Raza Bhagalpuri naat"
         )
-        "trending" -> listOf("Bollywood trending hits", "Arijit Singh hits")
-        "bollywood hits" -> listOf("Bollywood superhit songs")
-        "punjabi vibes" -> listOf("Punjabi trending songs")
-        "lo-fi chill" -> listOf("Hindi lofi chill beats")
-        "romantic" -> listOf("Romantic Bollywood songs")
+        "english & global pop", "lo-fi chill", "romantic" -> listOf(
+            "viral English pop hits",
+            "English hip hop trending",
+            "aesthetic chill beats",
+            "global pop chart hits",
+            "english slowed reverb"
+        )
         else -> listOf(category.trim().ifBlank { "Bollywood trending hits" })
     }
 
@@ -165,7 +175,7 @@ object OnlineMusicService {
                     } else {
                         lastFailure = res.exceptionOrNull()
                     }
-                    if (merged.size >= 40) break
+                    if (merged.size >= 120) break
                 }
                 if (merged.isNotEmpty()) {
                     Result.success(merged.values.toList())

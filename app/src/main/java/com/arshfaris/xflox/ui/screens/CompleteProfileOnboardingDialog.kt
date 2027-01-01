@@ -2,7 +2,6 @@ package com.arshfaris.xflox.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,18 +42,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.arshfaris.xflox.data.SupabaseAuthService
-import com.arshfaris.xflox.data.SupabaseRealtimeService
-import com.arshfaris.xflox.data.SupabaseSession
+import com.arshfaris.xflox.data.AuthSession
+import com.arshfaris.xflox.data.CustomBackendApiClient
 import com.arshfaris.xflox.model.UserIdentityPolicy
 import com.arshfaris.xflox.model.suggestUsernameVariants
 import com.arshfaris.xflox.ui.components.UserAvatar
@@ -73,43 +68,42 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Smart Profile Setup dialog triggered after Google Sign-In or Passwordless Email OTP
- * when a user does not yet have a chosen `@username` stored in Supabase.
+ * Profile Setup onboarding dialog shown after Google Sign-In or Email OTP
+ * when a user does not yet have a chosen `@username` on the custom server.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompleteProfileOnboardingDialog(
-    session: SupabaseSession,
-    onCompleted: (SupabaseSession) -> Unit,
+    session: AuthSession,
+    onCompleted: (AuthSession) -> Unit,
     onCancel: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val supabaseAuth = remember { SupabaseAuthService() }
-    val supabaseRealtime = remember(context) { SupabaseRealtimeService(context.applicationContext) }
+    val apiClient = remember(session.accessToken) {
+        CustomBackendApiClient { session.accessToken }
+    }
 
     var displayName by remember(session.userId) {
         mutableStateOf(
-            session.fullName.trim().takeUnless { it.contains("@") && it.contains(".") }.orEmpty()
+            session.displayName.trim().takeUnless { it.contains("@") && it.contains(".") }.orEmpty()
                 .ifBlank { "X Flox User" }
         )
     }
     var username by remember(session.userId) {
-        val seed = session.fullName.ifBlank { "user_${session.userId.take(4)}" }
+        val existing = session.username.trim().removePrefix("@")
+        val seed = session.displayName.ifBlank { "user_${session.userId.take(4)}" }
             .lowercase()
             .replace(Regex("[^a-z0-9]+"), "_")
             .trim('_')
             .take(16)
             .ifBlank { "xflox_user" }
         mutableStateOf(
-            if (session.hasExplicitUsername) {
-                session.username.removePrefix("@")
-            } else {
+            existing.ifBlank {
                 "${seed}_${session.userId.takeLast(3).lowercase().filter { it.isLetterOrDigit() }.ifBlank { "01" }}"
             }
         )
     }
-    var checkState by remember { mutableStateOf("idle") } // idle, checking, available, taken, invalid
+    var checkState by remember { mutableStateOf("idle") }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -141,9 +135,9 @@ fun CompleteProfileOnboardingDialog(
         }
         checkState = "checking"
         delay(320L)
-        supabaseRealtime.checkUsernameAvailable(cleaned, session.userId).fold(
-            onSuccess = { available ->
-                if (available) {
+        apiClient.fetchUser(cleaned).fold(
+            onSuccess = { existing ->
+                if (existing.uid.isBlank() || existing.uid == session.userId) {
                     checkState = "available"
                     suggestions = emptyList()
                 } else {
@@ -220,7 +214,7 @@ fun CompleteProfileOnboardingDialog(
                             )
                         }
                         Text(
-                            text = "Pick your unique @username before entering Xflox",
+                            text = "Pick your unique @username before entering X Flox",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -296,7 +290,7 @@ fun CompleteProfileOnboardingDialog(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             else -> Text(
-                                text = "Example: @arshfaris, @tanhai_01 — letters, numbers, underscores only",
+                                text = "Letters, numbers, and underscores only",
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall
                             )
@@ -393,15 +387,21 @@ fun CompleteProfileOnboardingDialog(
                             isSaving = true
                             saveError = null
                             scope.launch {
-                                supabaseAuth.completeProfileOnboarding(
-                                    session = session,
-                                    displayName = displayName,
-                                    rawUsername = cleanHandle,
-                                    photoUrl = session.avatarUrl
+                                apiClient.updateMyProfile(
+                                    fullName = displayName.trim(),
+                                    username = cleanHandle,
+                                    bio = "",
+                                    avatarUrl = session.avatarUrl.takeIf { it.isNotBlank() }
                                 ).fold(
-                                    onSuccess = { updatedSession ->
+                                    onSuccess = { updated ->
                                         isSaving = false
-                                        onCompleted(updatedSession)
+                                        onCompleted(
+                                            session.copy(
+                                                displayName = updated.displayName.ifBlank { displayName.trim() },
+                                                username = updated.handle.removePrefix("@").ifBlank { cleanHandle },
+                                                avatarUrl = updated.photoUrl.ifBlank { session.avatarUrl }
+                                            )
+                                        )
                                     },
                                     onFailure = { err ->
                                         isSaving = false
@@ -436,7 +436,7 @@ fun CompleteProfileOnboardingDialog(
                                 )
                                 Text("Saving...", color = Color.White, fontWeight = FontWeight.Bold)
                             } else {
-                                Text("Continue to Xflox", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Continue to X Flox", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

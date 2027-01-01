@@ -62,7 +62,7 @@ import java.util.Locale
 
 /**
  * Settings -> Security -> Active Devices dialog.
- * Shows all devices currently signed into the user's account via Supabase, highlights
+ * Shows all devices currently signed into the user's account via the X Flox server, highlights
  * the current device with an "Active Now" pill, and supports remote single/bulk logout.
  */
 @Composable
@@ -79,20 +79,20 @@ fun ActiveDevicesDialog(
     }
 
     val displayDevices = remember(activeDevices, currentDeviceId, currentInfo) {
-        val currentSession = activeDevices.firstOrNull { it.deviceId == currentDeviceId }
+        val currentSession = activeDevices.firstOrNull { it.id == currentDeviceId || it.isCurrent }
             ?: ActiveDeviceSession(
-                deviceId = currentDeviceId,
-                modelName = currentInfo?.deviceName?.takeIf { it.isNotBlank() }
+                id = currentDeviceId,
+                deviceName = currentInfo?.deviceName?.takeIf { it.isNotBlank() }
                     ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim().ifBlank { "Android Device" },
-                manufacturer = android.os.Build.MANUFACTURER.orEmpty(),
-                lastLoginAt = System.currentTimeMillis(),
-                isActive = true
+                deviceModel = android.os.Build.MODEL.orEmpty(),
+                lastActiveAt = System.currentTimeMillis(),
+                isCurrent = true
             )
-        val others = activeDevices.filter { it.deviceId != currentDeviceId && it.isActive }
-            .sortedByDescending { it.lastLoginAt }
+        val others = activeDevices.filter { it.id != currentDeviceId && !it.isCurrent }
+            .sortedByDescending { it.lastActiveAt }
         listOf(currentSession) + others
     }
-    val hasOtherDevices = displayDevices.any { it.deviceId != currentDeviceId }
+    val hasOtherDevices = displayDevices.any { it.id != currentDeviceId && !it.isCurrent }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -162,12 +162,12 @@ fun ActiveDevicesDialog(
                         .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(displayDevices, key = { it.deviceId }) { device ->
-                        val isCurrent = device.deviceId == currentDeviceId
-                        val formattedDate = remember(device.lastLoginAt) {
-                            if (device.lastLoginAt <= 0L) "Just now"
+                    items(displayDevices, key = { it.id }) { device ->
+                        val isCurrent = device.id == currentDeviceId || device.isCurrent
+                        val formattedDate = remember(device.lastActiveAt) {
+                            if (device.lastActiveAt <= 0L) "Just now"
                             else SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
-                                .format(Date(device.lastLoginAt))
+                                .format(Date(device.lastActiveAt))
                         }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -178,7 +178,7 @@ fun ActiveDevicesDialog(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag(if (isCurrent) "current_device_row" else "other_device_row_${device.deviceId}")
+                                .testTag(if (isCurrent) "current_device_row" else "other_device_row_${device.id}")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -215,7 +215,7 @@ fun ActiveDevicesDialog(
                                     verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
-                                        text = device.modelName.ifBlank { "Android Device" },
+                                        text = device.deviceName.ifBlank { device.deviceModel }.ifBlank { "Android Device" },
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = TextPrimary,
                                         maxLines = 1,
@@ -258,13 +258,13 @@ fun ActiveDevicesDialog(
 
                                 if (!isCurrent) {
                                     OutlinedButton(
-                                        onClick = { viewModel.logoutRemoteDevice(device.deviceId) },
+                                        onClick = { viewModel.logoutRemoteDevice(device.id) },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, NeonDanger.copy(alpha = 0.65f)),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
-                                            .testTag("logout_device_${device.deviceId}")
+                                            .testTag("logout_device_${device.id}")
                                     ) {
                                         Text(
                                             text = "Log Out",
