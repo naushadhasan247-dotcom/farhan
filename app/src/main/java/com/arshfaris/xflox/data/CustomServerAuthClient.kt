@@ -1,5 +1,8 @@
 package com.arshfaris.xflox.data
 
+import android.content.Context
+import android.os.Build
+import com.arshfaris.xflox.BuildConfig
 import com.arshfaris.xflox.config.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,6 +12,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class CountryDialOption(
@@ -22,7 +26,9 @@ data class MobileOtpDispatchResult(
     val fullPhone: String,
     val countryCode: String,
     val expiresInSeconds: Int,
-    val message: String
+    val message: String,
+    val otp: String? = null,
+    val mode: String = ""
 )
 
 data class MobileOtpPollResult(
@@ -49,6 +55,41 @@ data class CustomMobileAuthUser(
     val requireAdForUsernameChange: Boolean = false
 )
 
+/** Saved login (MODE_PRIVATE). Call [clear] only when the user explicitly logs out. */
+object AuthSessionPrefs {
+    private const val FILE = "xflox_auth_session"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun save(context: Context, session: SupabaseSession) {
+        prefs(context).edit()
+            .putString("user_id", session.userId)
+            .putString("token", session.accessToken)
+            .putString("email", session.email)
+            .putString("full_name", session.fullName)
+            .putString("username", session.username)
+            .putString("avatar_url", session.avatarUrl)
+            .putString("provider", session.provider)
+            .apply()
+    }
+
+    fun hasSession(context: Context): Boolean =
+        !prefs(context).getString("user_id", null).isNullOrBlank()
+
+    fun clear(context: Context) {
+        prefs(context).edit().clear().apply()
+    }
+}
+
+/** The server answered and said no. */
+class ServerRejectedException(val status: Int, message: String) : IllegalStateException(message)
+
+/** Three wrong codes: a new OTP has to be requested. */
+class OtpLockedException : IllegalStateException(
+    "3 incorrect attempts. This code is no longer valid. Request a new OTP."
+)
+
 /**
  * Pure standalone mobile-auth HTTP client wired strictly to BuildConfig.CUSTOM_SERVER_URL.
  * Zero Firebase or Supabase dependencies.
@@ -70,6 +111,28 @@ class CustomServerAuthClient {
             )
         }
         return Result.success(base)
+    }
+
+    private fun JSONObject.withDeviceInfo(): JSONObject = this
+        .put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}")
+        .put("app_version", BuildConfig.VERSION_NAME)
+
+    private fun <T> guardedOtpCall(
+        target: String,
+        isOtpRejection: (ServerRejectedException) -> Boolean = { it.status in OTP_REJECT_CODES },
+        block: () -> T
+    ): T {
+        if ((otpFailures[target] ?: 0) >= MAX_OTP_ATTEMPTS) throw OtpLockedException()
+        return try {
+            block().also { otpFailures.remove(target) }
+        } catch (e: ServerRejectedException) {
+            if (!isOtpRejection(e)) throw e
+            val failed = (otpFailures[target] ?: 0) + 1
+            otpFailures[target] = failed
+            if (failed >= MAX_OTP_ATTEMPTS) throw OtpLockedException()
+            val left = MAX_OTP_ATTEMPTS - failed
+            throw IllegalStateException("${e.message} ($left attempt${if (left == 1) "" else "s"} left)")
+        }
     }
 
     fun normalizePhone(countryCode: String, rawPhone: String): Pair<String, String>? {
@@ -117,6 +180,47 @@ class CustomServerAuthClient {
         }.getOrDefault(GLOBAL_COUNTRIES)
     }
 
+    /**
+     * POSTs to [primaryPath]; retries on [fallbackPath] only when the primary route does not exist
+     * (404/405), so a server error never sends a second OTP.
+     */
+    private fun postWithFallback(
+        base: String,
+        primaryPath: String,
+        fallbackPath: String,
+        payload: String,
+        defaultError: String
+    ): Pair<String, JSONObject> {
+        fun call(path: String): Pair<Int, String> {
+            val req = Request.Builder()
+                .url("$base$path")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            return httpClient.newCall(req).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
+        }
+
+        var (code, raw) = call(primaryPath)
+        if (code == 404 || code == 405) {
+            val second = call(fallbackPath)
+            // Keep the primary JSON error (e.g. "user not found") if the fallback route is missing too.
+            if (second.first != 404 && second.first != 405) {
+                code = second.first
+                raw = second.second
+            }
+        }
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        if (code !in 200..299 || json == null || !json.optBoolean("success", true)) {
+            val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                ?: json?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: defaultError
+            // A non-JSON reply is a server fault, not a wrong code
+            throw ServerRejectedException(if (json == null) 0 else code, errMsg)
+        }
+        return raw to json
+    }
+
     suspend fun sendMobileOtp(
         countryCode: String,
         phone: String
@@ -127,30 +231,27 @@ class CustomServerAuthClient {
         val (cc, fullPhone) = normalized
         runCatching {
             val payload = JSONObject()
-                .put("country_code", cc)
-                .put("phone", phone.filter { it.isDigit() })
-                .put("full_phone", fullPhone)
+                .put("target", fullPhone)
+                .put("phone", fullPhone)
+                .put("type", "phone")
                 .toString()
-            val req = Request.Builder()
-                .url("$base/api/auth/send-mobile-otp")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Could not send OTP right now."
-                    throw IllegalStateException(errMsg)
-                }
-                MobileOtpDispatchResult(
-                    fullPhone = json?.optString("full_phone")?.takeIf { it.isNotBlank() } ?: fullPhone,
-                    countryCode = json?.optString("country_code")?.takeIf { it.isNotBlank() } ?: cc,
-                    expiresInSeconds = json?.optInt("expires_in_seconds", 300) ?: 300,
-                    message = json?.optString("message")?.takeIf { it.isNotBlank() }
-                        ?: "OTP generated for $fullPhone."
-                )
-            }
+            val (_, json) = postWithFallback(
+                base, "/api/auth/send-otp", "/send-otp", payload, "Could not send OTP right now."
+            )
+            val otpValue = json.optString("otp")
+                .ifBlank { json.optString("code") }
+                .trim()
+                .takeIf { value -> value.length == 6 && value.all { it.isDigit() } }
+            otpFailures.remove(fullPhone)
+            MobileOtpDispatchResult(
+                fullPhone = json.optString("full_phone").takeIf { it.isNotBlank() } ?: fullPhone,
+                countryCode = json.optString("country_code").takeIf { it.isNotBlank() } ?: cc,
+                expiresInSeconds = json.optInt("expires_in_seconds", 300),
+                message = json.optString("message").takeIf { it.isNotBlank() }
+                    ?: "OTP generated for $fullPhone.",
+                otp = otpValue,
+                mode = json.optString("mode")
+            )
         }
     }
 
@@ -194,30 +295,26 @@ class CustomServerAuthClient {
         if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
             return@withContext Result.failure(IllegalArgumentException("Enter a valid email address."))
         }
+        if (isDisposableEmail(cleanEmail)) {
+            return@withContext Result.failure(IllegalArgumentException(DISPOSABLE_EMAIL_MESSAGE))
+        }
         runCatching {
             val payload = JSONObject()
+                .put("target", cleanEmail)
                 .put("email", cleanEmail)
-                .put("identifier", cleanEmail)
+                .put("type", "email")
                 .toString()
-            val req = Request.Builder()
-                .url("$base/api/auth/send-email-otp")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Could not send email OTP right now."
-                    throw IllegalStateException(errMsg)
-                }
-                EmailOtpDispatchResult(
-                    email = json?.optString("email")?.takeIf { it.isNotBlank() } ?: cleanEmail,
-                    expiresInSeconds = json?.optInt("expires_in_seconds", 300) ?: 300,
-                    message = json?.optString("message")?.takeIf { it.isNotBlank() }
-                        ?: "6-digit OTP generated for $cleanEmail."
-                )
-            }
+            val (_, json) = postWithFallback(
+                base, "/api/auth/send-otp", "/send-otp", payload, "Could not send email OTP right now."
+            )
+            otpFailures.remove(cleanEmail)
+            // The email OTP is deliberately not read here: it must only reach the user's inbox.
+            EmailOtpDispatchResult(
+                email = json.optString("email").takeIf { it.isNotBlank() } ?: cleanEmail,
+                expiresInSeconds = json.optInt("expires_in_seconds", 300),
+                message = json.optString("message").takeIf { it.isNotBlank() }
+                    ?: "6-digit OTP sent to $cleanEmail."
+            )
         }
     }
 
@@ -234,24 +331,19 @@ class CustomServerAuthClient {
         if (cleanOtp.length != 6) {
             return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code."))
         }
+        if (isDisposableEmail(cleanEmail)) {
+            return@withContext Result.failure(IllegalArgumentException(DISPOSABLE_EMAIL_MESSAGE))
+        }
         runCatching {
             val payload = JSONObject()
-                .put("email", cleanEmail)
-                .put("identifier", cleanEmail)
+                .put("target", cleanEmail)
                 .put("otp", cleanOtp)
+                .withDeviceInfo()
                 .toString()
-            val req = Request.Builder()
-                .url("$base/api/auth/verify-email-otp")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Invalid or expired OTP code."
-                    throw IllegalStateException(errMsg)
-                }
+            guardedOtpCall(cleanEmail) {
+                val (raw, _) = postWithFallback(
+                    base, "/api/auth/verify-otp", "/verify-otp", payload, "Invalid or expired OTP code."
+                )
                 parseAuthUser(raw = raw, fallbackEmail = cleanEmail)
             }
         }
@@ -267,6 +359,7 @@ class CustomServerAuthClient {
             val payload = JSONObject()
                 .put("id_token", cleanToken)
                 .put("idToken", cleanToken)
+                .withDeviceInfo()
                 .toString()
             val req = Request.Builder()
                 .url("$base/api/auth/google")
@@ -349,7 +442,7 @@ class CustomServerAuthClient {
             }
             val req = Request.Builder()
                 .url("$base/api/auth/login")
-                .post(payloadJson.toString().toRequestBody(jsonMediaType))
+                .post(payloadJson.withDeviceInfo().toString().toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
@@ -396,6 +489,9 @@ class CustomServerAuthClient {
         if (normalizedPhone == null && cleanEmail.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a mobile number or email address."))
         }
+        if (isDisposableEmail(cleanEmail)) {
+            return@withContext Result.failure(IllegalArgumentException(DISPOSABLE_EMAIL_MESSAGE))
+        }
         runCatching {
             val payloadJson = JSONObject()
                 .put("full_name", cleanName)
@@ -413,7 +509,7 @@ class CustomServerAuthClient {
             }
             val req = Request.Builder()
                 .url("$base/api/auth/register")
-                .post(payloadJson.toString().toRequestBody(jsonMediaType))
+                .post(payloadJson.withDeviceInfo().toString().toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
@@ -444,26 +540,17 @@ class CustomServerAuthClient {
         if (cleanOtp.length != 6) {
             return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code."))
         }
-        val (cc, fullPhone) = normalized
+        val fullPhone = normalized.second
         runCatching {
             val payload = JSONObject()
-                .put("country_code", cc)
-                .put("phone", phone.filter { it.isDigit() })
-                .put("full_phone", fullPhone)
+                .put("target", fullPhone)
                 .put("otp", cleanOtp)
+                .withDeviceInfo()
                 .toString()
-            val req = Request.Builder()
-                .url("$base/api/auth/verify-mobile-otp")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Invalid or expired OTP code."
-                    throw IllegalStateException(errMsg)
-                }
+            guardedOtpCall(fullPhone) {
+                val (raw, _) = postWithFallback(
+                    base, "/api/auth/verify-otp", "/verify-otp", payload, "Invalid or expired OTP code."
+                )
                 parseAuthUser(raw = raw, fallbackPhone = fullPhone)
             }
         }
@@ -506,7 +593,15 @@ class CustomServerAuthClient {
                     if (newPassword.isNotBlank()) put("new_password", newPassword)
                     if (cleanOtp.isNotBlank()) put("otp", cleanOtp)
                 }
-            }.toString()
+            }.withDeviceInfo().toString()
+            val otpTarget = normalizedPhone?.second ?: cleanEmail
+            guardedOtpCall(
+                target = otpTarget,
+                isOtpRejection = { e ->
+                    e.status in OTP_REJECT_CODES &&
+                        listOf("otp", "code").any { e.message.orEmpty().contains(it, ignoreCase = true) }
+                }
+            ) reset@{
             val primaryReq = Request.Builder()
                 .url("$base/api/auth/reset-password")
                 .post(payload.toRequestBody(jsonMediaType))
@@ -515,7 +610,7 @@ class CustomServerAuthClient {
                 val raw = resp.body?.string().orEmpty()
                 val json = runCatching { JSONObject(raw) }.getOrNull()
                 if (resp.isSuccessful) {
-                    return@runCatching json?.optString("message")?.takeIf { it.isNotBlank() }
+                    return@reset json?.optString("message")?.takeIf { it.isNotBlank() }
                         ?: "Password updated successfully."
                 }
                 if (resp.code == 404 && normalizedPhone != null) {
@@ -529,15 +624,16 @@ class CustomServerAuthClient {
                         if (!fbResp.isSuccessful) {
                             val errMsg = fbJson?.optString("error")?.takeIf { it.isNotBlank() }
                                 ?: "Password reset failed."
-                            throw IllegalStateException(errMsg)
+                            throw ServerRejectedException(fbResp.code, errMsg)
                         }
-                        return@runCatching fbJson?.optString("message")?.takeIf { it.isNotBlank() }
+                        return@reset fbJson?.optString("message")?.takeIf { it.isNotBlank() }
                             ?: "Password updated successfully."
                     }
                 }
                 val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
                     ?: "Password reset failed."
-                throw IllegalStateException(errMsg)
+                throw ServerRejectedException(resp.code, errMsg)
+            }
             }
         }
     }
@@ -555,6 +651,29 @@ class CustomServerAuthClient {
     )
 
     companion object {
+        const val MAX_OTP_ATTEMPTS = 3
+        const val RESEND_COOLDOWN_SECONDS = 30
+        const val DISPOSABLE_EMAIL_MESSAGE =
+            "Temporary/fake emails are not allowed. Please use a real Gmail or email address."
+
+        private val OTP_REJECT_CODES = setOf(200, 400, 401, 403, 410, 422)
+        private val otpFailures = ConcurrentHashMap<String, Int>()
+
+        // Matched against the domain with hyphens removed, so "temp-mail" is caught too.
+        private val DISPOSABLE_KEYWORDS = listOf(
+            "tempmail", "10minutemail", "10minmail", "guerrillamail", "mailinator", "yopmail",
+            "throwawaymail", "trashmail", "sharklasers", "getnada", "dispostable", "fakeinbox",
+            "maildrop", "mohmal", "emailondeck", "mintemail", "moakt", "fakemail", "tempinbox"
+        )
+
+        fun isDisposableEmail(email: String): Boolean {
+            val domain = email.substringAfterLast('@', "").trim().lowercase().replace("-", "")
+            if (domain == "grr.la") return true
+            return domain.split('.').dropLast(1).any { label ->
+                DISPOSABLE_KEYWORDS.any { label.contains(it) }
+            }
+        }
+
         // India (+91) pinned first as the default country, followed by all world countries.
         val DEFAULT_COUNTRY = CountryDialOption("India", "IN", "+91", "🇮🇳")
 
