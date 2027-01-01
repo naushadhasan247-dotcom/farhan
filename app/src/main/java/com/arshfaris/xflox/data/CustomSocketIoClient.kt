@@ -62,6 +62,13 @@ data class CustomSocketCallEvent(
     val status: String
 )
 
+data class CustomPresenceEvent(
+    val userId: String,
+    val isOnline: Boolean,
+    val lastSeen: Long,
+    val handle: String = ""
+)
+
 /**
  * Lightweight Engine.IO v4 / Socket.IO v4 WebSocket client using OkHttp.
  * Connects to `${CUSTOM_SERVER_URL}/socket.io/?EIO=4&transport=websocket` when configured.
@@ -79,6 +86,9 @@ class CustomSocketIoClient(
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+    private val _presenceEvents = MutableSharedFlow<CustomPresenceEvent>(extraBufferCapacity = 64)
+    val presenceEvents: SharedFlow<CustomPresenceEvent> = _presenceEvents.asSharedFlow()
 
     private val _profileCountsEvents = MutableSharedFlow<CustomProfileCountsEvent>(extraBufferCapacity = 32)
     val profileCountsEvents: SharedFlow<CustomProfileCountsEvent> = _profileCountsEvents.asSharedFlow()
@@ -334,6 +344,18 @@ class CustomSocketIoClient(
                                 username = username,
                                 followersCount = followers,
                                 followingCount = following
+                            )
+                        )
+                    }
+                }
+                "online_status" -> {
+                    val uid = data.optString("user_id").trim()
+                    if (uid.isNotBlank() && data.has("is_online")) {
+                        _presenceEvents.tryEmit(
+                            CustomPresenceEvent(
+                                userId = uid,
+                                isOnline = data.optBoolean("is_online", false),
+                                lastSeen = parseServerTimeMillis(data.optString("last_seen"))
                             )
                         )
                     }

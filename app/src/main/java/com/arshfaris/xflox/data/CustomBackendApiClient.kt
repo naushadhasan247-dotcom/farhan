@@ -764,6 +764,7 @@ class CustomBackendApiClient(
             videosWatchedCount = obj.optInt("videos_watched_count", 0),
             faceVerified = obj.optBoolean("is_verified", obj.optBoolean("face_verified", false)),
             isOnline = obj.optBoolean("is_online", false),
+            lastSeen = parseServerTimeMillis(obj.optString("last_seen")),
             updatedAt = System.currentTimeMillis()
         )
     }
@@ -813,3 +814,7 @@ class CustomBackendApiClient(
         )
     }
 }
+
+/** Server timestamps are ISO-8601 strings; returns 0 when missing or unreadable. */
+internal fun parseServerTimeMillis(raw: String): Long =
+    runCatching { java.time.Instant.parse(raw.trim()).toEpochMilli() }.getOrDefault(0L)

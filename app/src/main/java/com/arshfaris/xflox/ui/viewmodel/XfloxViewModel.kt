@@ -195,6 +195,9 @@ class XfloxViewModel(
     }
 
     private val _customServerUsers = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    // Online / last-seen reported by the custom server, keyed by server user id
+    private val _serverPresence =
+        MutableStateFlow<Map<String, com.arshfaris.xflox.data.CustomPresenceEvent>>(emptyMap())
     private val _customSearchResults = MutableStateFlow<List<UserProfile>>(emptyList())
     val customSearchResults: StateFlow<List<UserProfile>> = _customSearchResults.asStateFlow()
 
@@ -424,8 +427,9 @@ class XfloxViewModel(
     val users: StateFlow<List<UserProfile>> = combine(
         repository.observeUsers().catch { emit(emptyList()) },
         supabaseRealtime?.profilesFlow ?: flowOf(emptyList()),
-        _customServerUsers
-    ) { rtdbUsers, sbUsers, customUsersMap ->
+        _customServerUsers,
+        _serverPresence
+    ) { rtdbUsers, sbUsers, customUsersMap, serverPresence ->
         val merged = linkedMapOf<String, UserProfile>()
         rtdbUsers.forEach { merged[it.uid] = it }
         sbUsers.forEach { sb ->
@@ -458,6 +462,25 @@ class XfloxViewModel(
                     requireAdForUsernameChange = prev.requireAdForUsernameChange || cu.requireAdForUsernameChange,
                     videosWatchedCount = maxOf(prev.videosWatchedCount, cu.videosWatchedCount)
                 )
+            }
+        }
+        // Apply server presence, matched by user id or username
+        if (serverPresence.isNotEmpty()) {
+            val handleById = customUsersMap.values.associate { it.uid to it.handle }
+            val byHandle = serverPresence.values.mapNotNull { p ->
+                val handle = p.handle.ifBlank { handleById[p.userId].orEmpty() }.lowercase()
+                if (handle.isBlank()) null else handle to p
+            }.toMap()
+            merged.keys.toList().forEach { key ->
+                val profile = merged.getValue(key)
+                val presence = serverPresence[profile.uid]
+                    ?: byHandle[profile.handle.trim().removePrefix("@").lowercase()]
+                if (presence != null) {
+                    merged[key] = profile.copy(
+                        isOnline = presence.isOnline,
+                        lastSeen = maxOf(profile.lastSeen, presence.lastSeen)
+                    )
+                }
             }
         }
         // Strict Gmail & phone privacy: strip email for every user except the signed-in owner.
@@ -1017,6 +1040,13 @@ class XfloxViewModel(
                 }
             }
             viewModelScope.launch {
+                customSocketClient.presenceEvents.collect { evt ->
+                    _serverPresence.update { map ->
+                        map + (evt.userId to evt.copy(handle = map[evt.userId]?.handle.orEmpty()))
+                    }
+                }
+            }
+            viewModelScope.launch {
                 customSocketClient.profileCountsEvents.collect { evt ->
                     _customServerUsers.update { current ->
                         val next = current.toMutableMap()
@@ -1441,6 +1471,18 @@ class XfloxViewModel(
         viewModelScope.launch {
             val targetUser = users.value.firstOrNull { it.uid == targetUid }
             val identifier = targetUser?.handle?.trim()?.removePrefix("@")?.ifBlank { targetUid } ?: targetUid
+            // Current status for someone who was already online before we connected
+            launch {
+                customApiClient.fetchUser(identifier).onSuccess { fresh ->
+                    val presence = com.arshfaris.xflox.data.CustomPresenceEvent(
+                        userId = fresh.uid,
+                        isOnline = fresh.isOnline,
+                        lastSeen = fresh.lastSeen,
+                        handle = fresh.handle
+                    )
+                    _serverPresence.update { it + (fresh.uid to presence) }
+                }
+            }
             customApiClient.fetchFollowers(identifier).onSuccess { resp ->
                 upsertCustomUsers(resp.users)
                 _customFollowersCache.update { it + (targetUid to resp.users) }
